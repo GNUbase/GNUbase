@@ -4,6 +4,7 @@
 #include "engine/plugins/hostmanager.h"
 #include "plugin/extensions.h"
 #include "plugin/remote/proxy.h"
+#include "testutils/environment.h"
 #include "testutils/testutils.h"
 #include "vst3adapter/adaptertest.h"
 #include "wayland/compositor.h"
@@ -14,7 +15,6 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
-#include <cstdlib>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -84,33 +84,6 @@ namespace
 	private:
 		mutable std::mutex m_mutex;
 		std::vector<Size> m_sizes;
-	};
-
-	// An environment variable for as long as a test runs.
-	class Environment
-	{
-	public:
-		Environment(const char* name, const std::string& value) : m_name(name)
-		{
-			if (const char* before = std::getenv(name))
-				m_before = before;
-			setenv(name, value.c_str(), 1);
-		}
-		~Environment()
-		{
-			if (m_before)
-				setenv(m_name, m_before->c_str(), 1);
-			else
-				unsetenv(m_name);
-		}
-		Environment(const Environment&) = delete;
-		Environment& operator=(const Environment&) = delete;
-		Environment(Environment&&) = delete;
-		Environment& operator=(Environment&&) = delete;
-
-	private:
-		const char* m_name;
-		std::optional<std::string> m_before;
 	};
 
 	// The VST3 plugin of the adapter tests in a host process that shows its editors on a new compositor.
@@ -204,8 +177,8 @@ namespace
 		}
 
 		test::TempDir dir;
-		Environment runtimeDirectory{"XDG_RUNTIME_DIR", dir.path().string()};
-		Environment display{"WAYLAND_DISPLAY", test::Compositor::g_socket};
+		test::Environment runtimeDirectory{"XDG_RUNTIME_DIR", dir.path().string()};
+		test::Environment display{"WAYLAND_DISPLAY", test::Compositor::g_socket};
 		test::Compositor compositor;
 		EditorHost host;
 		engine::plugins::HostManager manager;

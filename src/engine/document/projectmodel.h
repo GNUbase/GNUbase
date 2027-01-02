@@ -361,6 +361,9 @@ namespace gnubase::engine
 		// Sets the history's maximum number of undo steps from the user setting editing.maxUndoSteps (reference manual
 		// p. 112): trims the history, drops the files of unfreezes it drops, and with context emits history.changed.
 		void setMaxUndoSteps(size_t maxSteps, CommandContext* context = nullptr);
+		// Takes the user's own scales and the scales in use from the user setting midi.scales (midi::setUserScales,
+		// reference manual p. 1332), chordtrack.cpp. With context, what plays and the chord track follow a change.
+		void setScales(const Json& setting, CommandContext* context = nullptr);
 		// Takes the user settings editing.automationFollowsEvents and editing.automationWriteMode, which automation.get
 		// and automation.set carry too, none for one that stays; with context emits automation.changed if they changed.
 		void setAutomationUserSettings(std::optional<bool> followsEvents, std::optional<AutomationWriteMode> writeMode,
@@ -441,6 +444,9 @@ namespace gnubase::engine
 		std::filesystem::path projectFolder() const;
 		std::filesystem::path mediaFolder() const;
 		std::filesystem::path writeFolder() const;
+		// The folder of its own that recordings of the audio track go into (Track::recordFolder), or empty for
+		// writeFolder: also if it isn't one on this system, as in a project from another one.
+		std::filesystem::path recordFolder(const Track& track) const;
 		// Announces project.titleChanged with the project's name, as project.location gives it, and whether it has
 		// unsaved changes, if either changed since the last announcement: Engine calls it after every command (#2932).
 		void announceTitle(CommandContext& context);
@@ -681,15 +687,17 @@ namespace gnubase::engine
 		};
 		void setSlotPresets(SlotPresets presets) { m_slotPresets = std::move(presets); }
 		// The audio engine's plugin editor operations, wired here (AudioEngine::openSlotEditor,
-		// closeSlotEditor, resizeSlotEditor and captureSlotEditor). The engine always wires them; each runs on the
-		// plugin job thread.
+		// setSlotEditorScale, closeSlotEditor, resizeSlotEditor and captureSlotEditor). The engine always wires them;
+		// each runs on the plugin job thread.
 		struct SlotEditors
 		{
-			// without a scale at the user's UI scale; allowWindowResize is the slot plugin's Allow Window to be Resized
+			// scale is without the monitor's; allowWindowResize is the slot plugin's Allow Window to be Resized
 			// setting, from plugins.allowWindowResize
 			std::function<plugins::SlotInstances::PendingEditor(
-				ObjectId slot, bool floating, std::optional<double> scale, bool allowWindowResize)>
+				ObjectId slot, bool floating, double scale, bool allowWindowResize)>
 				open;
+			// The open editors of every slot with this plugin.
+			std::function<void(const std::string& plugin, double scale)> setScale;
 			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot)> close;
 			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot, bool shown)> setShown;
 			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot, uint32_t width, uint32_t height)> resize;
@@ -813,7 +821,7 @@ namespace gnubase::engine
 		void registerVideoCommands(Engine& engine);                  // videotrack.cpp: videoEvent.*, video.* (#198)
 		void registerArrangerCommands(Engine& engine);               // arranger.cpp: arranger.* (#167)
 		void registerTransposeCommands(Engine& engine);              // transpose.cpp: transpose.* (#168)
-		void registerChordCommands(Engine& engine);                  // chordtrack.cpp: chord.* (#173)
+		void registerChordCommands(Engine& engine);                  // chordtrack.cpp: chord.* (#173), midi.scales
 		void registerChordPadCommands(Engine& engine);               // chordpads.cpp: chordPads.* (#174)
 		void registerTempoCommands(Engine& engine);                  // tempo.cpp: tempo.*
 		Json detectTempo(Project& project, CommandContext& context); // tempo.cpp: tempo.detect
@@ -1053,6 +1061,7 @@ namespace gnubase::engine
 		std::filesystem::path m_settingsDirectory;   // the user settings' folder, empty without one
 		std::shared_ptr<settings::Store> m_recent;   // the recent projects
 		AutomationUserSettings m_automationSettings; // the user's automation settings, not part of the project
+		Json m_scales;                               // the user setting midi.scales (setScales)
 		// The audio engine's controller input queue, drained by automation.writeInput.
 		std::function<std::vector<ControllerAutomationInput>()> m_controllerAutomationInput;
 		// The audio engine's plugin parameter change queue, drained before a stop or jump punches the passes out (#70).

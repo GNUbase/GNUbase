@@ -237,6 +237,13 @@ TEST_CASE("the Modulators tab shows the selected track's slots and adds, changes
 	// A choice parameter shows as a select.
 	const std::string waveform = "#modulators-slots .modulator select[data-key=waveform]";
 	REQUIRE(window.wait([&] { return window.elements(waveform).size() == 1; }));
+	// A list leaves every parameter's name at least as much room as it takes itself (#3365).
+	const double list = window.elements(waveform).at(0).at("box").at("width").get<double>();
+	for (const Json& name : window.elements("#modulators-slots .modulator-parameter .parameter-name"))
+	{
+		INFO(name.value("text", std::string()));
+		CHECK(name.at("box").at("width").get<double>() >= list - 1.0);
+	}
 	// Clicking the list may race with the panel's re-fill of it, so the press repeats while the selection hasn't
 	// moved yet.
 	REQUIRE(window.wait(

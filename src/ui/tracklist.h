@@ -123,7 +123,8 @@ namespace gnubase::ui
 		// track.removeSelected (asks first for tracks that aren't empty, see warnsBeforeRemoving),
 		// track.muteSelected, track.soloSelected, track.recordEnableSelected, track.monitorSelected and
 		// track.writeSelected (the selected tracks' switches, toggleSelected),
-		// track.duplicateSelected, track.disableSelected, track.enableSelected, track.toggleFolding (the selected
+		// track.duplicateSelected, track.disableSelected, track.enableSelected, track.setRecordFolderSelected (asks for
+		// the folder that the selected audio tracks record into), track.toggleFolding (the selected
 		// folders), track.foldAll, track.unfoldAll and track.flipFolding; track.freezeSelected (freezes the selected
 		// audio and instrument tracks, or unfreezes them if every one is frozen), track.freezeSelectedSettings (the
 		// same, asking for its options first in the document's freeze-options.rml or unfreeze-options.rml),
@@ -172,11 +173,11 @@ namespace gnubase::ui
 		{
 			m_onClickPatternOption = std::move(listener);
 		}
-		// How the render dialog's File Path chooses a folder: in a file dialog, then calls back with it.
-		void onChooseFolder(std::function<void(std::function<void(const std::string&)>)> chooser)
-		{
-			m_chooseFolder = std::move(chooser);
-		}
+		// How the render dialog's File Path and Set Record Folder choose a folder: in a file dialog with the title,
+		// then calls back with it.
+		using ChooseFolder =
+			std::function<void(const std::string& title, std::function<void(const std::string& folder)> chosen)>;
+		void onChooseFolder(ChooseFolder chooser) { m_chooseFolder = std::move(chooser); }
 		// Freeze Channel in the inspector and the mixer (reference manual pp. 220, 991-993), for one track: opens
 		// the document's freeze-options.rml for an audio or instrument track that isn't frozen, else
 		// unfreeze-options.rml for a frozen one. The dialog loads into the window of from, or the track list's own
@@ -202,6 +203,9 @@ namespace gnubase::ui
 			Move,             // moves the selected tracks
 			Height,           // a row's lower edge
 			AutomationHeight, // an automation track's lower edge
+			LanePressed,      // on a lane's header, not moved yet
+			LaneMove,         // moves the selected lanes of its track
+			LaneHeight,       // a lane's lower edge
 		};
 
 		void ProcessEvent(Rml::Event& event) override;
@@ -292,8 +296,8 @@ namespace gnubase::ui
 		void finishRename(bool keep);
 
 		void mouseDown(Rml::Event& event);
-		// What a press on the target at y, in the window's pixels, sizes: the row of the automation track or the
-		// listitem of the track whose lower edge is there, null where a press does something else.
+		// What a press on the target at y, in the window's pixels, sizes: the row of the lane or automation track or
+		// the listitem of the track whose lower edge is there, null where a press does something else.
 		Rml::Element* heightEdge(Rml::Element* target, float y) const;
 		// Gives the element whose lower edge is under the mouse the resize cursor (setPointer).
 		void showHeightEdge(Rml::Element* edge);
@@ -310,6 +314,21 @@ namespace gnubase::ui
 
 		// Paste Automation of Selected Parameters, which adds the unadded lanes in its undo step (#1918).
 		void pasteSelectedParameters();
+		// Lanes (#99, reference manual p. 227): a header per lane below a track's own row, a .lane-row[take] with its
+		// name (.lane-name) and Solo (.lane-solo, .checked while it is on: track.set soloLanes).
+		// A press on a header selects its lane (.selected), which Create Versions from Lanes takes, and a drag moves
+		// the selected lanes of its track (track.moveLanes) or, at its lower edge, sizes it (trackLayout.set
+		// laneHeights).
+		void showLaneRows(Rml::Element& row, size_t lane, size_t end); // display lanes lane+1 to end
+		using Lane = std::pair<uint64_t, int>;                         // a track and its lane
+		std::optional<Lane> headerAt(Rml::Element* element) const;     // the lane whose header it is in
+		void headerDown(Rml::Event& event, const Lane& lane);          // a mouse press on it
+		void headerMove(double dy, float y);                           // a drag from it
+		void moveLanes();                                              // where the line shows
+		void endLaneHeightDrag();
+		std::vector<int> selectedLanesOf(uint64_t track) const; // those that show
+		void createVersionsFromLanes();
+		std::function<void(const engine::Result&)> refusal(); // shows why the engine refuses a command
 		// Automation tracks (#121): the rows below a track's own, at its automation lanes' heights.
 		void showAutomationRows(Rml::Element& row, size_t lane, size_t end); // display lanes lane+1 to end
 		const engine::Json* laneOf(uint64_t lane) const;                     // as project.get has it, or unadded
@@ -398,6 +417,7 @@ namespace gnubase::ui
 		Rml::Element* m_presetName = nullptr;    // its #track-preset-name
 		Rml::Element* m_versionsMenu = nullptr;  // the document's #track-versions-menu
 		std::set<uint64_t> m_selectedLanes;      // the selected automation tracks' lanes
+		std::set<Lane> m_selectedHeaders;        // the selected lanes of tracks
 		bool m_automationCopied = false;
 		std::set<uint64_t>
 			m_writing; // the automation lanes write passes run on (automation.writing), for the W buttons
@@ -407,6 +427,7 @@ namespace gnubase::ui
 		std::set<uint64_t> m_folded;
 		int m_foldsSent = 0; // the list's own changes of the folded folders that the engine hasn't answered yet
 		std::set<uint64_t> m_filtered;                    // what the track visibility hides (#166)
+		std::set<std::string> m_filteredTypes;            // the track types the track type filter hides (#166)
 		engine::Json m_controls = engine::Json::object(); // ui.trackControls
 		engine::Json m_widths = engine::Json::object();   // ui.trackWidths
 		engine::Json m_groups = engine::Json::object();   // ui.trackControlGroups
@@ -451,6 +472,10 @@ namespace gnubase::ui
 		Rml::ObserverPtr<Rml::Element> m_edge;    // what showHeightEdge gave the resize cursor
 		std::map<uint64_t, double> m_dragHeights; // the engine's heights, from when a height drag started and since
 		std::set<uint64_t> m_dragTracks;          // the tracks whose heights it set; empty unless m_drag is Height
+		int m_dragHeader = 0;                     // the lane of m_dragTrack that LanePressed to LaneHeight drag
+		EventDisplay::LaneHeights m_laneHeights;  // the engine's, from when a lane's height drag started and since
+		std::set<Lane> m_sizedLanes;              // the lanes whose heights it set; empty unless m_drag is LaneHeight
+		int m_dropLane = 0;                       // the lane that lanes dropped go before
 		uint64_t m_dropParent = 0;                // where a move drops
 		uint64_t m_dropBefore = 0;
 
@@ -474,7 +499,7 @@ namespace gnubase::ui
 		std::function<void()> m_onArrangerEditor;
 		std::function<void(uint64_t)> m_onEditInstrument;
 		std::function<void(const std::string&)> m_onClickPatternOption;
-		std::function<void(std::function<void(const std::string&)>)> m_chooseFolder;
+		ChooseFolder m_chooseFolder;
 		std::vector<Subscription> m_subscriptions;
 		std::optional<Subscription> m_playback; // while playing, Current Tempo follows the cursor (#831)
 		bool m_playing = false;                 // the transport status followTransport last heard

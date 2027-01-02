@@ -618,6 +618,46 @@ TEST_CASE("an editor's frame is in front of GNUbase's windows and not of another
 	DestroyWindow(ours);
 }
 
+TEST_CASE("a click into a docked editor puts the window of GNUbase's under it in front of the others", "[integration]")
+{
+	Fixture f;
+	auto* const dock = plugin::extension<plugin::GuiDock>(*f.remote);
+	REQUIRE(dock != nullptr);
+	// Tests' frames are where no monitor shows them, and so are these windows, which this process, the engine's, has.
+	const auto open = [](int x)
+	{
+		HWND window = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, L"Static", L"GNUbase Test", WS_POPUP, x,
+			-32000, 800, 600, nullptr, nullptr, nullptr, nullptr);
+		ShowWindow(window, SW_SHOWNOACTIVATE);
+		return window;
+	};
+	HWND frame = f.open();
+	const plugin::EditorArea area{100, 200, 640, 320};
+	REQUIRE(dock->guiDock(&area));
+	RECT place = {};
+	GetWindowRect(frame, &place);
+	HWND under = open(place.left);
+	HWND beside = open(place.right + 1000);
+	REQUIRE(under != nullptr);
+	REQUIRE(beside != nullptr);
+	SetWindowPos(under, beside, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+	REQUIRE(inFront(beside, under));
+	HWND view = FindWindowExW(frame, nullptr, L"Static", nullptr);
+	REQUIRE(view != nullptr);
+	PostMessageW(view, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(20, 20));
+	// The host process doesn't wait for this thread, which handles the change when Windows tells it.
+	CHECK(eventually(
+		[&]
+		{
+			MSG message = {};
+			while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE) != FALSE)
+				DispatchMessageW(&message);
+			return inFront(under, beside);
+		}));
+	DestroyWindow(under);
+	DestroyWindow(beside);
+}
+
 TEST_CASE("the keys an editor doesn't use reach the engine", "[integration]")
 {
 	using plugin::KeyEvent;
@@ -967,6 +1007,13 @@ TEST_CASE("an editor that takes a scale draws in its monitor's pixels and follow
 				SMTO_NORMAL, 30000, &result) != 0);
 	CHECK(contentOf(frame) == sized(1.5));
 	CHECK(eventually([&] { return f.host.size == ((uint64_t{960} << 32) | 720); }));
+	// Another UI scale while it shows, as of plugin.setEditorScale: the frame stays aware and takes the editor's size.
+	CHECK(f.gui->guiSetScale(0.5));
+	CHECK(aware(frame));
+	CHECK(contentOf(frame) == sized(0.5 * (GetDpiForWindow(frame) / 96.0)));
+	const auto halfWidth = static_cast<uint64_t>(contentOf(frame).first);
+	const uint32_t halfHeight = contentOf(frame).second;
+	CHECK(eventually([&] { return f.host.size == ((halfWidth << 32) | halfHeight); }));
 	f.gui->guiDestroy();
 
 	// It refuses: Windows scales its frame, as before.
@@ -974,6 +1021,8 @@ TEST_CASE("an editor that takes a scale draws in its monitor's pixels and follow
 	std::tie(frame, taken) = open(f, 1.5);
 	REQUIRE(frame != nullptr);
 	CHECK(!taken);
+	CHECK(!aware(frame));
+	CHECK(!f.gui->guiSetScale(1.25)); // also while it shows
 	CHECK(!aware(frame));
 	view = FindWindowExW(frame, nullptr, L"Static", nullptr);
 	REQUIRE(view != nullptr);
@@ -1141,6 +1190,10 @@ TEST_CASE(
 	HWND view = FindWindowExW(frame, nullptr, L"Static", nullptr);
 	REQUIRE(view != nullptr);
 	CHECK(awareness(view) == 1);
+	// Another scale has no effect on it while it shows.
+	CHECK(!f.gui->guiSetScale(1.25));
+	CHECK(!aware(frame));
+	CHECK(contentOf(frame) == std::pair<uint32_t, uint32_t>(640, 480));
 	f.gui->guiDestroy();
 
 	// Off again, the same editor takes the scale.

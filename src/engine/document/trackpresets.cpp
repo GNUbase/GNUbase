@@ -151,6 +151,7 @@ namespace gnubase::engine
 				track.children.clear();
 				// ponytail: freeze files belong to the other project's media folder; copies come unfrozen.
 				track.frozen.reset();
+				track.soloLanes.clear(); // off, as the channel's buttons (copyChannel)
 				if (track.drumMap != 0)
 					track.drumMap = drumMap(track.drumMap);
 				if (track.articulationMap != 0)
@@ -398,6 +399,7 @@ namespace gnubase::engine
 				channel.listen = false;
 				// The instrument's side-chain connections to the source project's channels stay there (#74).
 				channel.clearInstrumentSideChain();
+				channel.stripSideChain.clear();
 				channel.instrumentOutput = {};
 				if (m_options.settings)
 					for (const ObjectId id : original.slots)
@@ -1248,7 +1250,8 @@ namespace gnubase::engine
 				slot.output = 0; // the preset's tracks aren't this project's
 			if (channel.instrument != sound.instrument)
 			{
-				channel.sample = 0; // only the sampler plays one (#180), as with channel.set
+				channel.sample = 0;               // only the sampler plays one (#180), as with channel.set
+				channel.instrumentBypass = false; // that of the external instrument it replaces
 				channel.pads.clear();
 				channel.clearInstrumentSideChain();
 				disconnectSideChain(project, context, channel.id);

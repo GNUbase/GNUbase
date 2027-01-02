@@ -31,6 +31,13 @@
 		#toolbar button, #marker-track
 		{
 			margin-right: 4dp;
+			white-space: nowrap;
+		}
+
+		#toolbar button
+		{
+			overflow: hidden;
+			text-overflow: ellipsis;
 		}
 
 		#marker-track
@@ -63,6 +70,11 @@
 		#marker-head td
 		{
 			drag: drag;
+		}
+
+		#marker-rows td
+		{
+			vertical-align: middle;
 		}
 
 		td.locate

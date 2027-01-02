@@ -65,6 +65,11 @@
 			margin-right: 4dp;
 		}
 
+		.map-row input.checkbox, #articulation-key-switches input.checkbox
+		{
+			margin-right: 6dp;
+		}
+
 		.map-row .label
 		{
 			width: 110dp;

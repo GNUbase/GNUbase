@@ -7,7 +7,7 @@
 		local panels = InstrumentPanels
 		local events = {"channel.changed", "track.changed", "track.removed", "project.reset",
 			"automationLane.added", "automationLane.changed", "automationLane.removed", "automation.values",
-			"instrument.parametersChanged", "job.finished"}
+			"instrument.parametersChanged", "job.finished", "settings.changed"}
 		local function escape(value)
 			return tostring(value):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"})
 		end
@@ -81,9 +81,55 @@
 			end
 			return list
 		end
+		-- User Interface Scaling (reference manual p. 565), which the setting keeps per plug-in, as for the editors of
+		-- hosted ones: 1 for one it leaves out.
+		local function pluginId(st)
+			local id = st.channel.instrument
+			return id:find(":", 1, true) and id or "builtin:" .. id
+		end
+		local function scaling(st, values)
+			if values then st.scales = values end
+			local scale = st.scales[pluginId(st)] or 1
+			for _, item in ipairs(st.document:QuerySelectorAll(".instrument-scale")) do
+				item:SetClass("checked", tonumber(item:GetAttribute("scale")) == scale)
+			end
+			gnubase.ui.scaleWindow{window = st.window, scale = scale}
+		end
 		local function status(st)
 			checked(st.document:GetElementById("instrument-active"), st.channel.instrumentActive)
+			checked(st.document:GetElementById("instrument-bypass"), st.channel.instrumentBypass)
 			st.document:GetElementById("instrument-ab").inner_rml = escape(st.channel.settingsB and st.settingsB or st.settingsA)
+		end
+		-- An external instrument's Delay and Return Gain (reference manual p. 50). They are the user's settings for every
+		-- track that plays it, so a drag's steps wait for the next frame, which sends the newest (ui.refreshInstrumentPanel).
+		local function showHardware(st, instruments)
+			if not st.external then return end
+			if instruments then st.hardware = instruments[st.external] end
+			for _, field in ipairs({"delay", "returnGain"}) do
+				local control = st.document:GetElementById("instrument-" .. field)
+				if st.hardware then
+					control:RemoveAttribute("disabled")
+					control:SetAttribute("value", tostring(st.changes[field] or st.hardware[field]))
+				else control:SetAttribute("disabled", "") end
+			end
+			st.document:GetElementById("instrument-not-set-up"):SetClass("hidden", st.hardware ~= nil)
+		end
+		local function sendHardware(st)
+			local changes = st.changes
+			if not next(changes) then return end
+			st.changes = {}
+			changes.name = st.external
+			if not call(st, gnubase.externalInstrument.set, changes) then showHardware(st) end
+		end
+		function panels.hardware(document, field, event)
+			local st = state(document)
+			if not st or event.target_element.tag_name ~= "valuefield" then return end -- its text while it is typed
+			st.changes[field] = event.parameters.value
+			gnubase.ui.refreshInstrumentPanel{window = st.window}
+		end
+		function panels.bypass(document)
+			local st = state(document)
+			call(st, gnubase.instrument.setBypass, {channel = st.channel.id, bypass = not st.channel.instrumentBypass})
 		end
 		local function setHostedValue(st, id, value)
 			local parameter = st.hostedParameters[id]
@@ -173,8 +219,9 @@
 			else paste:SetAttribute("disabled", "") end
 		end
 		local function parameters(st)
+			sendHardware(st) -- they are the previous instrument's
 			local instrumentId, previous = st.channel.instrument, st.parameters
-			local instrument
+			local instrument, external
 			for _, processor in ipairs(gnubase.processor.list().processors) do
 				if processor.id == instrumentId then instrument = processor; break end
 			end
@@ -184,7 +231,10 @@
 				-- prefix, also while it isn't set up any more (reference manual pp. 49, 51).
 				local prefix = "externalInstrument:"
 				local name = instrumentId
-				if instrumentId:sub(1, #prefix) == prefix then name = instrumentId:sub(#prefix + 1) end
+				if instrumentId:sub(1, #prefix) == prefix then
+					name = instrumentId:sub(#prefix + 1)
+					external = name
+				end
 				instrument = {name = name}
 				for _, plugin in ipairs(gnubase.plugins.get().plugins) do
 					if plugin.id == instrumentId then instrument = plugin; break end
@@ -193,7 +243,10 @@
 			local listed = parameterList(st)
 			-- A query can dispatch another refresh before it returns. Keep that refresh's controls and instrument.
 			if previous ~= st.parameters or instrumentId ~= st.channel.instrument then return end
-			st.instrument, st.hosted, st.parameters = instrument, hosted, listed
+			st.instrument, st.hosted, st.parameters, st.external = instrument, hosted, listed, external
+			st.document:SetClass("external", external ~= nil)
+			if external then st.document:RemoveAttribute("contextmenu")
+			else st.document:SetAttribute("contextmenu", "instrument-settings-menu") end
 			st.hostedParameters = {}
 			st.parameterMenu = nil
 			local controls = {}
@@ -250,6 +303,7 @@
 			pasteState(st)
 			title(st)
 			values(st)
+			if external then showHardware(st, gnubase.settings.get{key = "audio.externalInstruments"}.value) end
 		end
 		local function automation(st)
 			st.lanes = {}
@@ -435,15 +489,21 @@
 			call(st, gnubase.history.transaction,
 				{description = gnubase.ui.translate{id="undo.dialog.pasteInstrumentParameterSettings"}, commands = commands})
 		end
+		function panels.scale(document, element)
+			local st = state(document)
+			call(st, gnubase.plugin.setEditorScale,
+				{plugin = pluginId(st), scale = tonumber(element:GetAttribute("scale"))})
+		end
 		function panels.open(document)
 			local key = document:GetAttribute("window")
 			if not key then return end
 			if panels[key] then return end
 			-- Looked up here, not in values(): a call into gnubase.ui lets a newer event's handler run first, and
 			-- values() would then write the older state over the newer one.
-			local st = {document = document, window = tonumber(key), playing = {}, jobs = {},
+			local st = {document = document, window = tonumber(key), playing = {}, jobs = {}, changes = {},
 				settingsA = gnubase.ui.translate{id="instrumentPanel.settingsA"},
-				settingsB = gnubase.ui.translate{id="instrumentPanel.settingsB"}}
+				settingsB = gnubase.ui.translate{id="instrumentPanel.settingsB"},
+				scales = gnubase.settings.get{key = "plugins.editorScale"}.value}
 			panels[key] = st
 			local channel = tonumber(document:GetAttribute("channel"))
 			local project = gnubase.project.get()
@@ -458,6 +518,7 @@
 			automation(st)
 			sideChain(st)
 			if st.parameters then play(st, gnubase.automation.values().channels) end
+			scaling(st)
 			st.follow = function(event)
 				if event.name == "project.reset" or (event.name == "track.removed" and event.data.track == st.track) then
 					close(st)
@@ -465,13 +526,17 @@
 					local before = st.channel
 					st.channel = event.data.channel
 					if st.channel.instrument == "" then close(st)
-					elseif before.instrument ~= st.channel.instrument then parameters(st); automation(st); sideChain(st)
+					elseif before.instrument ~= st.channel.instrument then
+						parameters(st); automation(st); sideChain(st); scaling(st)
 					elseif st.hosted then
 						if before.settingsB ~= st.channel.settingsB or before.instrumentState ~= st.channel.instrumentState or
 							event.data.instrumentPresetLoaded then
 							parameters(st)
 						else
-							if before.instrumentActive ~= st.channel.instrumentActive then status(st) end
+							if before.instrumentActive ~= st.channel.instrumentActive or
+								before.instrumentBypass ~= st.channel.instrumentBypass then
+								status(st)
+							end
 							followHostedValues(st, before, event.data.instrumentParameter)
 						end
 						sideChain(st)
@@ -483,6 +548,11 @@
 							setHostedValue(st, parameter.parameter, parameter.value)
 						end
 					end
+				elseif event.name == "settings.changed" then
+					local instruments = (event.data.values or {})["audio.externalInstruments"]
+					if instruments ~= nil then showHardware(st, instruments) end
+					local scales = (event.data.values or {})["plugins.editorScale"]
+					if scales ~= nil then scaling(st, scales) end
 				elseif event.name == "job.finished" then
 					local job = event.data.job
 					if st.jobs[job.id] then
@@ -499,12 +569,14 @@
 				elseif event.name:sub(1, 15) == "automationLane." then automation(st) end
 			end
 			for _, name in ipairs(events) do gnubase.on(name, st.follow) end
+			document:AddEventListener("panelrefresh", function() if panels[key] == st then sendHardware(st) end end)
 		end
 		function panels.close(document)
 			local key = document:GetAttribute("window")
 			if not key then return end
 			local st = panels[key]
 			panels.release(document)
+			if st then sendHardware(st) end
 			if st and st.follow then for _, name in ipairs(events) do gnubase.off(name, st.follow) end end
 			panels[key] = nil
 		end
@@ -515,26 +587,39 @@
 	<h3 id="instrument-title" data-i18n-user=""/>
 	<div class="toolbar">
 		<button id="instrument-active" data-i18n="instrumentPanel.active" onclick="InstrumentPanels.activate(document)"/>
+		<button id="instrument-bypass" class="external-only" data-i18n-title="instrumentPanel.bypassTip"
+			data-i18n="instrumentPanel.bypass" onclick="InstrumentPanels.bypass(document)"/>
 		<span id="instrument-received" class="event-indicator instrument-received"
 			data-i18n-title="instrumentPanel.receivedTip"/>
-		<button id="instrument-ab" data-i18n-title="instrumentPanel.abTip" data-i18n="instrumentPanel.settingsA"
+		<button id="instrument-ab" class="plugin-only" data-i18n-title="instrumentPanel.abTip" data-i18n="instrumentPanel.settingsA"
 			onclick="InstrumentPanels.switchSettings(document)"/>
 		<button id="instrument-sidechain" class="hidden" type="toggle" data-i18n-title="sideChain.toggleTip"
 			data-i18n="sideChain.toggle" onchange="InstrumentPanels.toggleSideChain(document, event)"/>
 		<button id="instrument-sidechain-routing" class="hidden" data-i18n-title="sideChain.routing"
 			data-i18n="sideChain.routing" onclick="InstrumentPanels.sideChainRouting(document)"/>
-		<button id="instrument-read" data-i18n="instrumentPanel.read"
+		<button id="instrument-read" class="plugin-only" data-i18n="instrumentPanel.read"
 			onclick="InstrumentPanels.automation(document, 'read')"/>
-		<button id="instrument-write" disabled data-i18n-title="instrumentPanel.writeTip"
+		<button id="instrument-write" class="plugin-only" disabled data-i18n-title="instrumentPanel.writeTip"
 			data-i18n="instrumentPanel.write" onclick="InstrumentPanels.automation(document, 'write')"/>
-		<button id="instrument-preset-browser" data-i18n="instrumentPanel.presets"
+		<button id="instrument-preset-browser" class="plugin-only" data-i18n="instrumentPanel.presets"
 			onclick="InstrumentPanels.presets(document)"/>
-		<button id="instrument-functions" menu="instrument-settings-menu" data-i18n="instrumentPanel.functions"/>
-		<button id="instrument-program-previous" data-i18n-title="instrumentPanel.previousProgramTip"
+		<button id="instrument-functions" class="plugin-only" menu="instrument-settings-menu" data-i18n="instrumentPanel.functions"/>
+		<button id="instrument-program-previous" class="plugin-only" data-i18n-title="instrumentPanel.previousProgramTip"
 			onclick="InstrumentPanels.step(document, -1)">&lt;</button>
-		<select id="instrument-program" onchange="InstrumentPanels.program(document, element)"/>
-		<button id="instrument-program-next" data-i18n-title="instrumentPanel.nextProgramTip"
+		<select id="instrument-program" class="plugin-only" onchange="InstrumentPanels.program(document, element)"/>
+		<button id="instrument-program-next" class="plugin-only" data-i18n-title="instrumentPanel.nextProgramTip"
 			onclick="InstrumentPanels.step(document, 1)">&gt;</button>
+	</div>
+	<div class="external-only">
+		<div class="parameter-row"><label data-i18n="externalInstrument.delay"/>
+			<valuefield id="instrument-delay" min="-1000" max="1000" step="0.1" decimals="2" unit="ms" default="0"
+				data-i18n-user="" data-i18n-title="externalInstrument.delay"
+				onchange="InstrumentPanels.hardware(document, 'delay', event)"/></div>
+		<div class="parameter-row"><label data-i18n="externalInstrument.returnGain"/>
+			<valuefield id="instrument-returnGain" min="-144" max="24" step="0.5" decimals="2" unit="dB" default="0"
+				data-i18n-user="" data-i18n-title="externalInstrument.returnGain"
+				onchange="InstrumentPanels.hardware(document, 'returnGain', event)"/></div>
+		<p id="instrument-not-set-up" class="hidden" data-i18n="externalInstrument.notSetUp"/>
 	</div>
 	<div id="instrument-parameters"/>
 	<div id="instrument-modulation"/>
@@ -566,6 +651,16 @@
 			onclick="InstrumentPanels.copy(document)"/>
 		<menuitem id="instrument-paste" disabled data-i18n="instrumentPanel.pasteSettings"
 			onclick="InstrumentPanels.paste(document)"/>
+		<menuitem id="instrument-scaling"><span data-i18n="pluginHeader.scaling"/>
+			<menu>
+				<menuitem class="instrument-scale" scale="0.75" onclick="InstrumentPanels.scale(document, element)">75%</menuitem>
+				<menuitem class="instrument-scale" scale="1" onclick="InstrumentPanels.scale(document, element)">100%</menuitem>
+				<menuitem class="instrument-scale" scale="1.25" onclick="InstrumentPanels.scale(document, element)">125%</menuitem>
+				<menuitem class="instrument-scale" scale="1.5" onclick="InstrumentPanels.scale(document, element)">150%</menuitem>
+				<menuitem class="instrument-scale" scale="1.75" onclick="InstrumentPanels.scale(document, element)">175%</menuitem>
+				<menuitem class="instrument-scale" scale="2" onclick="InstrumentPanels.scale(document, element)">200%</menuitem>
+			</menu>
+		</menuitem>
 	</menu>
 </body>
 </rml>

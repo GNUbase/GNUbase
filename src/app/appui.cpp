@@ -18,6 +18,7 @@
 #include "ui/localization.h"
 #include "ui/meterpanel.h"
 #include "ui/pannerview.h"
+#include "ui/performancemonitor.h"
 #include "ui/poolpanel.h"
 #include "ui/stringtable.h"
 #include "ui/timeformat.h"
@@ -600,7 +601,7 @@ namespace gnubase::app
 		}
 
 		// The track list's commands (ui::TrackList::actions, docs/features/track-list.md) and their keys.
-		constexpr std::array<ProjectCommand, 54> g_trackCommands{{
+		constexpr std::array<ProjectCommand, 55> g_trackCommands{{
 			{"track.selectPrevious",
 				"Selects the track above the topmost selected track, and its first event while an event is selected "
 				"(unless ui.upDownSelectsTracksOnly).",
@@ -626,6 +627,9 @@ namespace gnubase::app
 				"Turns writing automation on for the selected tracks, or off if every one of them writes.", "W"},
 			{"track.disableSelected", "Disables the selected audio, instrument and MIDI tracks.", nullptr},
 			{"track.enableSelected", "Enables the selected tracks again.", nullptr},
+			{"track.setRecordFolderSelected",
+				"Set Record Folder: asks for the folder that recordings of the selected audio tracks go into.",
+				nullptr},
 			// Render in place and freeze (docs/features/render-in-place.md).
 			{"track.freezeSelected",
 				"Freezes the selected audio and instrument tracks with the Tail Size of render.freezeTail and the "
@@ -748,7 +752,7 @@ namespace gnubase::app
 
 		// The track version commands (docs/features/track-versions.md), their own key command category as in the
 		// reference (manual p. 231).
-		constexpr std::array<ProjectCommand, 6> g_trackVersionCommands{{
+		constexpr std::array<ProjectCommand, 8> g_trackVersionCommands{{
 			{"trackVersions.new", "Gives the selected tracks a new, empty version.", nullptr},
 			{"trackVersions.duplicate", "Gives the selected tracks a copy of their active version.", nullptr},
 			{"trackVersions.rename", "Names the active version of the selected tracks.", nullptr},
@@ -756,6 +760,9 @@ namespace gnubase::app
 			{"trackVersions.selectSameId",
 				"Selects the tracks with a version of the ID of the first selected track's active version.", nullptr},
 			{"trackVersions.assignCommonId", "Gives the active versions of the selected tracks a common ID.", nullptr},
+			{"trackVersions.toLanes", "Puts every version of the selected tracks on lanes of a new version.", nullptr},
+			{"trackVersions.fromLanes", "Makes a version of each lane of the selected tracks, or of each selected one.",
+				nullptr},
 		}};
 
 		void disable(std::vector<ui::SystemMenuItem>& items)
@@ -1173,14 +1180,39 @@ namespace gnubase::app
 		}
 	}
 
+	void AppUi::updateEditorSuspension()
+	{
+		// While another program has the focus, the window that had it last counts.
+		if (const ui::WindowId focused = m_windows.focusedWindow(); m_shell.find(focused) != nullptr)
+			m_focusedWindow = focused;
+		else if (m_shell.find(m_focusedWindow) == nullptr)
+			m_focusedWindow = m_main.id();
+		bool suspended = m_soloRecordFollowFocus && m_focusedWindow == m_main.id();
+		for (const Rml::Element* element = suspended ? m_main.context().GetFocusElement() : nullptr;
+			element != nullptr && suspended; element = element->GetParentNode())
+		{
+			if (element->GetTagName() == "menu" || element->GetTagName() == "menubar")
+				return; // a menu has the focus for a moment: Transport > Record from an editor records into it
+			suspended =
+				element->GetId() != "lower-zone" && element->GetAttribute<Rml::String>("focuszone", "") != "inPlace";
+		}
+		if (suspended == m_editorsSuspended)
+			return;
+		m_editorsSuspended = suspended;
+		m_binding.send("editor.suspend", {{"suspended", suspended}});
+	}
+
 	void AppUi::updatePluginEditorHeader(uint64_t slot)
 	{
 		const auto found = m_pluginEditorHeaders.find(slot);
 		if (found == m_pluginEditorHeaders.end())
 			return;
 		PluginEditorHeader& header = found->second;
+		// On native Wayland no window can be glued to another one, and no process knows where the frame is: the header
+		// is a window with a title bar of its own there, in front of GNUbase's as the frame is.
+		const bool glued = m_windows.windowPositionsKnown();
 		const bool wanted = m_openPluginEditors.count(slot) != 0 && header.shown && !header.floating &&
-			header.frame.has_value() && header.frame->width > 0 && header.frame->height > 0;
+			(!glued || (header.frame.has_value() && header.frame->width > 0 && header.frame->height > 0));
 		if (!wanted)
 		{
 			if (header.window != 0)
@@ -1195,7 +1227,8 @@ namespace gnubase::app
 			header.bottom = 0.0F;
 			return;
 		}
-		const ui::Rect bounds = pluginEditorHeaderBounds(*header.frame);
+		const std::optional<ui::Rect> bounds =
+			glued ? std::optional(pluginEditorHeaderBounds(*header.frame)) : std::nullopt;
 		if (header.window != 0 && m_shell.find(header.window) == nullptr)
 		{
 			header.window = 0; // the user closed it, and the menu that was open with it
@@ -1207,11 +1240,14 @@ namespace gnubase::app
 			ui::WindowSpec spec;
 			spec.title = m_strings.text("pluginHeader.title");
 			spec.bounds = bounds;
+			spec.size = {720, 32};
 			spec.place = false;
-			spec.borderless = true;
+			spec.borderless = glued;
 			spec.utility = true;
 			spec.focusable = false;
 			spec.frameLayer = true;
+			if (!glued && !header.name.empty())
+				spec.title = header.name;
 			spec.hidden = m_hidden;
 			const ui::Window& window = m_shell.open(spec);
 			Rml::ElementDocument* document =
@@ -1228,14 +1264,16 @@ namespace gnubase::app
 			header.window = window.id();
 			return;
 		}
+		if (!bounds)
+			return;
 		// A menu that grew the window keeps it grown while it is open, and the frame may move meanwhile: the window
 		// follows it, with the room the menu asked for.
-		ui::Rect shown{bounds};
+		ui::Rect shown{*bounds};
 		const ui::Window* window = m_shell.find(header.window);
 		if (header.normal && window != nullptr)
 		{
-			header.normal = bounds;
-			shown = pluginEditorHeaderMenuBounds(bounds, header.bottom, window->context().GetDimensions().y);
+			header.normal = *bounds;
+			shown = pluginEditorHeaderMenuBounds(*bounds, header.bottom, window->context().GetDimensions().y);
 		}
 		const ui::Rect current = m_shell.bounds(header.window);
 		if (!(current == shown))
@@ -1402,9 +1440,12 @@ namespace gnubase::app
 				  const uint64_t slot = data.at("slot").get<uint64_t>();
 				  m_openPluginEditors.insert(slot);
 				  PluginEditorHeader& header = m_pluginEditorHeaders[slot];
+				  header.name = data.value("name", std::string());
 				  header.floating = data.value("floating", false);
 				  header.shown = data.value("shown", true);
-				  header.frame = editorFrameOf(data);
+				  // On X11 the window manager may place the frame later, and plugin.editorFrame may come first.
+				  if (const std::optional<ui::Rect> frame = editorFrameOf(data))
+					  header.frame = frame;
 				  m_shell.post([this, slot] { updatePluginEditorHeader(slot); });
 			  })),
 		  m_pluginEditorClosed(m_binding.on("plugin.editorClosed",
@@ -1454,6 +1495,16 @@ namespace gnubase::app
 			  {
 				  // Not under the input that reached the header, whose document a press in a menu closes.
 				  m_shell.post([this] { closePluginEditorHeaderMenus(0); });
+			  })),
+		  m_extensionEditorPressed(m_binding.on("extension.editorPressed",
+			  [this](const engine::Event&)
+			  {
+				  m_shell.post(
+					  [this]
+					  {
+						  closePluginEditorHeaderMenus(0);
+						  raiseExtension();
+					  });
 			  })),
 		  m_pluginEditorKey(
 			  m_binding.on("plugin.editorKey", [this](const engine::Event& event) { editorKey(event.data); })),
@@ -1582,10 +1633,13 @@ namespace gnubase::app
 					m_eventDisplay->setCuttingPositions({});
 				updateMixerWindows();
 				updateEditorOwner();
+				updateEditorSuspension();
 				if (m_keyboard && m_shell.find(m_keyboardWindow) == nullptr)
 					m_keyboard.reset(); // so too: its notes end
 				if (m_markers && m_shell.find(m_markersWindow) == nullptr)
 					m_markers.reset(); // its project subscriptions and playback watch end with its window
+				if (m_performanceMonitor && m_shell.find(m_performanceMonitorWindow) == nullptr)
+					m_performanceMonitor.reset(); // it asks the engine only while its window is open
 				if (m_mappingAssistant && m_shell.find(m_mappingAssistantWindow) == nullptr)
 					m_mappingAssistant.reset(); // so too
 				if (m_videoPlayer && m_shell.find(m_videoPlayerWindow) == nullptr)
@@ -1772,6 +1826,12 @@ namespace gnubase::app
 			"its OSC server's port and the orientation the Ambisonics decoder turns the sound field by.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
 			{ m_shell.post([this] { toggleHeadTracking(); }); }});
+		m_keys.add({"window.performanceMonitor",
+			"Opens or closes the audio performance monitor (reference manual p. 1589), which shows the processing load "
+			"over time with its dropouts, the measurement's numbers, the audio device's block size and latencies, and "
+			"the load of each plug-in. audio.resetPerformance starts a new measurement.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
+			{ m_shell.post([this] { togglePerformanceMonitor(); }); }});
 		m_keys.add({"window.videoPlayer",
 			"Opens or closes the video player window (reference manual p. 1533), which "
 			"shows the frame of the video that plays at the project cursor, with its timecode. Decoding the pictures "
@@ -1818,6 +1878,15 @@ namespace gnubase::app
 							m_videoPlayerSettings.at(item.key()) == item.value();
 					});
 			});
+		// Tap Tempo's key (pp. 1455-1458): a tap on the transport bar's button.
+		m_keys.add({"transport.tapTempo",
+			"A tap of Tap Tempo: taps in time set the tempo as the Tap Tempo Mode says once they stop.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
+			{
+				if (m_transportBar)
+					m_transportBar->tap();
+			}});
+		m_keys.bind({"Shift+Space", "transport.tapTempo"});
 		m_keys.add({"tempo.toggleTrack", "Switches between fixed tempo and tempo track mode (Activate Tempo Track).",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
 			{
@@ -2134,6 +2203,16 @@ namespace gnubase::app
 					m_docking.open("chordPads");
 			}});
 		m_keys.bind({"Mod+Shift+C", "window.chordPads"});
+		m_keys.add({"window.musicalScales",
+			"Opens the Musical Scale Setup, which adds, changes and removes the user's own musical scales and chooses "
+			"the scales that the lists offer. It plays scales on the selected MIDI or instrument track.",
+			[this](ui::Window& window, Rml::Element* /*zone*/)
+			{
+				std::string tracks;
+				for (const uint64_t track : m_trackList ? m_trackList->selection() : std::vector<uint64_t>())
+					tracks += (tracks.empty() ? "" : ",") + std::to_string(track);
+				openDialog(window, "musical-scales.rml", {{"tracks", tracks}});
+			}});
 		m_keys.add({"window.chordEditor",
 			"Shows or hides the chord editor with the Chord Assistant, for the selected chord event, in the lower "
 			"zone.",
@@ -3006,7 +3085,7 @@ namespace gnubase::app
 							{command.keys, command.id, engine::Json::object(), list ? "listEditor" : "keyEditor"});
 				// F switches the focused key, drum or audio part editor's own auto-scroll (pp. 316, 1192, 693-694).
 				if (std::string(command.id) == "view.autoScroll")
-					for (const char* zone : {"keyEditor", "controllerLanes", "audioPartEditor"})
+					for (const char* zone : {"keyEditor", "controllerLanes", "audioPartEditor", "tempoEditor"})
 						m_keys.bind({command.keys, command.id, engine::Json::object(), zone});
 				// The nudge keys and Snap On/Off work in the audio part editor too (pp. 62, 105, 1567): the nudge
 				// commands act on its selected events (runProjectCommand), Snap On/Off on the project.
@@ -3016,9 +3095,10 @@ namespace gnubase::app
 				// The tools' keys choose them in the audio part editor too (pp. 65, 694-695).
 				if (std::string_view(command.id).rfind("tool.", 0) == 0)
 					m_keys.bind({command.keys, command.id, engine::Json::object(), "audioPartEditor"});
-				// The zoom keys work in the sample editor too (pp. 101, 623).
+				// The zoom keys work in the sample editor (pp. 101, 623) and the tempo track editor too.
 				if (ui::AudioPartEditor::zoomAction(command.id))
-					m_keys.bind({command.keys, command.id, engine::Json::object(), "sampleEditor"});
+					for (const char* zone : {"sampleEditor", "tempoEditor"})
+						m_keys.bind({command.keys, command.id, engine::Json::object(), zone});
 				if (ui::SampleEditor::isProcessCommand(command.id))
 				{
 					const std::string sampleCommand = "sampleEditor." + std::string(command.id).substr(5);
@@ -3102,6 +3182,9 @@ namespace gnubase::app
 			else if (id == "automation.selectAllEvents")
 				m_keys.enableWhen(command.id, [this](ui::Window&, Rml::Element*)
 					{ return m_trackList != nullptr && !m_trackList->selectedLanes().empty(); });
+			else if (id == "track.setRecordFolderSelected")
+				m_keys.enableWhen(command.id, [this](ui::Window&, Rml::Element*)
+					{ return m_trackList != nullptr && m_trackList->selectsType("audio"); });
 			else if (id == "track.pasteAutomationAll")
 				m_keys.enableWhen(command.id, [this](ui::Window&, Rml::Element*)
 					{ return m_trackList != nullptr && m_trackList->automationCopied(); });
@@ -3743,7 +3826,7 @@ namespace gnubase::app
 			recallSettings.ok())
 			*m_snapshotRecall = recallSettings.value.at("value");
 		// Sync Selection in Project Window and Mixer and Track Selection Follows Event Selection (reference manual
-		// pp. 1596, 1600), now and when they change.
+		// pp. 1596, 1600), and 'Edit Solo'/'Record in MIDI Editors' Follow Focus (p. 1595), now and when they change.
 		const auto selectionSettings = [this](const engine::Json& values)
 		{
 			if (const auto value = values.find("ui.syncSelection"); value != values.end() && value->is_boolean())
@@ -3754,9 +3837,13 @@ namespace gnubase::app
 			if (const auto value = values.find("ui.trackSelectionFollowsEvents");
 				value != values.end() && value->is_boolean())
 				m_trackSelectionFollowsEvents = value->get<bool>();
+			if (const auto value = values.find("editing.soloRecordFollowFocus");
+				value != values.end() && value->is_boolean())
+				m_soloRecordFollowFocus = value->get<bool>();
 		};
 		selectionSettings({{"ui.syncSelection", setting("ui.syncSelection")},
-			{"ui.trackSelectionFollowsEvents", setting("ui.trackSelectionFollowsEvents")}});
+			{"ui.trackSelectionFollowsEvents", setting("ui.trackSelectionFollowsEvents")},
+			{"editing.soloRecordFollowFocus", setting("editing.soloRecordFollowFocus")}});
 		m_selectionSettingsChanged.push_back(m_binding.on("settings.changed",
 			[selectionSettings](const engine::Event& event) { selectionSettings(event.data.at("values")); }));
 		m_snapshotRecallChanged.push_back(m_binding.on("settings.changed",
@@ -4419,6 +4506,10 @@ namespace gnubase::app
 		}
 		if (Rml::Element* tracks = document.GetElementById("track-list"))
 			m_trackList = std::make_unique<ui::TrackList>(*m_eventDisplay, m_binding, m_meters, m_strings, *tracks);
+		// The visibility agents that pick tracks by the selection take the track list's (reference manual p. 456).
+		if (m_trackVisibility)
+			m_trackVisibility->setSelection(
+				[this] { return m_trackList ? m_trackList->selection() : std::vector<uint64_t>(); });
 		if (m_trackList)
 			m_colorMenu = std::make_unique<ui::ColorMenu>([this] { return m_eventDisplay.get(); },
 				[this] { return m_trackList.get(); }, m_binding, m_strings, document);
@@ -4580,11 +4671,11 @@ namespace gnubase::app
 		// The render dialog's File Path (reference manual p. 1473).
 		if (m_trackList)
 			m_trackList->onChooseFolder(
-				[this](std::function<void(const std::string&)> chosen)
+				[this](const std::string& title, std::function<void(const std::string&)> chosen)
 				{
 					ui::FileDialog dialog;
 					dialog.kind = ui::FileDialogKind::Folder;
-					dialog.title = m_strings.text("fileDialog.filePath");
+					dialog.title = title;
 					dialog.parent = m_main.id();
 					m_shell.showFileDialog(dialog,
 						[chosen = std::move(chosen)](const ui::FileDialogResult& result)
@@ -4867,6 +4958,12 @@ namespace gnubase::app
 		}
 		document->Show();
 		m_tempoEditor = std::make_unique<ui::TempoEditor>(m_engine, m_binding, m_strings, *document);
+		m_tempoEditor->onDialog(
+			[this](const std::string& file)
+			{
+				if (ui::Window* found = m_shell.find(m_tempoWindow))
+					openDialog(*found, file.c_str());
+			});
 		m_docking.saveWindows();
 		return m_tempoEditor.get();
 	}
@@ -4935,6 +5032,31 @@ namespace gnubase::app
 				"head-tracking.rml")
 				.Show();
 		m_docking.saveWindows();
+	}
+
+	ui::PerformanceMonitor* AppUi::togglePerformanceMonitor()
+	{
+		const bool open = performanceMonitor() != nullptr;
+		m_performanceMonitor.reset();
+		if (open)
+		{
+			m_shell.close(m_performanceMonitorWindow);
+		}
+		else
+		{
+			Rml::ElementDocument& document = openWindow(m_performanceMonitorWindow, "performanceMonitor",
+				m_strings.text("performanceMonitor.title"), {460, 560}, "performance-monitor.rml");
+			m_performanceMonitor = std::make_unique<ui::PerformanceMonitor>(m_binding, m_strings, document);
+			hookReload(document,
+				[this](Rml::ElementDocument& loaded)
+				{
+					m_performanceMonitor.reset();
+					m_performanceMonitor = std::make_unique<ui::PerformanceMonitor>(m_binding, m_strings, loaded);
+				});
+			document.Show();
+		}
+		m_docking.saveWindows();
+		return m_performanceMonitor.get();
 	}
 
 	Rml::ElementDocument& AppUi::openWindow(
@@ -6766,6 +6888,28 @@ namespace gnubase::app
 					});
 				return engine::Json::object();
 			});
+		// User Interface Scaling (reference manual p. 565) of a window that shows an instrument's panel.
+		m_lua.addFunction("ui.scaleWindow",
+			[this](const engine::Json& parameters)
+			{
+				m_shell.post(
+					[this, window = parameters.at("window").get<ui::WindowId>(),
+						scale = parameters.at("scale").get<float>()] { m_shell.setContentScale(window, scale); });
+				return engine::Json::object();
+			});
+		// The same for an external instrument's panel (#1867), whose drags change a setting: one change for each frame.
+		m_lua.addFunction("ui.refreshInstrumentPanel",
+			[this](const engine::Json& parameters)
+			{
+				m_shell.post(
+					[this, window = parameters.at("window").get<ui::WindowId>()]
+					{
+						for (const auto& [id, document] : instrumentPanels())
+							if (id == window)
+								document->DispatchEvent("panelrefresh", Rml::Dictionary());
+					});
+				return engine::Json::object();
+			});
 	}
 
 	void AppUi::addMetronomeSetup()
@@ -7064,6 +7208,11 @@ namespace gnubase::app
 			}
 		if (id == "view.autoScroll")
 		{
+			if (ui::TempoEditor* tempo = tempoEditorIn(window))
+			{
+				tempo->toggleAutoScroll();
+				return;
+			}
 			if (ui::KeyEditor* keys = keyEditorOf(zone); keys != nullptr && keys->hasRuler())
 			{
 				keys->toggleAutoScroll();
@@ -7097,6 +7246,11 @@ namespace gnubase::app
 				m_sampleEditor.editor->zoomAction(*action);
 				return;
 			}
+			if (ui::TempoEditor* tempo = tempoEditorIn(window))
+			{
+				tempo->zoom(*action);
+				return;
+			}
 			if (ui::AudioPartEditor* audio = audioPartEditorOf(zone))
 			{
 				audio->zoom(*action);
@@ -7105,6 +7259,11 @@ namespace gnubase::app
 		}
 		if (m_eventDisplay)
 			m_eventDisplay->actions().at(id)();
+	}
+
+	ui::TempoEditor* AppUi::tempoEditorIn(const ui::Window& window)
+	{
+		return window.id() == m_tempoWindow ? tempoEditor() : nullptr;
 	}
 
 	bool AppUi::projectCommandEnabled(const std::string& id, ui::Window& window, Rml::Element* zone)
@@ -7160,6 +7319,8 @@ namespace gnubase::app
 		{
 			if (window.id() == m_sampleEditor.window && m_sampleEditor.editor)
 				return m_sampleEditor.editor->canZoom(*action);
+			if (tempoEditorIn(window) != nullptr)
+				return ui::TempoEditor::canZoom(*action);
 			if (const ui::AudioPartEditor* audio = audioPartEditorOf(zone))
 				return audio->canZoom(*action);
 		}

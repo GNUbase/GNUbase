@@ -678,7 +678,7 @@
 <body class="panel-window" data-i18n-help="help.dialog.arrangerEditor" onload="ArrangerEditor.load(document)" onunload="ArrangerEditor.document = nil" onmouseup="ArrangerEditor.release(event)"
 	data-i18n-document-title="arrangerEditor.title">
 	<div id="toolbar" class="toolbar">
-		<button id="arranger-mode" class="toggle" title="Activate Arranger Mode" data-i18n-title="arrangerEditor.modeTip" data-i18n="arrangerEditor.mode" onclick="ArrangerEditor.toggleMode()">Arranger Mode</button>
+		<button id="arranger-mode" class="toggle text" title="Activate Arranger Mode" data-i18n-title="arrangerEditor.modeTip" data-i18n="arrangerEditor.mode" onclick="ArrangerEditor.toggleMode()">Arranger Mode</button>
 		<button id="first-step" title="First Chain Step" data-i18n-title="arrangerEditor.firstStepTip" onclick="ArrangerEditor.stepBy(-1000000)">|&lt;</button>
 		<button id="previous-step" title="Previous Chain Step" data-i18n-title="arrangerEditor.previousStepTip" onclick="ArrangerEditor.stepBy(-1)">&lt;</button>
 		<button id="next-step" title="Next Chain Step" data-i18n-title="arrangerEditor.nextStepTip" onclick="ArrangerEditor.stepBy(1)">&gt;</button>

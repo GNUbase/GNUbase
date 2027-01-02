@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 add_library(gnubase-testutils STATIC
+	testutils/cocoaview.h
 	testutils/commandholds.h
 	testutils/fakeui.cpp testutils/fakeui.h
 	testutils/goldenimage.cpp testutils/goldenimage.h
@@ -260,6 +261,7 @@ add_executable(gnubase-tests
 	pluginslots_tests.cpp
 	peaks_tests.cpp
 	performance_tests.cpp
+	performancemonitor_ui_tests.cpp
 	pitchsegments_tests.cpp
 	pitchsegments_ui_tests.cpp
 	playback_tests.cpp
@@ -332,6 +334,7 @@ add_executable(gnubase-tests
 	tempocontrols_ui_tests.cpp
 	tempoaccuracy_tests.cpp
 	tempodetection_tests.cpp
+	tempoeditor_ui_tests.cpp
 	tempotrack_ui_tests.cpp
 	testing_tests.cpp
 	testrun_tempfolder.cpp
@@ -454,7 +457,9 @@ if(GNUBASE_TEST_PLUGINS)
 	add_executable(gnubase-testpluginhost pluginhost/main.cpp)
 	target_link_libraries(gnubase-testpluginhost PRIVATE gnubase-testformat)
 	gnubase_target_defaults(gnubase-testpluginhost)
-	target_sources(gnubase-tests PRIVATE pluginhost_tests.cpp)
+	target_sources(gnubase-tests PRIVATE
+		pluginhost_tests.cpp
+		testutils/editorframe.cpp testutils/editorframe.h)
 	target_sources(gnubase-tests PRIVATE pluginhostcounts_tests.cpp)
 	# The bridges (cmake/bridges.cmake), with the shipped plugin host, next to which they are, and their test plugins.
 	target_sources(gnubase-tests PRIVATE pluginbridge_tests.cpp)
@@ -627,6 +632,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 	gnubase_target_defaults(gnubase-testcompositor)
 	pkg_check_modules(WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
 	target_sources(gnubase-tests PRIVATE
+		displaylost_tests.cpp
+		testutils/environment.h
+		testutils/xvfb.cpp
+		testutils/xvfb.h
 		wayland/kwin.cpp
 		wayland_tests.cpp)
 	if(GNUBASE_TEST_PLUGINS)

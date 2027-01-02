@@ -97,6 +97,8 @@ namespace gnubase::engine
 	// Partial hardware routing edit; throws invalid_argument for inconsistent slots or mappings.
 	void changeHardwareRouting(Bus& bus, const Json& json);
 	Json toJson(const Track& track);
+	// The lanes of a track's soloLanes, each once and ascending; what is no lane (0 to 1000) is left out.
+	std::vector<int> soloLanesFromJson(const Json& json);
 	Json toJson(const Channel& channel);
 	// Which side-chain input of a plugin a send's or direct route's JSON names (#74), 0 without one or for one no
 	// plugin has.
@@ -211,9 +213,10 @@ namespace gnubase::engine
 	// A track's height in the track list, in dp before vertical zoom: trackLayout.set's range.
 	inline constexpr double g_minTrackHeight = 20.0;
 	inline constexpr double g_maxTrackHeight = 400.0;
-	// {heights: [{track, height}], folded}; trackLayoutFromJson takes what is valid and leaves out the rest, and
-	// brings heights into the range.
-	Json toJson(const TrackLayout& layout);
+	// {heights: [{track, height}], laneHeights: [{track, lane, height}], folded}, without laneHeights while no lane of
+	// the project's tracks has one; trackLayoutFromJson takes what is valid and leaves out the rest, and brings heights
+	// into the range.
+	Json toJson(const TrackLayout& layout, const Project& project);
 	TrackLayout trackLayoutFromJson(const Json& json);
 	// {workspaces: [{name, layout}], active: {type, name}}; workspacesFromJson takes what is valid.
 	Json toJson(const ProjectWorkspaces& workspaces);
@@ -233,6 +236,12 @@ namespace gnubase::engine
 	// tempo map can't have.
 	Json toJson(const time::TempoMap& tempo);
 	time::TempoMap tempoFromJson(const Json& points);
+
+	// The visible tempo limits as project.get and tempo.limitsChanged report them and the project file keeps them
+	// (tempo.cpp): lower and upper in BPM, null for one that follows the tempo events. setTempoLimits changes those
+	// that limits has, and throws std::invalid_argument for limits that tempo.setLimits refuses.
+	Json tempoLimitsJson(const Project& project);
+	void setTempoLimits(Project& project, const Json& limits);
 
 	// The arranger (#167) as arranger.get describes it, arranger.changed announces it and the project file keeps it:
 	// the arranger track (0 for none); its events in timeline order, positions in the track's time base and start

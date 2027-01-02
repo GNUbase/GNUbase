@@ -470,8 +470,7 @@ namespace gnubase::engine::midi
 		const Json integerSchema = {{"type", "integer"}};
 		const Json numberSchema = {{"type", "number"}};
 		const Json booleanSchema = {{"type", "boolean"}};
-		const Json scale =
-			objectSchema({{"root", integerSchema}, {"type", enumSchema(scaleTypeNames())}}, {"root", "type"});
+		const Json scale = objectSchema({{"root", integerSchema}, {"type", {{"type", "string"}}}}, {"root", "type"});
 		const Json partsResult = {
 			{"type", "object"}, {"properties", {{"parts", arraySchema(idSchema)}}}, {"required", {"parts"}}};
 		const char* const selection = " notes limits it to these notes of the parts.";
@@ -479,7 +478,8 @@ namespace gnubase::engine::midi
 		const std::vector<PartCommand> commands = {
 			{"midi.transpose", "Transpose",
 				"Transposes the notes of MIDI parts by semitones (-127 to 127). fromScale and toScale (a root 0-11, 0 "
-				"is C, and a scale type) correct the notes from one scale to another: a note moves from its degree "
+				"is C, and a scale type, as midi.scales lists them) correct the notes from one scale to another: a "
+				"note moves from its degree "
 				"in fromScale to the same degree in toScale, and notes outside fromScale, or all of them when the "
 				"scales have a different number of degrees, go to the closest note of toScale. lowest and highest "
 				"(0-127) keep notes in range: a note that leaves it moves by octaves into it, or to the limit it "

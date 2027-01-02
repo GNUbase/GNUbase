@@ -180,6 +180,26 @@ TEST_CASE("a window's dp ratio is its monitor's scale times the user's UI scale"
 	CHECK(boxWidth(window) == 300.0F);
 }
 
+TEST_CASE("one window's content can have a scale of its own, on top of the user's", "[unit]")
+{
+	Ui ui({primary()});
+	const ui::Window& window = ui.shell.open(at({100, 100, 400, 300}));
+	const ui::Window& other = ui.shell.open(at({600, 100, 400, 300}));
+	ui.shell.setUiScale(1.5F);
+	ui.shell.setContentScale(window.id(), 2.0F);
+	CHECK(window.dpRatio() == 3.0F);
+	CHECK(window.context().GetDensityIndependentPixelRatio() == 3.0F);
+	CHECK(ui.shell.bounds(window.id()) == ui::Rect{100, 100, 800, 600}); // with room for it
+	CHECK(other.dpRatio() == 1.5F);
+	ui.shell.setContentScale(window.id(), 2.0F);
+	CHECK(ui.shell.bounds(window.id()) == ui::Rect{100, 100, 800, 600});
+	ui.shell.setUiScale(1.0F);
+	CHECK(window.dpRatio() == 2.0F);
+	ui.shell.setContentScale(window.id(), 1.0F);
+	CHECK(window.dpRatio() == 1.0F);
+	CHECK(ui.shell.bounds(window.id()) == ui::Rect{100, 100, 400, 300});
+}
+
 TEST_CASE("windows on monitors with different scales lay out at their own scale", "[unit]")
 {
 	Ui ui({primary(), retina()});
@@ -449,6 +469,33 @@ TEST_CASE("requestClose and requestQuit do what the window system's close and qu
 	CHECK(closing.size() == 1);
 	CHECK(ui.shell.running());
 	CHECK(ui.shell.find(main) != nullptr);
+}
+
+TEST_CASE("without its display server the shell quits as on a signal, and draws no more", "[unit]")
+{
+	std::vector<ui::WindowId> saving;
+	Ui ui({primary()});
+	const ui::WindowId main = ui.shell.open(at({100, 100, 800, 600})).id();
+	ui.shell.step(milliseconds(0));
+	const int drawn = ui.renderer.presents(main);
+
+	SECTION("with a handler, once it has saved")
+	{
+		ui.shell.onSignalQuit([&saving](ui::Window& window) { saving.push_back(window.id()); });
+		ui.windows.push({ui::WindowEventKind::DisplayLost});
+		ui.shell.requestRender();
+		ui.shell.step(milliseconds(0));
+		CHECK(saving == std::vector<ui::WindowId>{main});
+		CHECK(ui.shell.running());
+		CHECK(ui.renderer.presents(main) == drawn);
+		CHECK_FALSE(ui.shell.idleTimeout().has_value()); // it doesn't keep trying
+	}
+	SECTION("without one at once")
+	{
+		ui.windows.push({ui::WindowEventKind::DisplayLost});
+		CHECK(ui.shell.run() == 0);
+		CHECK_FALSE(ui.shell.running());
+	}
 }
 
 TEST_CASE("windows are drawn only when something changed", "[unit]")

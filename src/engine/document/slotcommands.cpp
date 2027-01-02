@@ -7,6 +7,8 @@
 #include "engine/audio/externalinstruments.h"
 #include "engine/document/channelsettings.h"
 #include "engine/document/document.h"
+#include "engine/document/editorsettings.h"
+#include "engine/document/extensions.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
@@ -156,6 +158,17 @@ namespace gnubase::engine
 					isPluginId(channel->second.instrument),
 				"channel " + std::to_string(id) + " has no hosted instrument");
 			return {id, channel->second.instrument};
+		}
+
+		// The plugin whose editors a command is about: the one it names, or that of the slot.
+		std::string editorPlugin(const Project& project, const Json& parameters)
+		{
+			require(parameters.contains("slot") != parameters.contains("plugin"), "give a slot or a plugin");
+			if (parameters.contains("slot"))
+				return findEditorSlot(project, parameters).plugin;
+			auto plugin = parameters.at("plugin").get<std::string>();
+			require(isPluginId(plugin), "plugin must be a plugin id");
+			return plugin;
 		}
 
 		using SlotStatus = std::function<std::string(ObjectId)>;
@@ -418,6 +431,16 @@ namespace gnubase::engine
 			return found != project.channels.end() ? &found->second : nullptr;
 		}
 
+		// A channel whose strip a command names: one with audio.
+		Channel& stripChannel(Project& project, const Json& parameters)
+		{
+			const auto id = parameters.at("channel").get<ObjectId>();
+			const auto found = project.channels.find(id);
+			require(found != project.channels.end(), "no channel " + std::to_string(id));
+			require(found->second.format != ChannelFormat::None, "channel " + std::to_string(id) + " has no audio");
+			return found->second;
+		}
+
 		// The side-chain sources a command gives, checked against the project as it is: a channel with audio, a level
 		// in the fader's range and no loop back from target, the slot or the instrument's channel.
 		std::vector<SideChainSource> sideChainSources(
@@ -455,7 +478,7 @@ namespace gnubase::engine
 		}
 
 		// Keep each configured connection as a separate row, including inactive sends and direct routes.
-		Json sideChainRoutes(const Project& project, ObjectId slot, const std::vector<SideChainSource>& sources)
+		Json sideChainRoutes(const std::vector<SideChainSource>& sources)
 		{
 			Json routes = Json::array();
 			for (size_t index = 0; index < sources.size(); ++index)
@@ -465,6 +488,12 @@ namespace gnubase::engine
 					{{"type", "source"}, {"input", source.input}, {"channel", source.channel}, {"index", index},
 						{"enabled", source.enabled}, {"level", source.level}, {"preFader", source.preFader}});
 			}
+			return routes;
+		}
+
+		Json sideChainRoutes(const Project& project, ObjectId slot, const std::vector<SideChainSource>& sources)
+		{
+			Json routes = sideChainRoutes(sources);
 			for (const auto& [id, channel] : project.channels)
 			{
 				if (channel.format == ChannelFormat::None)
@@ -598,7 +627,6 @@ namespace gnubase::engine
 
 		constexpr const char* g_defaultPresetsKey = "plugins.defaultPresets";
 		constexpr const char* g_presetFavoritesKey = "plugins.presetFavorites";
-		constexpr const char* g_allowWindowResizeKey = "plugins.allowWindowResize";
 
 		struct PresetRef
 		{
@@ -1436,6 +1464,43 @@ namespace gnubase::engine
 				return Json{{"channel", std::move(described)}};
 			});
 
+		const std::string stripInputs = "The inputs are 0 for the gate, 1 for the compressor, whatever its type, and 2 "
+										"for the tools, the de-esser or "
+										"the envelope shaper. ";
+		add(engine,
+			{"channel.setSideChain", 1,
+				"Gives the channel strip's dynamics of a channel with audio (not of a bus) their side-chain sources: "
+				"each "
+				"is a send from a channel into an input, at a level in dB, before or after that channel's fader; "
+				"sources "
+				"into one input add up. " +
+					stripInputs +
+					"A module goes by them instead of the channel's own audio while its sideChain switch in "
+					"channel.set's "
+					"strip (gate, compressor or tools) is on. What sideChain gives replaces all sources; null or an "
+					"empty "
+					"array removes them. Loops, MIDI channels and levels outside the fader's range are refused, and "
+					"enabled "
+					"false silences a source. project.get has the sources as the channel's stripSideChain. One undo "
+					"step; "
+					"emits channel.changed and returns the channel.",
+				objectSchema({{"channel", idSchema}, {"sideChain", sideChainSchema}}, {"channel", "sideChain"}),
+				{{"type", "object"}, {"properties", {{"channel", {{"type", "object"}}}}}, {"required", {"channel"}}},
+				false},
+			[](Project& project, CommandContext& context)
+			{
+				Channel& channel = stripChannel(project, context.parameters());
+				std::vector<SideChainSource> sources =
+					sideChainSources(project, channel.id, context.parameters().at("sideChain"), "channel strip");
+				for (const SideChainSource& source : sources)
+					require(
+						source.input < g_stripSideChains.size(), "a channel strip has the side-chain inputs 0 to 2");
+				channel.stripSideChain = std::move(sources);
+				Json described = toJson(channel);
+				context.emit("channel.changed", {{"channel", described}});
+				return Json{{"channel", std::move(described)}};
+			});
+
 		const Json stringSchema = {{"type", "string"}};
 		const Json routeTypeSchema = {{"type", "string"}, {"enum", {"source", "output", "directRoute", "send"}}};
 		const Json routeSchema = objectSchema(
@@ -1474,6 +1539,34 @@ namespace gnubase::engine
 				return Json{{"enabled", enabled.value_or(!routes.empty())},
 					{"status", m_slotStatus ? m_slotStatus(target.id) : "noDevice"}, {"inputs", std::move(inputs)},
 					{"routes", std::move(routes)}};
+			});
+
+		add(engine,
+			{"channel.sideChainRouting", 1,
+				"Describes the side-chain routing of a channel strip's dynamics, as plugin.sideChainRouting does a "
+				"plugin's: "
+				"inputs, each with its name, which is its module's key in channel.set's strip, and enabled, that "
+				"module's "
+				"sideChain switch, and routes, the sources (channel.setSideChain). " +
+					stripInputs,
+				objectSchema({{"channel", idSchema}}, {"channel"}),
+				objectSchema({{"inputs",
+								  arraySchema(objectSchema(
+									  {{"input", countSchema}, {"name", stringSchema}, {"enabled", booleanSchema}},
+									  {"input", "name", "enabled"}))},
+								 {"routes", arraySchema(routeSchema)}},
+					{"inputs", "routes"}),
+				true},
+			[](Project& project, CommandContext& context)
+			{
+				const Channel& channel = stripChannel(project, context.parameters());
+				const StripModules& modules = channel.sections.modules;
+				const std::array<double, g_stripSideChains.size()> on = {
+					modules.gateSideChain, modules.compressorSideChain, modules.toolsSideChain};
+				Json inputs = Json::array();
+				for (size_t i = 0; i < on.size(); ++i)
+					inputs.push_back({{"input", i}, {"name", g_stripSideChains.at(i)}, {"enabled", on.at(i) >= 0.5}});
+				return Json{{"inputs", std::move(inputs)}, {"routes", sideChainRoutes(channel.stripSideChain)}};
 			});
 
 		const auto outputsOf = [this](ObjectId channel)
@@ -2761,10 +2854,17 @@ namespace gnubase::engine
 				{"width", {{"type", "integer"}, {"minimum", 1}}}, {"height", {{"type", "integer"}, {"minimum", 1}}}},
 			{"x", "y", "width", "height"});
 		const Json editorSchema = objectSchema(
-			{{"slot", idSchema}, {"floating", {{"type", "boolean"}}}, {"width", {{"type", "integer"}, {"minimum", 1}}},
-				{"height", {{"type", "integer"}, {"minimum", 1}}}, {"canResize", {{"type", "boolean"}}},
-				{"shown", {{"type", "boolean"}}}, {"frame", frameSchema}},
-			{"slot", "floating", "width", "height", "canResize", "shown"});
+			{{"slot", idSchema}, {"name", {{"type", "string"}}}, {"floating", {{"type", "boolean"}}},
+				{"width", {{"type", "integer"}, {"minimum", 1}}}, {"height", {{"type", "integer"}, {"minimum", 1}}},
+				{"canResize", {{"type", "boolean"}}}, {"shown", {{"type", "boolean"}}}, {"frame", frameSchema}},
+			{"slot", "name", "floating", "width", "height", "canResize", "shown"});
+		const auto editorName = [this](const EditorSlot& editor)
+		{
+			const auto slot = m_project.slots.find(editor.slot);
+			if (slot == m_project.slots.end())
+				return instrumentName(editor.plugin);
+			return slot->second.name.empty() ? editor.plugin : slot->second.name;
+		};
 		const Json editorSlotSchema = objectSchema({{"slot", idSchema}}, {"slot"});
 		// The jobs of the editor commands for one slot run one after the other, in the order the commands were sent:
 		// each waits for the one before it to be done, so a close and an open sent without waiting announce
@@ -2812,28 +2912,71 @@ namespace gnubase::engine
 				"as a whole, also when the editor would take a scale: the reference manual's Allow Window to be "
 				"Resized (pp. 565, 988). A plugin-specific setting, kept per plugin id in the user setting "
 				"plugins.allowWindowResize, not in the project; the setting takes effect the next time the editor "
-				"opens. The slot is an insert slot or a hosted instrument slot, whose slot id is the channel's id "
+				"opens. Give the plugin's id, such as an extension's, or a slot that has it: an insert slot or a "
+				"hosted instrument slot, whose slot id is the channel's id "
 				"(#73). Emits settings.changed and returns the plugin and allow.",
-				objectSchema({{"slot", idSchema}, {"allow", {{"type", "boolean"}}}}, {"slot", "allow"}),
+				objectSchema({{"slot", idSchema}, {"plugin", {{"type", "string"}, {"minLength", 1}}},
+								 {"allow", {{"type", "boolean"}}}},
+					{"allow"}),
 				objectSchema({{"plugin", {{"type", "string"}, {"minLength", 1}}}, {"allow", {{"type", "boolean"}}}},
 					{"plugin", "allow"}),
 				false},
 			[this, &engine](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
-				const EditorSlot slot = findEditorSlot(m_project, parameters);
+				const std::string plugin = editorPlugin(m_project, parameters);
 				const bool allow = parameters.at("allow").get<bool>();
 				engine.modifySetting(context, g_allowWindowResizeKey,
-					[&slot, allow](const Json& current)
+					[&plugin, allow](const Json& current)
 					{
 						Json plugins = current.is_object() ? current : Json::object();
 						if (allow)
-							plugins[slot.plugin] = true;
+							plugins[plugin] = true;
 						else
-							plugins.erase(slot.plugin);
+							plugins.erase(plugin);
 						return plugins;
 					});
-				return Json{{"plugin", slot.plugin}, {"allow", allow}};
+				return Json{{"plugin", plugin}, {"allow", allow}};
+			});
+		addControl(engine,
+			{"plugin.setEditorScale", 1,
+				"Scales the editor of a slot's plugin up or down: the reference manual's User Interface Scaling (p. "
+				"565). scale is a factor on top of the UI scale (the user setting ui.scale). It is kept per plugin id "
+				"in the user setting plugins.editorScale, not in the project, and counts for every slot with the "
+				"plugin: open editors take it at once, and plugin.editorResized follows with their new size, except "
+				"LV2 editors, which take it the next time they open. The id of a built-in instrument (builtin:<id>) "
+				"scales its panel. Without effect on an editor that takes no scale, "
+				"as those that leave scaling to the operating system and those with Allow Window to be Resized "
+				"(plugin.setAllowWindowResize). Give the plugin's id, such as an extension's, or a slot that has it: "
+				"an insert slot or a "
+				"hosted instrument slot, whose slot id is the channel's id (#73). Emits settings.changed and returns "
+				"the plugin and the scale.",
+				objectSchema({{"slot", idSchema}, {"plugin", {{"type", "string"}, {"minLength", 1}}},
+								 {"scale", {{"type", "number"}, {"minimum", 0.5}, {"maximum", 4}}}},
+					{"scale"}),
+				objectSchema({{"plugin", {{"type", "string"}, {"minLength", 1}}}, {"scale", {{"type", "number"}}}},
+					{"plugin", "scale"}),
+				false},
+			[this, &engine](CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				const std::string plugin = editorPlugin(m_project, parameters);
+				const auto scale = parameters.at("scale").get<double>();
+				engine.modifySetting(context, g_editorScaleKey,
+					[&plugin, scale](const Json& current)
+					{
+						Json plugins = current.is_object() ? current : Json::object();
+						if (scale == 1.0)
+							plugins.erase(plugin);
+						else
+							plugins[plugin] = scale;
+						return plugins;
+					});
+				const double whole = engine.setting("ui.scale").get<double>() * scale;
+				if (m_slotEditors.setScale)
+					m_slotEditors.setScale(plugin, whole);
+				extensionEditors().setScale(plugin, whole);
+				return Json{{"plugin", plugin}, {"scale", scale}};
 			});
 		addControl(engine,
 			{"plugin.setEditorOwner", 1,
@@ -2858,12 +3001,16 @@ namespace gnubase::engine
 				"and shows the editor in its host process; floating asks for a window of the plugin's own instead of "
 				"one "
 				"that the host process makes for it, a plugin that only has the other kind opens that, and scale is "
-				"the UI scale (the user setting ui.scale by default), on top of the scale of the monitor. On success "
-				"plugin.editorOpened follows with the slot, whether it is floating, "
+				"the UI scale (the user setting ui.scale by default), on top of the scale of the monitor and the "
+				"plugin's own (plugin.setEditorScale). On success "
+				"plugin.editorOpened follows with the slot, the plugin's name, whether it is floating, "
 				"its size, whether it can be resized, whether the plugin has it shown (shown is false while the "
 				"plugin hid its editor) and, for an editor in a frame window of its host process, frame: the outer "
-				"rectangle of that window on the desktop, in its pixels (x, y, width, height), for GNUbase's editor "
-				"header; plugin.editorFrame announces later moves and resizes of the frame. The job's result is the "
+				"rectangle of that window on the desktop (x, y, width, height), for GNUbase's editor header, in the "
+				"desktop's pixels, on macOS in points from the primary monitor's upper left corner. On X11 it can be "
+				"missing until the window manager has placed the window and plugin.editorFrame tells where, and on "
+				"Wayland no frame has one. "
+				"plugin.editorFrame announces later moves and resizes of the frame. The job's result is the "
 				"same editor. If the slot's editor is already "
 				"open this is a no-op that calls neither the plugin nor emits plugin.editorOpened, and the job's "
 				"result is the "
@@ -2872,29 +3019,27 @@ namespace gnubase::engine
 								 {"scale", {{"type", "number"}, {"exclusiveMinimum", 0}}}},
 					{"slot"}),
 				jobResult, false},
-			[this, &engine, takeTurn](CommandContext& context)
+			[this, &engine, takeTurn, editorName](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
 				const EditorSlot slot = findEditorSlot(m_project, parameters);
 				const bool floating = parameters.value("floating", false);
-				std::optional<double> scale;
-				if (parameters.contains("scale"))
-				{
-					scale = parameters.at("scale").get<double>();
-					require(std::isfinite(*scale) && *scale > 0.0, "scale must be positive");
-				}
+				double scale = parameters.contains("scale") ? parameters.at("scale").get<double>()
+															: engine.setting("ui.scale").get<double>();
+				require(std::isfinite(scale) && scale > 0.0, "scale must be positive");
 				const ObjectId slotId = slot.slot;
 				const std::string plugin = slot.plugin;
 				const auto open = m_slotEditors.open;
 				require(static_cast<bool>(open), "plugin editors are not available");
-				const Json& resizeAllowed = engine.setting(g_allowWindowResizeKey);
-				const bool allowWindowResize = resizeAllowed.is_object() && resizeAllowed.value(plugin, false);
-				plugins::SlotInstances::PendingEditor pending = open(slotId, floating, scale, allowWindowResize);
+				scale *= editorScaleFactor(engine, plugin);
+				plugins::SlotInstances::PendingEditor pending =
+					open(slotId, floating, scale, allowsWindowResize(engine, plugin));
 				const auto turn = takeTurn(slotId);
 				const auto result =
 					std::make_shared<std::future<plugins::SlotInstances::EditorResult>>(std::move(pending.result));
 				return engine.startJob("plugin.openEditor",
-					[slotId, plugin, generation = pending.generation, result, turn](JobContext& job)
+					[slotId, plugin, name = editorName(slot), generation = pending.generation, result, turn](
+						JobContext& job)
 					{
 						turn->begin();
 						const EditorTurnEnd end{turn};
@@ -2902,8 +3047,9 @@ namespace gnubase::engine
 						if (!opened.ok)
 							throw std::runtime_error(
 								opened.error.empty() ? "the plugin cannot open its editor" : opened.error);
-						Json editor = {{"slot", slotId}, {"floating", opened.floating}, {"width", opened.width},
-							{"height", opened.height}, {"canResize", opened.canResize}, {"shown", opened.shown}};
+						Json editor = {{"slot", slotId}, {"name", name}, {"floating", opened.floating},
+							{"width", opened.width}, {"height", opened.height}, {"canResize", opened.canResize},
+							{"shown", opened.shown}};
 						Json frame = Json();
 						if (opened.frame)
 						{
@@ -2935,7 +3081,7 @@ namespace gnubase::engine
 						{"shown", {{"type", "boolean"}}}, {"frame", frameSchema}},
 					{"slot", "plugin", "generation", "floating", "width", "height", "canResize", "shown"}),
 				editorSchema, false},
-			[this](CommandContext& context)
+			[this, editorName](CommandContext& context)
 			{
 				require(context.internal(), "only an editor open job can finish it");
 				const Json& parameters = context.parameters();
@@ -2945,7 +3091,7 @@ namespace gnubase::engine
 				require(m_slotEditors.generation &&
 						m_slotEditors.generation(slot.slot) == parameters.at("generation").get<uint64_t>(),
 					"the slot's plugin changed while the editor opened");
-				Json editor = {{"slot", slot.slot}, {"floating", parameters.at("floating")},
+				Json editor = {{"slot", slot.slot}, {"name", editorName(slot)}, {"floating", parameters.at("floating")},
 					{"width", parameters.at("width")}, {"height", parameters.at("height")},
 					{"canResize", parameters.at("canResize")}, {"shown", parameters.at("shown")}};
 				if (parameters.contains("frame") && parameters.at("frame").is_object())

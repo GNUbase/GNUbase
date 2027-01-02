@@ -4161,9 +4161,9 @@ TEST_CASE("the expression editor on a short note just inside the note display's 
 	f.app.call("quantize.set", {{"settings", {{"grid", "1/128"}}}}); // which the click on the note snaps it to
 	f.settle();
 	const double grid = f.box(".key-editor-grid").at("width").get<double>();
-	// The first 128th at least 161dp from the right edge, less than 187: the editor's 160dp fit there, a seventh
+	// The first 128th at least 185dp from the right edge, less than 214: the editor's 184dp fit there, a seventh
 	// narrower they don't.
-	constexpr double minWidth = 160.0; // keyeditor.rcss
+	constexpr double minWidth = 184.0; // keyeditor.rcss
 	const double fromRight = (minWidth + 1.0) * shown->context().GetDensityIndependentPixelRatio();
 	const auto steps = static_cast<int64_t>(std::ceil(fromRight / grid * 128));
 	REQUIRE(static_cast<double>(steps) * grid / 128 <
@@ -4996,13 +4996,13 @@ TEST_CASE("the key editor's and the drum editor's toolbars have sections of thei
 	REQUIRE(f.app.waitUntil([&] { return !docking.sections("editorWindow", "keyEditorToolbar").empty(); }));
 	CHECK(docking.sections("editorWindow", "keyEditorToolbar") ==
 		std::vector<std::string>{"tools", "transpose", "stepInput", "autoSelect", "acousticFeedback", "snap",
-			"soloEditor", "recordInEditor", "trackLoop", "lengthQuantize", "insertVelocity", "autoScroll",
-			"eventColors", "expression", "transpositions"});
+			"soloEditor", "recordInEditor", "insertRetrospective", "trackLoop", "lengthQuantize", "insertVelocity",
+			"autoScroll", "eventColors", "expression", "transpositions"});
 	CHECK(docking.sections("editorWindow", "keyEditorInfoLine") ==
 		std::vector<std::string>{"start", "end", "length", "pitch", "articulations", "lyric", "velocity",
 			"releaseVelocity", "channel", "controllerType", "controllerStart", "controllerValue", "controllerChannel",
 			"curveType"});
-	CHECK(f.elements("#key-toolbar-setup [setup-section]").size() == 15);
+	CHECK(f.elements("#key-toolbar-setup [setup-section]").size() == 16);
 	// Each setup row has the name of its section, in English: Step Input and Auto Select Controllers each once.
 	f.app.ui().click(f.window, of(".key-editor-toolbar .key-tool[key-tool=draw]"), ui::MouseButton::Right, 1, {});
 	REQUIRE(f.app.waitUntil([&] { return f.has("#key-toolbar-setup", "open"); }));
@@ -5017,8 +5017,8 @@ TEST_CASE("the key editor's and the drum editor's toolbars have sections of thei
 	REQUIRE(f.app.waitUntil([&] { return !docking.sections("editorWindow", "drumEditorToolbar").empty(); }));
 	CHECK(docking.sections("editorWindow", "drumEditorToolbar") ==
 		std::vector<std::string>{"tools", "transpose", "stepInput", "autoSelect", "acousticFeedback", "snap",
-			"soloEditor", "recordInEditor", "trackLoop", "lengthQuantize", "insertVelocity", "autoScroll",
-			"eventColors", "drumMap", "pitchVisibility", "solo", "names", "noteLength", "gridType"});
+			"soloEditor", "recordInEditor", "insertRetrospective", "trackLoop", "lengthQuantize", "insertVelocity",
+			"autoScroll", "eventColors", "drumMap", "pitchVisibility", "solo", "names", "noteLength", "gridType"});
 }
 
 TEST_CASE("lyrics typed on the info line go over the notes from the selected one on", "[ui]")
@@ -5596,6 +5596,10 @@ TEST_CASE("the expression editor moves selected points, with Horizontal Snap and
 		return Json();
 	};
 	REQUIRE(f.app.waitUntil([&] { return !moved().is_null(); }));
+	// The editor draws from its own copy of the project, which comes after the engine has the moved point: it is lit
+	// again once that copy is there, and only then does the next press find it.
+	const auto shown = [&] { return f.elements(steps + ".selected").size() == 1; };
+	REQUIRE(f.app.waitUntil(shown));
 	CHECK(findPoint(g_quarter).is_null());
 	CHECK(std::abs(moved().at("value").get<double>()) <= 1.0);
 
@@ -5612,6 +5616,7 @@ TEST_CASE("the expression editor moves selected points, with Horizontal Snap and
 			return std::any_of(points.begin(), points.end(), [](const Json& point)
 				{ return point.at("type") == "tuning" && point.at("position") == 3 * g_quarter / 2; });
 		}));
+	REQUIRE(f.app.waitUntil(shown));
 	CHECK(moved().is_null());
 
 	// With Horizontal Snap off, Ctrl restricts the drag to the horizontal: the value stays.
