@@ -6917,6 +6917,11 @@ TEST_CASE("linked mixer windows continue one another and share what their fader 
 		[&] { return strips(app, first).size() == stripCount && strips(app, second).size() == stripCount; }));
 	const auto channels = [&](Window window) { return findElement(app, window, ".mixer-channels"); };
 	REQUIRE(app.waitUntil([&] { return channels(first) != nullptr && channels(second) != nullptr; }));
+	for (const Window each : {first, second})
+		app.shell().setBounds(*each, {0, 0, 1024, 560});
+	app.shell().find(*first)->requestRender();
+	app.shell().find(*second)->requestRender();
+	app.shell().step(std::chrono::milliseconds(0));
 	const float width = findElement(app, first, ".mixer-channel")->GetOffsetWidth();
 	REQUIRE(width > 0.0F);
 	const auto visible = [&](Window window) { return static_cast<int>(channels(window)->GetClientWidth() / width); };
@@ -7326,6 +7331,7 @@ TEST_CASE("the Cue Sends section has a send for each of eight cue mixes, in the 
 	app.call("mixer.set", {{"mixer", "window1"}, {"channelWidth", 5}});
 	const Window window = openMixer(app, 1);
 	app.shell().setBounds(*window, {0, 0, 1024, height});
+	app.ui().screenshot(window, {}); // lays the toolbar out at the window's new size
 	const auto section = [](uint64_t channel) { return strip(channel) + " [section=cueSends]"; };
 	const auto control = [&](int slot, const std::string& field)
 	{ return section(guitar.channel) + " [param=\"cueSends." + std::to_string(slot) + "." + field + "\"]"; };
@@ -7416,6 +7422,7 @@ TEST_CASE("a cue send takes two lines in a strip of the default width", "[ui]")
 	app.shell().setBounds(*window, {0, 0, 1024, 684});
 	const std::string section = strip(guitar.channel) + " [section=cueSends]";
 	REQUIRE(app.waitUntil([&] { return elements(app, window, section).size() == 1; }));
+	app.ui().screenshot(window, {}); // lays the toolbar out at the window's new size
 	click(app, window, "#mixer-layout");
 	click(app, window, "#mixer-layout-pane [setup-section=cueSends]");
 	app.ui().key(window, "Escape");
@@ -7854,6 +7861,8 @@ TEST_CASE("the mixer window's Channel Overview shows the channels as boxes and n
 		tracks.push_back(addTrack(app, "audio", "Track " + std::to_string(i)));
 	const Window window = openMixer(app, 1);
 	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 18; }));
+	app.shell().setBounds(*window, {0, 0, 1024, 560});
+	app.ui().screenshot(window, {});
 	const ui::Docking& docking = app.appUi().docking();
 	CHECK(!docking.visible("mixer1", "channelOverview"));
 	CHECK(!docking.visible("mixer1", "meterBridge"));
