@@ -40,6 +40,8 @@ namespace gnubase::engine
 		constexpr const char* g_trackPresets = "Track Presets";  // in the settings folder, with their samples
 		constexpr const char* g_recentKey = "project.recent";
 		constexpr size_t g_recentCount = 10;
+		constexpr double g_previewSeconds = 5.0;                        // a project preview's (reference manual p. 132)
+		constexpr auto g_closingPreviewWait = std::chrono::seconds(30); // how long project.close waits for one
 
 		void require(bool condition, const std::string& message)
 		{
@@ -51,6 +53,48 @@ namespace gnubase::engine
 		{
 			return {{"type", "object"}, {"properties", std::move(properties)}, {"required", required},
 				{"additionalProperties", false}};
+		}
+
+		// What a job's work gets that the command thread runs itself, as project.close does: it gives up in time, such
+		// as when another render has the external hardware.
+		class WaitingJob final : public JobContext
+		{
+		public:
+			bool cancelled() const override
+			{
+				if (std::chrono::steady_clock::now() > m_deadline)
+					throw CommandError("the preview through external hardware took too long");
+				return false;
+			}
+			void progress(double /*fraction*/, const std::string& /*detail*/) override {}
+			Json command(std::string name, Json /*parameters*/) override
+			{
+				throw CommandError(name + " can't run while the command thread waits");
+			}
+			void missingFile(const std::string& /*path*/) override {}
+
+		private:
+			std::chrono::steady_clock::time_point m_deadline = std::chrono::steady_clock::now() + g_closingPreviewWait;
+		};
+
+		// The preview that a render through external hardware wrote.
+		PreviewAudio readPreview(const std::string& path)
+		{
+			try
+			{
+				const std::unique_ptr<AudioFileReader> reader = AudioFileReader::open(path);
+				PreviewAudio audio;
+				audio.sampleRate = reader->info().sampleRate;
+				audio.channels = reader->info().channels;
+				audio.samples.resize(static_cast<size_t>(reader->info().frames) * static_cast<size_t>(audio.channels));
+				const size_t frames = reader->read(audio.samples.data(), static_cast<size_t>(reader->info().frames));
+				audio.samples.resize(frames * static_cast<size_t>(audio.channels));
+				return audio;
+			}
+			catch (const AudioFileError& error)
+			{
+				throw CommandError(std::string("can't read the preview: ") + error.what());
+			}
 		}
 
 		const settings::Format& recentFormat()
@@ -376,6 +420,17 @@ namespace gnubase::engine
 	{
 		const fs::path folder = mediaFolder();
 		return folder.empty() ? unsavedMediaFolder(m_settingsDirectory) : folder;
+	}
+
+	fs::path ProjectModel::recordFolder(const Track& track) const
+	{
+		fs::path folder = fs::u8path(track.recordFolder).lexically_normal();
+		if (folder.empty() || folder.is_absolute())
+			return folder;
+		const fs::path project = projectFolder();
+		if (project.empty() || files::isForeignPath(folder) || *folder.begin() == fs::path(".."))
+			return {};
+		return (project / folder).lexically_normal();
 	}
 
 	void ProjectModel::noteNewFiles(const ProjectChange& change, bool internal)
@@ -828,6 +883,25 @@ namespace gnubase::engine
 				return deleteNewFiles(created);
 			});
 
+		const auto previewStart = [this] { return m_project.previewStart ? Json(*m_project.previewStart) : Json(); };
+		const auto previewJson = [this, previewStart]
+		{
+			const bool playing = m_previewPlayback.playing != nullptr && m_previewPlayback.playing();
+			const std::string file = m_previewPlayback.file != nullptr ? m_previewPlayback.file() : std::string();
+			return Json{{"available", m_preview.has_value()}, {"playing", playing},
+				{"file", playing && !file.empty() ? Json(file) : Json()}, {"start", previewStart()}};
+		};
+		// The project gets audio as its preview; returns what project.createPreview does.
+		const auto takePreview = [this, previewJson](CommandContext& context, PreviewAudio audio)
+		{
+			require(audio.channels == 2 && !audio.samples.empty() && audio.sampleRate > 0.0, "the preview is empty");
+			const double seconds = (static_cast<double>(audio.samples.size()) / 2.0) / audio.sampleRate;
+			m_preview = DawProjectPreview{audio.sampleRate, audio.channels, std::move(audio.samples)};
+			++m_revision; // the project file changes
+			context.emit("transport.changed", context.call("transport.get"));
+			context.emit("project.previewChanged", previewJson());
+			return Json{{"sampleRate", m_preview->sampleRate}, {"channels", m_preview->channels}, {"seconds", seconds}};
+		};
 		addControl(engine,
 			{"project.close", 1,
 				"Closes the project: discards unsaved changes, as project.new does, and leaves an empty project "
@@ -836,15 +910,16 @@ namespace gnubase::engine
 				"unsaved changes first gets a new preview (project.createPreview) and is saved (project.save); one "
 				"with unsaved changes isn't written, so that they stay discarded, and neither is one that misses a "
 				"media file, freeze file or track picture it uses, so that its file keeps what it embeds of them, or "
-				"one whose file has GNUbase data that couldn't be read (see project.load). A preview that can't be "
-				"made or saved doesn't keep the project open. previewSaved says whether one was "
+				"one whose file has GNUbase data that couldn't be read (see project.load). Through external hardware "
+				"the command waits for the preview, which plays in real time, for at most 30 seconds. A preview that "
+				"can't be made or saved doesn't keep the project open. previewSaved says whether one was "
 				"saved. deleteNewFiles and files delete the new files (project.newFiles), as project.revert does; "
 				"without them they stay. Returns those deleted and those that couldn't be removed (failed).",
 				objectSchema({{"deleteNewFiles", booleanSchema}, {"files", fileList}}),
 				objectSchema({{"previewSaved", booleanSchema}, {"deleted", fileList}, {"failed", fileList}},
 					{"previewSaved", "deleted", "failed"}),
 				false},
-			[this](CommandContext& context)
+			[this, takePreview](CommandContext& context)
 			{
 				bool previewSaved = false;
 				if (userSetting(context, "project.createPreviewWhenClosing").get<bool>() && !m_file.empty() &&
@@ -853,7 +928,15 @@ namespace gnubase::engine
 					try
 					{
 						const bool embedded = embedsMedia(fs::u8path(m_file)); // as the file has them
-						context.call("project.createPreview");
+						if (const Jobs::Work work = m_previewWork(g_previewSeconds, m_project.previewStart, true))
+						{
+							WaitingJob job;
+							takePreview(context, readPreview(work(job).at("path").get<std::string>()));
+						}
+						else
+						{
+							context.call("project.createPreview");
+						}
 						context.call("project.save", {{"embedMedia", embedded}});
 						previewSaved = true;
 					}
@@ -1044,35 +1127,43 @@ namespace gnubase::engine
 			"The project's preview (reference manual pp. 132-133): a 5-second stereo mixdown of the main mix, from "
 			"the preview start (see project.setPreviewStart) or from a middle section of the project without one, "
 			"which project.save then writes into the project file. The hub plays it without opening the project. "
-			"Needs a stereo output bus as the main mix and audio to play, and is refused while an external effect "
-			"that isn't bypassed or an active external instrument is on the way to the main mix.";
-		const auto previewStart = [this] { return m_project.previewStart ? Json(*m_project.previewStart) : Json(); };
-		const auto previewJson = [this, previewStart]
-		{
-			const bool playing = m_previewPlayback.playing != nullptr && m_previewPlayback.playing();
-			const std::string file = m_previewPlayback.file != nullptr ? m_previewPlayback.file() : std::string();
-			return Json{{"available", m_preview.has_value()}, {"playing", playing},
-				{"file", playing && !file.empty() ? Json(file) : Json()}, {"start", previewStart()}};
-		};
+			"Needs a stereo output bus as the main mix and audio to play. Renders offline and returns the preview's "
+			"sampleRate, channels and seconds. While an external effect that isn't bypassed or an active external "
+			"instrument is on the way to the main mix, it renders in real time through the audio device, which has to "
+			"run, as a cancellable background job, which it returns at once: the project gets the preview when the job "
+			"is done, whose result has those fields, unless another project was opened meanwhile.";
 		addControl(engine,
 			{"project.createPreview", 1, previewDescription, objectSchema({}),
 				objectSchema({{"sampleRate", {{"type", "number"}}}, {"channels", {{"type", "integer"}}},
-								 {"seconds", {{"type", "number"}}}},
-					{"sampleRate", "channels", "seconds"}),
+								 {"seconds", {{"type", "number"}}}, {"job", Jobs::schema()}},
+					{}),
 				false},
-			[this, previewJson](CommandContext& context)
+			[this, takePreview, &engine](CommandContext& context)
 			{
-				require(m_renderPreview != nullptr, "the preview can't be rendered");
-				PreviewAudio audio = m_renderPreview(5.0, m_project.previewStart);
-				require(
-					audio.channels == 2 && !audio.samples.empty() && audio.sampleRate > 0.0, "the preview is empty");
-				const double seconds = (static_cast<double>(audio.samples.size()) / 2.0) / audio.sampleRate;
-				m_preview = DawProjectPreview{audio.sampleRate, audio.channels, std::move(audio.samples)};
-				++m_revision; // the project file changes
-				context.emit("transport.changed", context.call("transport.get"));
-				context.emit("project.previewChanged", previewJson());
-				return Json{
-					{"sampleRate", m_preview->sampleRate}, {"channels", m_preview->channels}, {"seconds", seconds}};
+				require(m_renderPreview != nullptr && m_previewWork != nullptr, "the preview can't be rendered");
+				if (Jobs::Work work = m_previewWork(g_previewSeconds, m_project.previewStart, false))
+					return engine.startJob("project.createPreview",
+						[work = std::move(work), opened = m_openedRevision](JobContext& job)
+						{
+							Json rendered = work(job);
+							job.checkCancelled();
+							rendered["opened"] = opened;
+							return job.command("project.finishPreview", std::move(rendered));
+						});
+				return takePreview(context, m_renderPreview(g_previewSeconds, m_project.previewStart));
+			});
+		addControl(engine,
+			{"project.finishPreview", 1,
+				"Internal: gives the project the preview that a job of project.createPreview rendered into the file at "
+				"path. Engine-posted work only.",
+				objectSchema({{"path", stringSchema}, {"opened", {{"type", "integer"}}}}, {"path", "opened"}),
+				{{"type", "object"}}, false},
+			[this, takePreview](CommandContext& context)
+			{
+				require(context.internal(), "only a preview's job can finish it");
+				require(context.parameters().at("opened").get<uint64_t>() == m_openedRevision,
+					"another project was opened while the preview was created");
+				return takePreview(context, readPreview(context.parameters().at("path").get<std::string>()));
 			});
 		addControl(engine,
 			{"project.setPreviewStart", 1,

@@ -567,6 +567,156 @@ TEST_CASE("the strip's gain reduction bars move while playing and clear when a m
 	CHECK(plays("limiter", 0.0));
 }
 
+TEST_CASE("the Strip section shows the controls of the types that play, and its lists, switches and knobs change them",
+	"[ui]")
+{
+	Settings f;
+	const auto control = [](const std::string& param) { return "[param=\"strip." + param + "\"]"; };
+	const auto shows = [&](const std::string& param) { return f.element(control(param)).value("visible", false); };
+	const auto strip = [&f] { return f.engineChannel().at("strip"); };
+	REQUIRE(f.app.waitUntil([&] { return shows("deEsser.threshold") && !shows("envelopeShaper.attack"); }));
+	CHECK(shows("saturation.dual"));
+	CHECK(shows("limiter.threshold"));
+	CHECK(!shows("maximizer.optimize"));
+
+	// The tools' list chooses the envelope shaper.
+	const std::string type = control("tools.type");
+	f.app.ui().click(f.window, {type, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	f.app.ui().key(f.window, "Down");
+	f.app.ui().click(f.window, {type, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	REQUIRE(f.app.waitUntil([&] { return strip().at("tools").at("type") == "envelopeShaper"; }));
+	REQUIRE(f.app.waitUntil([&] { return shows("envelopeShaper.attack") && !shows("deEsser.threshold"); }));
+
+	// Other clients' types show too, and undo brings the controls back.
+	f.set({{"strip", {{"saturation", {{"type", "tube"}}}, {"limiter", {{"type", "maximizer"}}}}}});
+	REQUIRE(f.app.waitUntil([&] { return shows("maximizer.optimize") && !shows("limiter.threshold"); }));
+	CHECK(!shows("saturation.dual"));
+	CHECK(shows("saturation.drive"));
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return shows("limiter.threshold") && !shows("maximizer.optimize"); }));
+	CHECK(shows("saturation.dual"));
+
+	f.app.ui().click(f.window, {control("saturation.on"), 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	REQUIRE(f.app.waitUntil([&] { return strip().at("saturation").at("on") == true; }));
+	const size_t before = f.steps();
+	for (int turn = 0; turn < 3; ++turn)
+		f.wheel(control("saturation.drive"), -1.0F);
+	REQUIRE(f.app.waitUntil([&] { return strip().at("saturation").at("drive") > 6.0; }));
+	CHECK(f.steps() == before + 1);
+
+	// The curve of the saturation takes the more off the more it is driven: its bar shows how much.
+	const double full = f.element(".mixer-reduction[module=saturation]").at("box").at("width").get<double>();
+	f.set({{"strip", {{"saturation", {{"drive", 24.0}}}}}});
+	CHECK(f.app.waitUntil(
+		[&]
+		{
+			f.app.call("audio.render", {{"frames", 4800}});
+			return f.reduction("saturation") == Approx(full * 18.0 / 30.0).margin(1.5);
+		}));
+	CHECK(f.reduction("tools") == 0.0);
+}
+
+TEST_CASE("the Strip section's compressor and its side-chain are set up in the channel settings window", "[ui]")
+{
+	Settings f;
+	const auto control = [](const std::string& param) { return "[param=\"strip." + param + "\"]"; };
+	const auto shows = [&](const std::string& param) { return f.element(control(param)).value("visible", false); };
+	const auto strip = [&f] { return f.engineChannel().at("strip"); };
+	const auto click = [&f](const std::string& selector, ui::MouseButton button = ui::MouseButton::Left)
+	{ f.app.ui().click(f.window, {selector, 0, std::nullopt}, button, 1, {}); };
+	REQUIRE(f.app.waitUntil([&] { return shows("compressor.threshold") && !shows("tubeCompressor.input"); }));
+	const std::string type = control("compressor.type");
+	click(type);
+	f.app.ui().key(f.window, "Down");
+	click(type);
+	REQUIRE(f.app.waitUntil([&] { return strip().at("compressor").at("type") == "tube"; }));
+	REQUIRE(f.app.waitUntil([&] { return shows("tubeCompressor.input") && !shows("compressor.threshold"); }));
+	CHECK(!shows("vintageCompressor.input"));
+	click(control("tubeCompressor.filter"));
+	REQUIRE(f.app.waitUntil([&] { return strip().at("tubeCompressor").at("filter") == true; }));
+
+	// The header's menu opens the routing panel for the strip's modules.
+	REQUIRE(f.app.waitUntil([&] { return f.found(".mixer-strip-header[strip-channel]") == 1; }));
+	click(".mixer-strip-header", ui::MouseButton::Right);
+	const std::string item = "#mixer-chain-menu.open .strip-sidechain-routing";
+	REQUIRE(f.app.waitUntil([&] { return f.found(item) == 1; }));
+	click(item);
+	const std::string dialog = "#sidechain-routing-dialog";
+	const std::string input = dialog + " #sidechain-input";
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.found(input) == 1 && test::selectOptions(f.app, input, f.window).size() == 3; }));
+	CHECK(test::selectOptions(f.app, input, f.window)[1].at("text") == "Compressor");
+	const auto attribute = [&f](const std::string& selector, const char* name)
+	{ return f.element(selector).at("attributes").value(name, ""); };
+	CHECK(attribute(input, "title") == "Select the Strip Module");
+	CHECK(attribute(dialog + " #sidechain-enabled", "help") ==
+		"Turns the selected module's side-chain on or off while keeping its connections.");
+	f.app.ui().click(f.window, {input, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	f.app.ui().key(f.window, "Down");
+	f.app.ui().click(f.window, {input, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	REQUIRE(f.app.waitUntil([&] { return f.element(input).at("attributes").value("value", "") == "1"; }));
+	click(dialog + " #sidechain-enabled");
+	REQUIRE(f.app.waitUntil([&] { return strip().at("compressor").at("sideChain") == true; }));
+	CHECK(strip().at("gate").at("sideChain") == false);
+
+	const std::string add = dialog + " #sidechain-add";
+	click(add);
+	f.app.ui().key(f.window, "Down");
+	click(add);
+	const auto sources = [&f] { return f.engineChannel().value("stripSideChain", Json::array()); };
+	REQUIRE(f.app.waitUntil([&] { return sources().size() == 1; }));
+	CHECK(sources().at(0).at("input") == 1);
+	CHECK(sources().at(0).at("channel") == f.effect);
+	REQUIRE(f.app.waitUntil([&] { return f.found(dialog + " .sidechain-row[type=source]") == 1; }));
+	click(dialog + " .sidechain-row[type=source] button.sidechain-row-remove");
+	CHECK(f.app.waitUntil([&] { return sources().empty(); }));
+}
+
+TEST_CASE("the Strip section's header saves, loads and deletes strip presets", "[ui]")
+{
+	Settings f;
+	const std::string menu = "#mixer-chain-menu";
+	const auto presets = [&f] { return f.app.call("channel.stripPresets").at("presets"); };
+	const auto click = [&f](const std::string& selector, ui::MouseButton button = ui::MouseButton::Left)
+	{ f.app.ui().click(f.window, {selector, 0, std::nullopt}, button, 1, {}); };
+	const auto openMenu = [&]
+	{
+		REQUIRE(f.app.waitUntil([&] { return f.found(".mixer-strip-header[strip-channel]") == 1; }));
+		click(".mixer-strip-header", ui::MouseButton::Right);
+		REQUIRE(f.app.waitUntil([&] { return f.found(menu + ".open") == 1; }));
+	};
+	const auto choose = [&](const std::string& submenu, const std::string& item)
+	{
+		const std::string chosen = menu + " " + item + "[preset-name=\"Voice\"]";
+		REQUIRE(f.app.waitUntil([&] { return f.found(chosen) == 1; }));
+		f.app.ui().move(f.window, {menu + " " + submenu, 0, std::nullopt});
+		REQUIRE(f.app.waitUntil([&] { return f.element(chosen).value("visible", false); }));
+		click(chosen);
+	};
+	f.set({{"strip", {{"tools", {{"on", true}}}, {"deEsser", {{"threshold", -17.0}}}}}});
+
+	openMenu();
+	CHECK(f.text(menu + " .insert-chain-save") == f.app.appUi().strings().text("channelStrip.savePresetItem"));
+	click(menu + " .insert-chain-save");
+	REQUIRE(f.app.waitUntil([&] { return f.found("#insert-preset-dialog") == 1; }));
+	click("#insert-preset-name");
+	f.app.ui().text(f.window, "Voice");
+	REQUIRE(f.app.waitUntil([&] { return !f.element("#insert-preset-ok").at("attributes").contains("disabled"); }));
+	click("#insert-preset-ok");
+	REQUIRE(f.app.waitUntil([&] { return presets().size() == 1; }));
+
+	f.set({{"strip", {{"tools", {{"on", false}}}, {"deEsser", {{"threshold", -40.0}}}}}});
+	openMenu();
+	choose(".insert-chain-loads", ".insert-chain-load");
+	REQUIRE(f.app.waitUntil([&] { return f.engineChannel().at("strip").at("tools").at("on") == true; }));
+	CHECK(f.engineChannel().at("strip").at("deEsser").at("threshold") == -17.0);
+	REQUIRE(f.app.waitUntil([&] { return f.value("[param=\"strip.deEsser.threshold\"]") == -17.0; }));
+
+	openMenu();
+	choose(".insert-chain-removes", ".insert-chain-remove");
+	CHECK(f.app.waitUntil([&] { return presets().empty(); }));
+}
+
 TEST_CASE("a gain reduction bar moves without a layout of the channel settings window", "[ui]")
 {
 	Settings f;

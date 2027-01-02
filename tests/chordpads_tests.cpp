@@ -179,6 +179,12 @@ TEST_CASE("scale-based presets, degrees, tensions, inversions and the assistant'
 	CHECK(inverted({48, 60, 64, 67}, 1) == std::vector<int>{48, 64, 67, 72});
 	CHECK(inverted({48, 60, 64, 67}, 2) == std::vector<int>{48, 67, 72, 76});
 	CHECK(inverted({48, 60, 64, 67}, -1) == std::vector<int>{48, 55, 60, 64});
+	// From the lowest up, each pitch once, also where the upper notes span an octave or reach the bass note (#3372).
+	CHECK(inverted({43, 47, 50, 55, 59, 67}, 1) == std::vector<int>{43, 50, 55, 59, 67, 71});
+	CHECK(inverted({48, 52, 55, 60, 64}, 2) == std::vector<int>{48, 60, 64, 67, 76});
+	CHECK(inverted({48, 52, 55, 60, 64}, -1) == std::vector<int>{36, 40, 52, 55, 60});
+	CHECK(inverted({48, 60, 64, 67}, -4) == std::vector<int>{36, 43, 48, 52});
+	CHECK(inverted({40, 47, 47, 52}, 1) == std::vector<int>{40, 52, 59});
 
 	// After C in C major, the chord a fifth down comes first; all of the key's chords before those outside it.
 	const std::vector<Suggestion> cadence = suggestions(chord("C"), 0, "major", "cadence", 2);
@@ -287,6 +293,27 @@ TEST_CASE("chord pads hold chords with voicings and change with the pad modifier
 	const Json redone = waitFor(client, "chordPads.changed");
 	REQUIRE(redone.is_object());
 	CHECK(redone.at("pads")[3].at("chord") == "C");
+}
+
+TEST_CASE("Previous and Next Voicing step on from the inversion an adaptive pad plays", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	// The pad's pitches after a voicing step from its adaptive voicing, which it has again afterwards.
+	const auto stepped = [&client](int index, int voicing)
+	{
+		run(client, "chordPads.modify", {{"pads", {index}}, {"voicing", voicing}});
+		const auto pitches = pad(client, index).at("pitches").get<std::vector<int>>();
+		run(client, "chordPads.setPad", {{"pad", index}, {"adaptive", true}});
+		return pitches;
+	};
+
+	// Nearest to C, the upper notes of Bdim come down to its bass note, which stays (#3372).
+	run(client, "chordPads.setPad", {{"pad", 0}, {"reference", true}});
+	REQUIRE(pad(client, 6).at("chord") == "Bdim");
+	REQUIRE(pad(client, 6).at("pitches") == std::vector<int>{59, 59, 62, 65});
+	CHECK(stepped(6, 1) == std::vector<int>{59, 62, 65, 71});
+	CHECK(stepped(6, -1) == std::vector<int>{47, 53, 59, 62});
 }
 
 TEST_CASE("the root key, presets and the chord track's chords fill the pads", "[unit]")
@@ -493,6 +520,35 @@ TEST_CASE("the chord assistant suggests chords after a pad's and shows the circl
 	const Json minor = run(client, "chordPads.assistant", {{"kind", "circle"}, {"minor", true}});
 	CHECK(minor.at("outer")[0] == Json{{"chord", "C"}, {"degree", "III"}});
 	CHECK(minor.at("inner")[0] == Json{{"chord", "Am"}, {"degree", "i"}});
+}
+
+TEST_CASE("the List assistant suggests chords between two chords, in a key of its own", "[unit]")
+{
+	// Reference manual pp. 1324, 1327 (#3372): Previous & Next Chord, and Use as Origin.
+	Engine engine;
+	Client client(engine);
+	const auto chords = [&client](Json parameters)
+	{
+		parameters["kind"] = "list";
+		std::vector<std::string> names;
+		const Json answer = run(client, "chordPads.assistant", std::move(parameters));
+		for (const Json& each : answer.at("suggestions"))
+			names.push_back(each.at("chord").get<std::string>());
+		return names;
+	};
+	// After C the fifth down, F, comes first; between C and F it is G, as a chord on F leads nowhere.
+	CHECK(chords({{"chord", "C"}}).front() == "F");
+	const std::vector<std::string> between = chords({{"chord", "C"}, {"next", "F"}});
+	CHECK(between.front() == "G");
+	CHECK(std::find(between.begin(), between.end(), "F") == between.end());
+	const std::vector<std::string> common =
+		chords({{"chord", "C"}, {"next", "Am"}, {"algorithm", "commonNotes"}, {"commonNotes", 2}});
+	CHECK(common == std::vector<std::string>{"A7"});
+
+	const Json circle = run(client, "chordPads.assistant", {{"kind", "circle"}, {"rootKey", 7}});
+	CHECK(circle.at("outer")[0] == Json{{"chord", "G"}, {"degree", "I"}});
+	CHECK(run(client, "chordPads.get").at("rootKey") == 0);
+	CHECK(!client.call("chordPads.assistant", {{"kind", "circle"}, {"rootKey", 12}}).ok());
 }
 
 TEST_CASE("the Proximity assistant and the List assistant's cadence types", "[unit]")
@@ -844,6 +900,41 @@ TEST_CASE("Assign from MIDI Input and MIDI Learn take the next notes from a MIDI
 	run(client, "chordPads.listen");
 	CHECK(run(client, "chordPads.get").at("listening").is_null());
 	CHECK_THAT(reject(client, "chordPads.listen", {{"assign", 40}}), ContainsSubstring("no chord pad"));
+}
+
+TEST_CASE("the chord editor's MIDI input gives a chord event the chords played", "[integration]")
+{
+	// Reference manual p. 1322 (#3372).
+	RemoteRig remote;
+	Client& client = remote.rig.client;
+	const auto event = run(client, "chord.add", {{"position", 0}}).at("event").at("id").get<uint64_t>();
+	const auto chord = [&client] { return run(client, "chord.get").at("events")[0].at("chord").get<std::string>(); };
+	const auto play = [&remote](const std::vector<int>& pitches)
+	{
+		for (const int pitch : pitches)
+			remote.send(0x90, static_cast<uint8_t>(pitch), 90);
+		for (const int pitch : pitches)
+			remote.send(0x80, static_cast<uint8_t>(pitch), 0);
+	};
+	const auto steps = run(client, "history.get").at("position").get<int64_t>();
+	run(client, "chordPads.listen", {{"chordEvent", event}});
+	CHECK(run(client, "chordPads.get").at("listening") == Json{{"chordEvent", event}});
+	play({64, 67, 72});
+	CHECK(remote.until([&] { return chord() == "C/E"; }));
+	// No chord changes nothing, and it goes on listening.
+	play({60, 61});
+	play({62, 65, 69});
+	CHECK(remote.until([&] { return chord() == "Dm"; }));
+	CHECK(run(client, "history.get").at("position").get<int64_t>() == steps + 2);
+	CHECK(run(client, "chordPads.get").at("listening") == Json{{"chordEvent", event}});
+
+	// Once the event is gone, the next notes end it.
+	run(client, "chord.remove", {{"events", {event}}});
+	play({60, 64, 67});
+	CHECK(remote.until([&] { return run(client, "chordPads.get").at("listening").is_null(); }));
+	CHECK_THAT(reject(client, "chordPads.listen", {{"chordEvent", event}}), ContainsSubstring("no such chord event"));
+	CHECK_THAT(
+		reject(client, "chordPads.listen", {{"chordEvent", event}, {"assign", 1}}), ContainsSubstring("only one"));
 }
 
 TEST_CASE("pads triggered while recording become chord events on the record-enabled chord track", "[integration]")

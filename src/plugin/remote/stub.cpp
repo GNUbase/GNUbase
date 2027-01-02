@@ -223,7 +223,7 @@ namespace gnubase::plugin::remote
 #else
 		constexpr WindowApi own = WindowApi::Win32;
 #endif
-		if (!floating && m_frames && !m_frame && api == own)
+		if (!floating && m_frames && !m_frame && (api == own || api == WindowApi::Wayland))
 		{
 			gui.guiDestroy(); // the OS gave the host no window
 			return false;
@@ -268,6 +268,13 @@ namespace gnubase::plugin::remote
 	bool PluginStub::scaleEditor(Gui& gui, double scale)
 	{
 		m_scale = scale;
+		if (m_frame && m_framed)
+		{
+			// It shows already: the frame stays as aware of the scales as it is, and takes the editor's new size.
+			if (m_scales)
+				frameScaled(m_frame->scale());
+			return m_scales;
+		}
 		const double whole = m_frame ? scale * m_frame->scale() : scale;
 		// Allow Window to be Resized runs the editor without per-monitor DPI awareness, so that the OS scales its frame
 		// as a whole, also when the editor would take a scale (reference manual p. 565). On Windows the editor
@@ -280,7 +287,7 @@ namespace gnubase::plugin::remote
 		const bool took = gui.guiSetScale(given);
 		const bool taken = took && !m_allowWindowResize;
 		m_scales = taken;
-		if (!m_frame || m_framed || !m_frame->setScales(taken))
+		if (!m_frame || !m_frame->setScales(taken))
 			return taken;
 		// The editor may have made its window already, which can't go into a frame that sees the scales another way: it
 		// is made again as the frame is. If that fails, it can't be shown.
@@ -891,8 +898,13 @@ namespace gnubase::plugin::remote
 				error = gui == nullptr ? "the plugin has no editor" : "invalid window handle";
 				return false;
 			}
-			const bool result =
-				type == Message::GuiSetParent ? gui->guiSetParent(window) : gui->guiSetTransient(window);
+			bool result = true;
+			if (type == Message::GuiSetTransient && m_frame)
+				m_frame->setOwner(window);
+			else if (type == Message::GuiSetTransient)
+				result = gui->guiSetTransient(window);
+			else
+				result = gui->guiSetParent(window);
 			if (type == Message::GuiSetParent && result)
 				m_frame = nullptr; // the engine has a window for it
 			reply.u8(result ? 1 : 0);

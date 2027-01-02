@@ -59,8 +59,11 @@ namespace gnubase::engine
 
 	// The gain of a volume curve (points by position) at a position: from point to point it goes from one's gain to
 	// the next's along automationBend(x, curve) of the first (engine/audio/automation.h); level with the first point
-	// before it and with the last one after it; 1 without points. Points at the same position make a jump.
+	// before it and with the last one after it; 1 without points. Points at the same position make a jump. With
+	// FadeInterpolation::Spline or DampedSpline, a cubic through the points' gains with the slopes of a fade's curve,
+	// instead of the points' curve bends.
 	double curveGain(const std::vector<GainPoint>& points, double position) noexcept;
+	double curveGain(const std::vector<GainPoint>& points, double position, FadeInterpolation interpolation) noexcept;
 	// Whether the curve changes the gain anywhere from position to position + frames.
 	bool curveChanges(const std::vector<GainPoint>& points, time::Samples position, time::Samples frames) noexcept;
 

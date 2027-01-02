@@ -325,6 +325,16 @@ namespace gnubase::files
 		return contents;
 	}
 
+	bool isForeignPath(const fs::path& path)
+	{
+		if (path.is_absolute())
+			return false;
+		const std::string text = path.u8string();
+		const auto isLetter = [](char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); };
+		return path.has_root_path() || text.rfind("\\\\", 0) == 0 ||
+			(text.size() > 1 && text[1] == ':' && isLetter(text[0]));
+	}
+
 	std::optional<FileIdentity> fileIdentity(const fs::path& file)
 	{
 		rt::assertNotRealtime("files::fileIdentity");
@@ -332,7 +342,7 @@ namespace gnubase::files
 		// Opened for its attributes only (no access), sharing everything, so a file being read elsewhere is no obstacle
 		// and stays readable.
 		const HANDLE handle = CreateFileW(file.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-			nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+			nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr); // that flag opens a folder too
 		if (handle == INVALID_HANDLE_VALUE)
 			return std::nullopt;
 		BY_HANDLE_FILE_INFORMATION info{};

@@ -65,7 +65,8 @@ namespace gnubase::ui
 
 		// The gain reduction that fills its bar, in dB, and the strip's modules in the order of engine::StripModule.
 		constexpr float g_fullReduction = 30.0F;
-		constexpr std::array<const char*, engine::StripModuleCount> g_modules = {"gate", "compressor", "limiter"};
+		constexpr std::array<const char*, engine::StripModuleCount> g_modules = {
+			"gate", "compressor", "limiter", "tools", "saturation"};
 		// What a channel's meter strings (readMeters) end with: the peak level, the clipping and the reductions.
 		constexpr size_t g_meterTail = 2 + engine::StripModuleCount;
 		constexpr float g_meterEnd = 0.001f;       // -60 dB, where a channel meter's bar ends
@@ -293,11 +294,13 @@ namespace gnubase::ui
 			return keys;
 		}
 
-		// Whether a send of a channel, whose output is the send's destination, has panner controls.
+		// Whether a send of a channel, whose output is the send's destination, has panner controls. The converter
+		// stands in for the panner without controls of its own until its panel exists (#188).
 		bool hasSendPanner(const Json& project, const Json& channel)
 		{
 			const engine::Panner panner = pannerOf(project, channel);
-			return panner != engine::Panner::None && panner != engine::Panner::Decoder;
+			return panner != engine::Panner::None && panner != engine::Panner::Decoder &&
+				panner != engine::Panner::Converter;
 		}
 
 		// Whose panner a <panner> in a strip shows: a send's or cue send's in its row, else the channel's.
@@ -460,6 +463,12 @@ namespace gnubase::ui
 				return R"(<button type="toggle" class="toggle" param=")" + param + R"(" title=")" + t(title) + R"(">)" +
 					t(label) + "</button>";
 			};
+			// As wide as its text, for the strip's modules.
+			const auto textToggle = [&t](const std::string& param, const char* title, const char* label)
+			{
+				return R"(<button type="toggle" class="toggle text" param=")" + param + R"(" title=")" + t(title) +
+					R"(">)" + t(label) + "</button>";
+			};
 			const auto numberedToggle = [&t](const std::string& param, const char* title, const std::string& label)
 			{
 				return R"(<button type="toggle" class="toggle" param=")" + param + R"(" title=")" + t(title) + R"(">)" +
@@ -592,6 +601,19 @@ namespace gnubase::ui
 				return std::string(R"(<div class="mixer-reduction" title=")") + t("mixer.gainReduction") +
 					R"(" module=")" + std::string(module) + R"("><div class="mixer-reduction-bar"/></div>)";
 			};
+			const auto modules = [&](const char* slot)
+			{
+				return channelstrip::moduleControls(
+					slot, hasSends,
+					[&](const std::string& param, const char* title, channelstrip::Range range, const std::string& unit)
+					{
+						if (unit == "Hz")
+							return frequency(param, title, range);
+						const int decimals = unit == "dB" || (unit == "ms" && range.minimum < 1.0) ? 1 : 0;
+						return knob(param, title, range, unit.c_str(), unit.empty() ? 2 : decimals);
+					},
+					textToggle, choice);
+			};
 			std::string rml = section("pre", strings.text("mixer.section.pre"),
 				knob("pre.gain", "mixer.preGain", channelstrip::g_preGain, "dB") +
 					toggle("pre.phase", "mixer.phase", "mixer.phaseSymbol") +
@@ -606,19 +628,36 @@ namespace gnubase::ui
 				rml += section("inserts", insertsLabel, insertsControls);
 			rml += section("eq", strings.text("mixer.section.eq"), eq) +
 				section("strip", strings.text("mixer.section.strip"),
-					row(toggle("strip.gate.on", "mixer.noiseGate", "mixer.noiseGateShort") +
-						knob("strip.gate.threshold", "mixer.threshold", channelstrip::g_gateThreshold, "dB") +
-						knob("strip.gate.range", "mixer.range", channelstrip::g_gateRange, "dB") + reduction("gate")) +
-						row(toggle("strip.compressor.on", "mixer.compressor", "mixer.compressorShort") +
-							knob("strip.compressor.threshold", "mixer.threshold", channelstrip::g_compressorThreshold,
-								"dB") +
-							knob("strip.compressor.ratio", "mixer.ratio", channelstrip::g_compressorRatio, "ratio") +
-							knob(
-								"strip.compressor.makeup", "mixer.makeupGain", channelstrip::g_compressorMakeup, "dB") +
-							reduction("compressor")) +
-						row(toggle("strip.limiter.on", "mixer.limiter", "mixer.limiterShort") +
-							knob("strip.limiter.threshold", "mixer.threshold", channelstrip::g_limiterThreshold, "dB") +
-							reduction("limiter"))) +
+					R"(<div class="mixer-strip-header">)" + t("mixer.section.strip") + "</div>" +
+						row(textToggle("strip.gate.on", "mixer.noiseGate", "mixer.noiseGateShort") +
+							knob("strip.gate.threshold", "mixer.threshold", channelstrip::g_gateThreshold, "dB") +
+							knob("strip.gate.range", "mixer.range", channelstrip::g_gateRange, "dB") + modules("gate") +
+							reduction("gate")) +
+						row(textToggle("strip.compressor.on", "mixer.compressor", "mixer.compressorShort") +
+							choice("strip.compressor.type", "channelStrip.compressorType")) +
+						row(channelstrip::shownWith(knob("strip.compressor.threshold", "mixer.threshold",
+														channelstrip::g_compressorThreshold, "dB"),
+								"compressor.standard") +
+							channelstrip::shownWith(
+								knob("strip.compressor.ratio", "mixer.ratio", channelstrip::g_compressorRatio, "ratio"),
+								"compressor.standard") +
+							channelstrip::shownWith(knob("strip.compressor.makeup", "mixer.makeupGain",
+														channelstrip::g_compressorMakeup, "dB"),
+								"compressor.standard") +
+							modules("compressor") + reduction("compressor")) +
+						row(textToggle("strip.tools.on", "channelStrip.tools", "channelStrip.toolsShort") +
+							choice("strip.tools.type", "channelStrip.toolsType")) +
+						row(modules("tools") + reduction("tools")) +
+						row(textToggle(
+								"strip.saturation.on", "channelStrip.saturation", "channelStrip.saturationShort") +
+							choice("strip.saturation.type", "channelStrip.saturationType")) +
+						row(modules("saturation") + reduction("saturation")) +
+						row(textToggle("strip.limiter.on", "mixer.limiter", "mixer.limiterShort") +
+							choice("strip.limiter.type", "channelStrip.limiterType")) +
+						row(channelstrip::shownWith(knob("strip.limiter.threshold", "mixer.threshold",
+														channelstrip::g_limiterThreshold, "dB"),
+								"limiter.brickwall") +
+							modules("limiter") + reduction("limiter"))) +
 				section("surround", strings.text("mixer.section.surround"), hasSends ? surroundPan : std::string()) +
 				section("decoder", strings.text("mixer.section.decoder"), hasSends ? decoderPan : std::string()) +
 				section("sends", strings.text("mixer.section.sends"), hasSends ? sends : "");
@@ -1191,6 +1230,7 @@ namespace gnubase::ui
 			// that play further outputs of its instrument (#73).
 			for (const Json& recording : *channels)
 				if (recording.at("input") == next || takesFrom(recording, "instrumentSideChain", next) ||
+					takesFrom(recording, "stripSideChain", next) ||
 					(recording.contains("instrumentOutput") && recording.at("instrumentOutput").at("channel") == next))
 					pending.push_back(recording.at("id").get<uint64_t>());
 			// So do the channels of the plugins with a side-chain source on it, or that it is routed to (#74).
@@ -1544,6 +1584,8 @@ namespace gnubase::ui
 									before.value("input", Json()) != channel->value("input", Json()) ||
 									before.value("instrumentSideChain", Json()) !=
 										channel->value("instrumentSideChain", Json()) ||
+									before.value("stripSideChain", Json()) !=
+										channel->value("stripSideChain", Json()) ||
 									before.value("instrumentSideChainEnabled", Json()) !=
 										channel->value("instrumentSideChainEnabled", Json()) ||
 									before.value("format", Json()) != channel->value("format", Json());
@@ -3030,6 +3072,8 @@ namespace gnubase::ui
 			section->SetInnerRML(contents[id]);
 			localize(*section, m_strings);
 			unfilled->second.erase(id);
+			if (Rml::Element* header = section->QuerySelector(".mixer-strip-header"))
+				m_insertRack->setStripPresets(*header, channel.id); // pp. 488-489
 			// Value controls suppress inherited context menus; each send control uses its slot's menu explicitly.
 			const char* menu = nullptr;
 			if (id == "sends")
@@ -3659,6 +3703,8 @@ namespace gnubase::ui
 				showButton(*strip->second, channel.id, *json, "mute");
 			if (moved.count("eq") != 0 || moved.count("pre") != 0)
 				showEqualizer(*strip->second, channel);
+			if (moved.count("strip") != 0)
+				channelstrip::showModules(*strip->second, m_binding.playing(*json, "strip").at("strip"), "hidden");
 			if (channel.channel != nullptr && (moved.count("pan") != 0 || moved.count("surround") != 0))
 			{
 				showPanner(*strip->second, channel, *json, pannerOf(m_project, *json));
@@ -3798,7 +3844,8 @@ namespace gnubase::ui
 		strip.SetClass("combined", json.value("panner", std::string()) == "combined");
 		strip.SetClass("no-panner",
 			channel.channel != nullptr && json.at("format") != "none" &&
-				(panner == engine::Panner::None || panner == engine::Panner::Decoder));
+				(panner == engine::Panner::None || panner == engine::Panner::Decoder ||
+					panner == engine::Panner::Converter));
 		strip.SetClass("surround", panner == engine::Panner::Surround);
 		strip.SetClass("decoder", panner == engine::Panner::Decoder);
 		showPanner(strip, channel, json, panner);
@@ -3923,6 +3970,8 @@ namespace gnubase::ui
 			}
 		}
 		m_updating = false;
+		if (json.contains("strip"))
+			channelstrip::showModules(strip, m_binding.playing(json, "strip").at("strip"), "hidden");
 		showEqualizer(strip, channel);
 		showAutomation(strip, channel);
 	}
@@ -5242,6 +5291,15 @@ namespace gnubase::ui
 		{
 			requestProject(); // a drop-down that picked the change shows the group it still controls
 		}
+	}
+
+	void Mixer::OnDetach(Rml::Element* element)
+	{
+		if (element != m_strips.get())
+			return;
+		m_strips.reset();
+		m_stripOf.clear();
+		m_unfilled.clear();
 	}
 
 	void Mixer::ProcessEvent(Rml::Event& event)

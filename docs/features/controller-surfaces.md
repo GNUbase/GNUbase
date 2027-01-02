@@ -128,8 +128,8 @@ manual pp. 1014-1018, `resources/styles/midiremote.rcss`). It follows `controlle
   controller first shows, and the zoom limits are relative to that. The surface is fitted to the tab again whenever its
   size changes, such as when the lower zone's splitter moves. A control that moved is marked, and so is the one under
   the mouse. Small controls stay within their places, so the gap and the 12 dp minimum size don't make them overlap. A
-  mapping with a parameter target shows the channel and the parameter's name, a command the command's description and a
-  page its number or Next Page and Previous Page.
+  mapping with a parameter target shows the channel and the parameter's name, a command the first sentence of the command's
+  description and a page its number or Next Page and Previous Page.
 - **The controllers overview** lists every surface with whether its input is connected. Clicking one shows its
   surface; Previous and Next cycle through them. The indicator between them lights while another controller sends MIDI
   data and goes out shortly after its last movement. Add MIDI Controller Surface opens the dialog that adds a surface
@@ -138,13 +138,16 @@ manual pp. 1014-1018, `resources/styles/midiremote.rcss`). It follows `controlle
   script instead, and `controllerSurface.create` writes the surface as a script into the controllers folder.
 - **The info line** has the overview button, the controllers, Edit MIDI Controller Surface (for a surface made by the
   surface editor), Undo and Redo and Go to MIDI Controller Surface while the surface editor is open, the mapping page's
-  Previous and Next buttons and its selector, Zoom In, Zoom Out and Fit (also with G and H while the tab has the
+  Previous and Next buttons and its selector, Open MIDI Remote Mapping Assistant, Zoom In, Zoom Out and Fit (also with G and H while the tab has the
   keyboard focus), the Last Touched Control and Last Hovered Control fields, Reload Scripts, Open Script Folder, Show
   Surface Element Rectangles and Open in Separate Window. A right click on the info line shows or hides its elements
   through its sections and context menu, as on the other info lines. Last Touched Control follows the surface's
   `touched` control and Last Hovered Control the control that the mouse last entered; both show the control and mapped
   function in one element and, for a mapped parameter over a channel, its value from `parameter.get` in another that
   stays visible. Show Surface Element Rectangles adds each control's place to its tile.
+- **Mapping from the surface.** A double click on a control opens the mapping assistant with that control chosen. A
+  right click on a control with a mapping of the user's offers Remove Mapping (p. 1023), which sends
+  `controllerSurface.unmap`; the script's own mapping applies again.
 - **Scripting tools.** Reload Scripts sends `controllerSurface.reload`; Open Script Folder opens the folder that
   `controllerSurface.list` names with the OS; Open in Separate Window floats the panel as any docking panel does.
 - **Reads.** The panel reads `controllerSurface.list` and the project only while the tab shows, and takes up what it
@@ -152,6 +155,41 @@ manual pp. 1014-1018, `resources/styles/midiremote.rcss`). It follows `controlle
   they were (`changedOnly`, [edit-history.md](edit-history.md)), so each step of a fader drag reads no project; a
   channel that gets another instrument asks for its parameter names again, and a hosted instrument that reports its
   parameters later asks again too.
+
+## The MIDI Remote Mapping Assistant
+
+The mapping assistant (reference manual pp. 1022, 1033-1038) maps the controls of a surface to functions, in a window of
+its own: `ui::MappingAssistant` in `src/ui/mappingassistant.cpp` on `resources/ui/mapping-assistant.rml`. The UI command
+`window.mappingAssistant` opens it or brings it to the front, and so do the MIDI Remote tab's info line, in the surface
+editor too, a double click on a control there and the project window toolbar's MIDI Remote Mapping Assistant section,
+which is hidden by default. It shows the surface that the tab shows. The picture of the surface and the texts of the
+mappings come from `src/ui/surfaceview.cpp`, which the tab uses too.
+
+- **Choosing a control.** The control that moves on the device (`controllerSurface.touched`), unless Bypass MIDI
+  Controller Learn Mode is on, or a click on the surface.
+- **Choosing a function.** The parameter that is moved anywhere, in a view, a plug-in's window or by another client
+  (`automation.touched`), unless Bypass Function Learn Mode is on; Pick for MIDI Remote Mapping in a parameter's context
+  menu (where Assign to Modulator is, and in the instrument panels), which sends `controllerSurface.pick` with the track
+  and the parameter's target and opens the assistant through the event `controllerSurface.picked`; or a click in the
+  functions browser. A MIDI control that moves its own parameter chooses only itself: `automation.touched`
+  has `held` false for it. A bus's and a MIDI track's volume and pan can't be
+  mapped, so moving them chooses nothing.
+- **Applying.** Apply Mapping, a double click on a control while a function is chosen, or on a function while a control
+  is chosen sends `controllerSurface.map` for the active page. Then both are free for the next mapping. Reset Mapping
+  forgets what is chosen.
+- **The functions browser** has the parameters of the selected track (mappings that follow the track selection), the
+  mixer's channels with their parameters, every command that a key can run by area as the key commands dialog names
+  them, and the mapping pages with Next and Previous Page. The parameters of a channel are read when it is opened or
+  the search needs them. Search finds functions by their name, their description or a category around them, at most 300.
+- **Mappings.** The list shows the active page's mappings by control, function, type (parameter, key command or action)
+  and whether the script (Factory) or the user made them; a click on a column's header sorts by it, a second one the
+  other way round. The configuration of the selected one has the Value Mode, the Focus Mode (Fixed keeps the track that
+  is selected at that moment, Track Selection follows it), the minimum and maximum in percent with Invert Minimum and
+  Maximum, and Remove Selected Mapping. Changing a mapping of the script makes a mapping of the user's over it, which
+  can be removed again. While a value is dragged, its newest step goes out once the engine has taken the one before.
+- **Mapping pages.** The selector switches the active page, and Add Mapping Page and the settings menu's Delete, Rename
+  and Duplicate change the pages; `mapping-page.rml` asks for a name. A new page becomes the active one. The script's
+  pages can only be duplicated.
 
 ## The MIDI Controller Surface Editor
 
@@ -200,8 +238,9 @@ The engine refuses to change the controls of a surface that a script defined wit
 - The MIDI Remote Manager: the controllers and scripts with their details, removing a surface and its saved settings,
   disabling, deleting, exporting and importing scripts, editing a surface from it, and Studio > MIDI Remote Manager (pp.
   1041-1046), as well as the info line's button for it.
-- The mapping assistant: control and function learn, the functions browser, Pick for mapping in context menus, the
-  mapping list and its configuration (pp. 1033-1038).
+- In the mapping assistant: learning a command by using it, the scope of a mapping (Project scope, below), layer zones,
+  and mute and solo buttons in the mixer with Pick for MIDI Remote Mapping; moving them chooses mute as a function, and
+  solo is no parameter.
 - The MIDI Remote script console with a script's log and the ports in use (p. 1047), and the programmer's guide, as
   well as Open Setup Information on a surface.
 - In the surface editor: dragging controls and resize handles, Create Label Field, choosing several controls at once,
@@ -238,4 +277,8 @@ The engine refuses to change the controls of a surface that a script defined wit
   range and channel from 1, MIDI Learn and its cancelling, two-control types in one undo step, a grid without cell
   elements at 1000 by 1000, and undo), the Add MIDI Controller Surface dialog with its import errors and closing on
   success, and that they have no untranslated text in pseudo mode. `tests/mixerwindow_tests.cpp` checks that a fader
-  drag with the MIDI Remote tab open reads the project at most once.
+  drag with the MIDI Remote tab open reads the project at most once. `tests/mappingassistant_ui_tests.cpp` covers the
+  mapping assistant: choosing by touching a control and moving a parameter, also when the control moves its own, both
+  bypasses, Pick for MIDI Remote Mapping, the functions browser with its search and double clicks, a channel's new
+  instrument and MIDI effects, the zoom, sorting, configuring and removing mappings, the mapping pages, opening it from
+  the tab and the toolbar, no surface, the texts of commands and pseudo mode.

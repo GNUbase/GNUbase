@@ -171,8 +171,8 @@ TEST_CASE("macOS release builds draw without Metal's validation layer, debug bui
 
 TEST_CASE("UI tests click through GNUbase's UI and read it back, as MCP's UI tools do", "[ui]")
 {
+	DialogOpener opener; // before the app, whose elements let go of it
 	test::UiApp app;
-	DialogOpener opener;
 	app.show("automation.rml").GetElementById("open")->AddEventListener(Rml::EventId::Click, &opener);
 
 	CHECK(
@@ -1412,10 +1412,10 @@ TEST_CASE("a right click on an event selects it for the context menu, unless it'
 	press(at(150), ui::MouseButton::Right, {});
 	CHECK(display.selection() == both);
 	app.ui().key(std::nullopt, "Escape");
-	press(at(500), ui::MouseButton::Right, {});
+	press(at(480), ui::MouseButton::Right, {});
 	CHECK(display.selection() == both);
 	app.ui().key(std::nullopt, "Escape");
-	press(at(500), ui::MouseButton::Left, {}); // selects nothing
+	press(at(480), ui::MouseButton::Left, {}); // selects nothing
 	press(at(150), ui::MouseButton::Left, {});
 	press(at(350), ui::MouseButton::Right, {"shift"});
 	CHECK(visible(app, "#toolbox"));
@@ -1893,11 +1893,11 @@ TEST_CASE("the mouse pointer over the event display shows the tool, and the resi
 
 	// As MCP's ui_windows reports it: the OS's arrow for the object selection tool, the resize pointer at the
 	// part's lower corner, the tool's own pointer for the others.
-	CHECK(cursorAt(500, 20).empty());
+	CHECK(cursorAt(480, 20).empty());
 	CHECK(cursorAt(101, 10).empty());
 	CHECK(cursorAt(101, 35) == "resize");
 	app.ui().key(std::nullopt, "8");
-	CHECK(cursorAt(500, 20) == "tool-draw");
+	CHECK(cursorAt(480, 20) == "tool-draw");
 	app.ui().key(std::nullopt, "3");
 	CHECK(cursorAt(200, 20) == "tool-split");
 	app.ui().key(std::nullopt, "2");

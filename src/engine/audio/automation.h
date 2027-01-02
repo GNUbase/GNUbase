@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "engine/audio/downmix.h"
 #include "engine/audio/heardagain.h"
 #include "engine/audio/hrtf.h"
 #include "engine/audio/meters.h"
@@ -323,6 +324,38 @@ namespace gnubase::engine
 		bool m_chaseDelayed = false; // a block without frames took new automation, which late lanes couldn't play
 	};
 
+	// The format converter as a graph plays it (#188, reference manual pp. 834-835): the gains of its downmix,
+	// gains[(to * inputs) + from], and the filters of its LFE low-pass and its phase shift. Worked out off the audio
+	// thread, when the graph is built.
+	struct ConverterMatrix
+	{
+		std::vector<float> gains;
+		size_t inputs = 0;
+		size_t outputs = 0;
+		ChannelFormat from = ChannelFormat::None; // the channel's format, which the filters' states are laid out by
+		double sampleRate = 48000.0;              // what the filters were built for
+		downmix::Filters filters;
+	};
+
+	// A format converter's gains on their way from one graph's to the next (#188, p. 834): a level, a solo or a
+	// mute that changes builds a graph with other gains, which glide in over g_faderSmoothing so that they don't
+	// jump at a block's edge, as the Control Room's monitors glide theirs. The channel's state keeps it as a
+	// shared_ptr, as it keeps its filters' states, so that a graph that still plays has its own while the change
+	// builds the next one: its number of gains (its cells, its inputs times its outputs) is fixed when it is made,
+	// and the audio thread only writes into it, with std::copy, so it never allocates.
+	struct ConverterGains
+	{
+		std::vector<float> played; // where the glide starts, the gains of the graph before it
+		std::vector<float> to;     // and the ones it glides to
+		uint32_t length = 0;       // the glide's length in frames, 0 while it isn't gliding
+		uint32_t done = 0;
+	};
+
+	// Off the audio thread: keeps the gains a converter glides while one that plays has as many cells as the
+	// matrix, so that a change of the settings glides, and makes a new one otherwise, which starts at the matrix,
+	// so that the graph that still plays keeps its own.
+	void prepareConverterGains(std::shared_ptr<ConverterGains>& gains, const std::vector<float>& matrix);
+
 	// How a channel's fader pans, fixed for one graph: the panner its routing gives it (pannerFor), a stereo
 	// channel's panner, pan bypass, the project's pan law and what the panner puts out.
 	struct Panning
@@ -344,6 +377,11 @@ namespace gnubase::engine
 		SpeakerStates speakers =
 			{};                  // the panner window's solo, mute and disable of the destination's speakers (p. 829)
 		bool objectMode = false; // the channel is an ADM object's source track (p. 853)
+		// For Panner::Converter: the downmix and the filters of the channel's format converter, and their states, which
+		// outlive the graphs as the Control Room's do, and the gains it glides from one graph's to the next.
+		std::shared_ptr<const ConverterMatrix> converter;
+		std::shared_ptr<downmix::FilterStates> converterState;
+		std::shared_ptr<ConverterGains> converterGains;
 	};
 
 	// The channel fader writes these values for linked send panners: pan, panLeft, panRight and the surround panner's
@@ -628,6 +666,10 @@ namespace gnubase::engine
 		// Whether the channel's strip processed a block, written by the audio thread: a send that gets a destination
 		// after that glides in from silence (AudioEngine::attachStrips).
 		std::atomic<bool> played{false};
+		// The channel's format converter's filters' states (#188), across graph rebuilds, as its binaural ones, and the
+		// gains it glides from one graph's to the next, which the graph that plays keeps as its own.
+		std::shared_ptr<downmix::FilterStates> converter;
+		std::shared_ptr<ConverterGains> converterGains;
 		// Two gains per send number, so that a send that moves to another destination glides out of the old one while
 		// it glides into the new one. gain: the send node's gain after the last block (SendStrip), -1 before the
 		// first, written by the audio thread; the command thread keeps a node that went on gliding out while it is
@@ -648,6 +690,10 @@ namespace gnubase::engine
 		{
 			std::atomic<float> gain{-1.0f}; // audio thread: the send's gain after the last block, -1 before the first
 			PannerRamps panners;            // audio thread only, across graph rebuilds
+			// The cue send's format converter's filters' states and gains (#188), across graph rebuilds, as the
+			// channel's.
+			std::shared_ptr<downmix::FilterStates> converter;
+			std::shared_ptr<ConverterGains> converterGains;
 		};
 		std::array<CueGain, g_maxCueMixes> cueSends;
 		struct SendPan
@@ -660,8 +706,9 @@ namespace gnubase::engine
 		// The gains of the side-chain sources (#74) of the slots on this channel, by the slot's index times
 		// g_maxSideChainSources plus the source's index in the slot; the hosted instrument slot uses the index
 		// g_maxSlots. A modulator's side-chain sources (#187) come after those, by the modulator's place among the
-		// channel's times g_maxSideChainSources plus the source's index.
-		std::array<SendGain, (g_maxSlots + 1 + g_maxModulators) * g_maxSideChainSources> sideChainSends;
+		// channel's times g_maxSideChainSources plus the source's index, and the strip's (#3370) after them.
+		static constexpr size_t g_stripSideChain = g_maxSlots + 1 + g_maxModulators;
+		std::array<SendGain, (g_stripSideChain + 1) * g_maxSideChainSources> sideChainSends;
 	};
 
 	// A channel's audio before its fader, after the strip's sections, for its pre-fader sends: the channel's strip
@@ -1004,12 +1051,13 @@ namespace gnubase::engine
 	// The processor of a cue send node (#1865, graph::NodeKind::CueSend): its tap is immediately before or after the
 	// fader, before the channel panner and post-fader inserts. It scales it by the cue send's gain, gliding from the
 	// gain of the last block, which the channel's state keeps across graphs by cue slot, and pans it for its cue mix's
-	// format.
+	// format, or converts it into that one where the channel is wider than the cue mix (#188, p. 831).
 	class CueSendStrip : public graph::Processor
 	{
 	public:
 		CueSendStrip(std::shared_ptr<ChannelState> state, size_t slot, float gain, std::shared_ptr<PreFaderTap> tap,
-			Panner panner, PanLaw law, double pan, SurroundPan surround, ChannelFormat output, SpeakerStates speakers);
+			Panner panner, PanLaw law, double pan, SurroundPan surround, ChannelFormat output, SpeakerStates speakers,
+			std::shared_ptr<const ConverterMatrix> converter = nullptr);
 
 		void process(const graph::ProcessContext& context) noexcept override;
 
@@ -1025,6 +1073,9 @@ namespace gnubase::engine
 		double m_pan = 0.0;
 		SurroundPan m_surround;
 		uint32_t m_smoothing = 0;
+		// The cue send's format converter, where it takes the place of its panner (#188), and the filters' states.
+		std::shared_ptr<const ConverterMatrix> m_converter;
+		std::shared_ptr<downmix::FilterStates> m_converterState;
 	};
 
 	// The processor of a side-chain source's node (#74, graph::NodeKind::Send): a source after the channel's fader

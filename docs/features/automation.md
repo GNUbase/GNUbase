@@ -12,8 +12,8 @@ its own.
   (`directRoute`, 0/1, `number` the slot 1-8; [routing.md](routing.md)), a parameter of the track's built-in
   `instrument` (on a MIDI track, of the instrument it plays, below), a parameter of the built-in `plugin` in one of the
   channel's slots (`slot` and `parameter`, as `parameter.list` names them), a parameter of the channel `strip`'s
-  sections on tracks with audio channels (`parameter`: the pre section, the equalizer, the gate, the compressor and the
-  limiter, [channel-strip.md](channel-strip.md); input and output busses have these lanes too, owned by the bus instead
+  sections on tracks with audio channels (`parameter`: the pre section, the equalizer and the strip's modules,
+  [channel-strip.md](channel-strip.md); input and output busses have these lanes too, owned by the bus instead
   of a track, #2339, and the plugins in a top-level bus's slots have `plugin` lanes owned by the bus as well (#3045);
   both show in the project window as a track's, [automation-tracks.md](automation-tracks.md)), a parameter of the
   `midiEffect` in one of the MIDI insert or send slots of MIDI and instrument tracks (`number`, 0 to 3 the inserts and 4
@@ -117,11 +117,11 @@ instrument.
   lane doesn't play while it is set, whatever `read` says.
 - **Suspend Read and Suspend Write** (pp. 892-893): `automation.set`'s `suspendRead` and `suspendWrite` list parameter
   groups (`engine::automationGroup`) that don't play, or aren't written, on any track or bus, as the lanes' own flags
-  do: `volume`, `pan` (with the panner's sides), `eq`, `dynamics` (the channel strip's gate, compressor and limiter),
-  `sends`, `inserts` (plugins in insert slots), `mute` and `others` (the pre section, the direct routing switches,
-  instruments, MIDI effects and MIDI controllers). A suspended group also stays out of lanes added later, so no write
-  creates one, and suspending its writing punches its running passes out. The lists are the project's: saved with it, so
-  that it renders the same everywhere, and no undo step.
+  do: `volume`, `pan` (with the panner's sides), `eq`, `dynamics` (the channel strip's modules without the
+  equalizer), `sends`, `inserts` (plugins in insert slots), `mute` and `others` (the pre section, the direct routing
+  switches, instruments, MIDI effects and MIDI controllers). A suspended group also stays out of lanes added later, so no
+  write creates one, and suspending its writing punches its running passes out. The lists are the project's: saved with
+  it, so that it renders the same everywhere, and no undo step.
 
 - **The first pass** on a lane without points also gets the value from before its first write, as a step at the
   project's start: a lane plays its first point's value before that point too (initial values, p. 881), so the change

@@ -27,9 +27,9 @@ namespace gnubase::engine
 				static_cast<uint32_t>(options.size() - 1), std::move(options)};
 		}
 
-		ParameterInfo onOff(uint32_t id, std::string name)
+		ParameterInfo onOff(uint32_t id, std::string name, double defaultValue = 0.0)
 		{
-			return choice(id, std::move(name), 0.0, {"Off", "On"});
+			return choice(id, std::move(name), defaultValue, {"Off", "On"});
 		}
 
 		ParameterInfo slope(uint32_t id, std::string name)
@@ -68,15 +68,95 @@ namespace gnubase::engine
 					number(P::GateRange, "Gate Range", -80.0, 0.0, gate.range, "dB"),
 					number(P::GateAttack, "Gate Attack", 0.01, 100.0, gate.attack, "ms"),
 					number(P::GateRelease, "Gate Release", 1.0, 4000.0, gate.release, "ms"),
+					onOff(P::GateAutoRelease, "Gate Auto Release"), onOff(P::GateFilter, "Gate Filter"),
+					number(P::GateFilterFrequency, "Gate Filter Frequency", 25.0, 20000.0,
+						defaults.modules.gateFilterFrequency, "Hz"),
+					number(P::GateFilterQ, "Gate Filter Q", 0.1, 12.0, defaults.modules.gateFilterQ),
+					onOff(P::GateListen, "Gate Listen"), onOff(P::GateSideChain, "Gate Side-Chain"),
 					onOff(P::CompressorOn, "Compressor"),
 					number(P::CompressorThreshold, "Compressor Threshold", -60.0, 0.0, compressor.threshold, "dB"),
 					number(P::CompressorRatio, "Compressor Ratio", 1.0, 20.0, compressor.ratio),
 					number(P::CompressorAttack, "Compressor Attack", 0.1, 100.0, compressor.attack, "ms"),
 					number(P::CompressorRelease, "Compressor Release", 10.0, 2000.0, compressor.release, "ms"),
 					number(P::CompressorMakeup, "Compressor Makeup", 0.0, 24.0, compressor.makeup, "dB"),
-					onOff(P::LimiterOn, "Limiter"),
+					// after the others, so that a controller's V-pots keep theirs
+					choice(P::CompressorType, "Compressor Type", defaults.modules.compressorType,
+						{"Standard Compressor", "Tube Compressor", "Vintage Compressor"}),
+					onOff(P::CompressorAutoRelease, "Compressor Auto Release"),
+					onOff(P::CompressorAutoMakeup, "Compressor Auto Makeup"),
+					onOff(P::CompressorSideChain, "Compressor Side-Chain")});
+			const StripModules& modules = defaults.modules;
+			list.insert(list.end(),
+				{number(P::TubeInput, "Tube Compressor Input", -24.0, 48.0, modules.tubeInput, "dB"),
+					number(P::TubeDrive, "Tube Compressor Drive", 0.0, 24.0, modules.tubeDrive, "dB"),
+					number(P::TubeOutput, "Tube Compressor Output", -24.0, 24.0, modules.tubeOutput, "dB"),
+					number(P::TubeAttack, "Tube Compressor Attack", 0.1, 100.0, modules.tubeAttack, "ms"),
+					number(P::TubeRelease, "Tube Compressor Release", 10.0, 1000.0, modules.tubeRelease, "ms"),
+					onOff(P::TubeAutoRelease, "Tube Compressor Auto Release"),
+					number(P::TubeMix, "Tube Compressor Mix", 0.0, 100.0, modules.tubeMix, "%"),
+					number(P::TubeCharacter, "Tube Compressor Character", 0.0, 100.0, modules.tubeCharacter, "%"),
+					choice(P::TubeRatio, "Tube Compressor Ratio", modules.tubeRatio, {"Low", "High"}),
+					onOff(P::TubeFilter, "Tube Compressor Filter"),
+					choice(P::TubeFilterType, "Tube Compressor Filter Type", modules.tubeFilterType,
+						{"Low-Pass", "Band-Pass", "High-Pass"}),
+					number(P::TubeFilterFrequency, "Tube Compressor Filter Frequency", 25.0, 20000.0,
+						modules.tubeFilterFrequency, "Hz"),
+					number(P::TubeFilterQ, "Tube Compressor Filter Q", 0.1, 12.0, modules.tubeFilterQ),
+					onOff(P::TubeListen, "Tube Compressor Listen")});
+			list.insert(list.end(),
+				{number(P::VintageInput, "Vintage Compressor Input", -24.0, 48.0, modules.vintageInput, "dB"),
+					number(P::VintageOutput, "Vintage Compressor Output", -48.0, 24.0, modules.vintageOutput, "dB"),
+					number(P::VintageAttack, "Vintage Compressor Attack", 0.1, 100.0, modules.vintageAttack, "ms"),
+					number(P::VintageRelease, "Vintage Compressor Release", 10.0, 1000.0, modules.vintageRelease, "ms"),
+					onOff(P::VintageAutoRelease, "Vintage Compressor Auto Release"),
+					onOff(P::VintagePunch, "Vintage Compressor Punch"),
+					number(P::VintageMix, "Vintage Compressor Mix", 0.0, 100.0, modules.vintageMix, "%"),
+					choice(P::VintageRatio, "Vintage Compressor Ratio", modules.vintageRatio,
+						{"2:1", "4:1", "8:1", "20:1"})});
+			list.insert(list.end(),
+				{onOff(P::ToolsOn, "Tools"),
+					choice(P::ToolsType, "Tools Type", modules.toolsType, {"De-Esser", "Envelope Shaper"}),
+					onOff(P::ToolsSideChain, "Tools Side-Chain"),
+					number(P::DeEsserThreshold, "De-Esser Threshold", -50.0, 0.0, modules.deEsserThreshold, "dB"),
+					number(P::DeEsserReduction, "De-Esser Reduction", 0.0, 100.0, modules.deEsserReduction, "%"),
+					onOff(P::DeEsserAuto, "De-Esser Auto Threshold", modules.deEsserAuto),
+					number(P::DeEsserRelease, "De-Esser Release", 1.0, 1000.0, modules.deEsserRelease, "ms"),
+					number(P::DeEsserLow, "De-Esser Low Frequency", 100.0, 20000.0, modules.deEsserLow, "Hz"),
+					number(P::DeEsserHigh, "De-Esser High Frequency", 100.0, 20000.0, modules.deEsserHigh, "Hz"),
+					onOff(P::DeEsserSolo, "De-Esser Solo"), onOff(P::DeEsserDiff, "De-Esser Diff"),
+					number(P::ShaperAttack, "Envelope Shaper Attack", -20.0, 20.0, modules.shaperAttack, "dB"),
+					number(P::ShaperLength, "Envelope Shaper Attack Length", 5.0, 200.0, modules.shaperLength, "ms"),
+					number(P::ShaperRelease, "Envelope Shaper Release", -20.0, 20.0, modules.shaperRelease, "dB"),
+					number(P::ShaperOutput, "Envelope Shaper Output", -24.0, 24.0, modules.shaperOutput, "dB")});
+			list.insert(list.end(),
+				{onOff(P::SaturationOn, "Saturation"),
+					choice(P::SaturationType, "Saturation Type", modules.saturationType, {"Tape", "Tube"}),
+					number(P::SaturationDrive, "Saturation Drive", 0.0, 24.0, modules.saturationDrive, "dB"),
+					number(P::SaturationLow, "Saturation Low Filter", -12.0, 12.0, modules.saturationLow, "dB"),
+					number(P::SaturationHigh, "Saturation High Filter", 1000.0, 20000.0, modules.saturationHigh, "Hz"),
+					onOff(P::SaturationDual, "Saturation Dual"),
+					onOff(P::SaturationAutoGain, "Saturation Auto Gain", modules.saturationAutoGain),
+					number(P::SaturationOutput, "Saturation Output", -24.0, 24.0, modules.saturationOutput, "dB")});
+			list.insert(list.end(),
+				{onOff(P::LimiterOn, "Limiter"),
 					number(P::LimiterThreshold, "Limiter Threshold", -30.0, 0.0, limiter.threshold, "dB"),
-					number(P::LimiterRelease, "Limiter Release", 1.0, 1000.0, limiter.release, "ms")});
+					number(P::LimiterRelease, "Limiter Release", 1.0, 1000.0, limiter.release, "ms"),
+					choice(P::LimiterType, "Limiter Type", modules.limiterType,
+						{"Brickwall Limiter", "Maximizer", "Standard Limiter"}),
+					number(P::MaximizerOptimize, "Maximizer Optimize", 0.0, 24.0, modules.maximizerOptimize, "dB"),
+					number(P::MaximizerMix, "Maximizer Mix", 0.0, 100.0, modules.maximizerMix, "%"),
+					number(P::MaximizerOutput, "Maximizer Output", -30.0, 0.0, modules.maximizerOutput, "dB"),
+					onOff(P::MaximizerSoftClip, "Maximizer Soft Clip"),
+					onOff(P::LimiterAutoRelease, "Limiter Auto Release"),
+					choice(P::MaximizerMode, "Maximizer Mode", modules.maximizerMode, {"Classic", "Modern"}),
+					number(P::MaximizerRelease, "Maximizer Release", 1.0, 1000.0, modules.maximizerRelease, "ms"),
+					number(P::MaximizerRecover, "Maximizer Recover", 0.0, 100.0, modules.maximizerRecover, "%"),
+					number(P::StandardLimiterInput, "Standard Limiter Input", -24.0, 24.0, modules.standardInput, "dB"),
+					number(
+						P::StandardLimiterOutput, "Standard Limiter Output", -30.0, 0.0, modules.standardOutput, "dB"),
+					number(P::StandardLimiterRelease, "Standard Limiter Release", 0.1, 1000.0, modules.standardRelease,
+						"ms"),
+					onOff(P::StandardLimiterAutoRelease, "Standard Limiter Auto Release")});
 			// The names are the reference's (pp. 816-817, 819-820, 857).
 			const auto percent = [](P::Id id, const char* name, double defaultValue = 0.0)
 			{ return number(id, name, 0.0, 100.0, defaultValue, "%"); };
@@ -216,6 +296,8 @@ namespace gnubase::engine
 			const SurroundField* field = findSurroundField(id);
 			return field != nullptr ? sections.surround.*field->member : 0.0;
 		}
+		if (const StripField* field = findStripField(id))
+			return sections.modules.*field->member;
 		switch (id)
 		{
 		case P::PreGain:
@@ -294,6 +376,11 @@ namespace gnubase::engine
 		{
 			if (const SurroundField* field = findSurroundField(id))
 				sections.surround.*field->member = value;
+			return;
+		}
+		if (const StripField* field = findStripField(id))
+		{
+			sections.modules.*field->member = value;
 			return;
 		}
 		switch (id)

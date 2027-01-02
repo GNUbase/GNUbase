@@ -449,7 +449,8 @@ and a third-party plugin in the safe mode. It emits `channel.changed`, `automati
 `plugin.openEditor` opens a slot's plugin editor as a background job and returns its job. The slot's plugin provides
 its editor through the `Gui` extension; the proxy forwards each call over the control connection to the plugin in its
 host process. `floating` asks for a floating window and `scale` is the UI scale, the user setting `ui.scale` by
-default ([plugin-editor-windows.md](plugin-editor-windows.md#scaling)). On success the job's
+default; the editor gets it multiplied by the plug-in's own factor, which `plugin.setEditorScale` sets
+([plugin-editor-windows.md](plugin-editor-windows.md#scaling)). On success the job's
 result and a `plugin.editorOpened` event carry the slot, `floating`, `width`, `height`, `canResize` and `shown` (false
 while the plugin hid its editor). The engine tracks the open editor of each slot: opening a slot whose editor is
 already open is a no-op that calls neither create nor emits `plugin.editorOpened`, and its job's result is the current
@@ -470,9 +471,15 @@ size. The job's result and a `plugin.editorResized` event carry the slot and the
 `shown` asks the plugin's `Gui` extension to show or hide its window (`guiShow` or `guiHide`), asking for the state the
 editor already has is a no-op without an event, and the job's result has the slot and `shown`. When the state changes
 it announces `plugin.editorShown` or `plugin.editorHidden` with the slot, and it fails when the slot has no plugin, its
-plugin failed, its editor isn't open, the plugin has no editor or refuses to show or hide it. Hide Plug-in Windows
+plugin failed, its editor isn't open, the plugin has no editor or refuses to show or hide it.
+`plugin.setEditorScale` scales the editors of a slot's plug-in by a factor (`scale`, 0.5 to 4) on top of the UI scale,
+for every slot with that plug-in; `plugin.editorResized` announces the new size of the open ones, but an open LV2 editor
+takes the scale the next time it opens
+([plugin-editor-windows.md](plugin-editor-windows.md#scaling)). Hide Plug-in Windows
 shows and hides the open editors with it, and Close All Plug-in Windows closes them with `plugin.closeEditor`
 ([plugin-editor-windows.md](plugin-editor-windows.md)).
+`plugin.setEditorOwner` names the window of Kuhbeat's that the editors stay in front of on native Wayland, for all
+slots, which the UI keeps up to date ([plugin-editor-windows.md](plugin-editor-windows.md#wayland)).
 A plugin can ask its host for the same through `HostGui`: `guiRequestResize` updates an open editor's tracked `width`
 and `height` and announces `plugin.editorResized` when they change, `guiRequestShow` and `guiRequestHide` change `shown`
 and announce `plugin.editorShown` or `plugin.editorHidden` once each, and `guiClosed` closes the tracked editor and
@@ -685,7 +692,8 @@ a switch keeps the focus. Add Side-Chain Source offers the audio channels that c
 (`gnubase.ui.sideChainSources`, from `ui::routesTo`) and aren't sources of the selected input already, and adds one at
 0 dB after its fader; a channel that plays into the input and is also a source has a row for each, and both connections
 play: at 0 dB their sum is twice the signal's amplitude. The panel follows the project's changes, reading the project
-again only when tracks, channels or routes change, and closes when its plugin goes.
+again only when tracks, channels or routes change, and closes when its plugin goes. The same panel sets up the
+side-chains of a channel strip's dynamics, opened from the strip's menu ([channel-strip.md](channel-strip.md)).
 
 ## Checks
 

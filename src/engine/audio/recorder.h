@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "engine/audio/midifilter.h"
 #include "engine/audio/miditap.h"
 #include "engine/audio/transport.h"
 #include "engine/audiofile/audiofile.h"
@@ -45,6 +46,9 @@ namespace gnubase::engine
 	// The longest latency of an input bus of its own that recordings adjust for (Recorder::process): look-aheads of
 	// about a millisecond, one for each bus from a child bus up.
 	inline constexpr int64_t g_maxInputLatency = 4096;
+	// The longest SysEx that is recorded, in bytes: what the inputs hand on (midi::SysexAssembler) and a MIDI insert
+	// plays (graph::g_maxLinkedSysex).
+	inline constexpr size_t g_maxSysex = 65536;
 
 	// A record-enabled audio track: the chunk channels each channel of its file records, or -1 for silence: the
 	// device input ports of its input bus, or the graph channels of what the channel or output bus it records plays.
@@ -53,10 +57,14 @@ namespace gnubase::engine
 		ObjectId track = 0;
 		std::string name; // the file is named after it
 		std::vector<int> ports;
+		// The track's own record folder (reference manual p. 343), or empty for RecordSetup's. The initializer lets
+		// RecordTrack{...} leave it out.
+		// NOLINTNEXTLINE(readability-redundant-member-init): see above
+		std::filesystem::path folder = {};
 
 		bool operator==(const RecordTrack& other) const
 		{
-			return track == other.track && name == other.name && ports == other.ports;
+			return track == other.track && name == other.name && ports == other.ports && folder == other.folder;
 		}
 	};
 
@@ -73,34 +81,16 @@ namespace gnubase::engine
 		std::bitset<128> controllersToAutomation;
 		// Overdub Note Exp. (#1515, reference manual p. 1307): only the expression of the parts' notes is recorded.
 		bool overdub = false;
+		// Record in Editor (Project::recordParts): the part that merging and replacing record into, or 0.
+		ObjectId part = 0;
 
 		bool operator==(const MidiRecordTrack& other) const
 		{
 			return track == other.track && channel == other.channel && chordsOnly == other.chordsOnly &&
-				controllersToAutomation == other.controllersToAutomation && overdub == other.overdub;
+				controllersToAutomation == other.controllersToAutomation && overdub == other.overdub &&
+				part == other.part;
 		}
 	};
-
-	// The MIDI messages that MIDI recording leaves out (the user setting midi.recordFilter, reference manual p. 1613):
-	// by type, by MIDI channel and by controller number. They still play.
-	struct MidiRecordFilter
-	{
-		std::bitset<10> types;    // by graph::ProcessEvent::Type
-		std::bitset<16> channels; // by MIDI channel, 0-15
-		std::bitset<128> controllers;
-
-		// From the user setting: {types: [...], channels: [1-16, ...], controllers: [0-127, ...]}.
-		static MidiRecordFilter fromJson(const Json& json);
-		bool records(const graph::ProcessEvent& event) const;
-		bool operator==(const MidiRecordFilter& other) const
-		{
-			return types == other.types && channels == other.channels && controllers == other.controllers;
-		}
-	};
-
-	// The type names of midi.recordFilter, by graph::ProcessEvent::Type; note-ons and note-offs are both notes.
-	inline constexpr std::array<const char*, 7> g_midiFilterTypes = {
-		"notes", "controllers", "pitchBend", "channelPressure", "polyPressure", "programs", "sysEx"};
 
 	// Turns MIDI input at project positions into the notes and controller events recording.add takes: a note-on and
 	// the next note-off of its pitch and channel make a note, a note-on of a pitch that sounds ends it first. Each
@@ -176,7 +166,7 @@ namespace gnubase::engine
 		std::map<ObjectId, bool> midiLatencyCompensation;
 		MidiRecordMode midiMode = MidiRecordMode::NewParts;
 		MidiCycleRecordMode midiCycleMode = MidiCycleRecordMode::Mix;
-		MidiRecordFilter midiFilter;
+		MidiFilter midiFilter;
 		bool snapToBars = true;   // midi.snapPartsToBars
 		int64_t catchFrames = 0;  // midi.recordCatchRange, in device frames
 		size_t retrospective = 0; // midi.retrospectiveEvents: what each track's retrospective buffer holds
@@ -218,8 +208,17 @@ namespace gnubase::engine
 	{
 		uint64_t deviceFrame = 0;    // counted on across audio devices, which each count from 0
 		time::Samples position = -1; // where the transport played it, or -1 in stop mode
-		graph::ProcessEvent event;   // its offset is unused
+		graph::ProcessEvent event;   // its offset and data are unused
 		PlayedLap lap;               // the cycle lap and playback pass it played in (PlayedPositions::lapAt)
+		std::vector<uint8_t> sysex;  // a SysEx event's bytes
+
+		// The event with its SysEx bytes, as MidiTakeBuilder::add takes it, while this one stays.
+		graph::ProcessEvent input() const
+		{
+			graph::ProcessEvent result = event;
+			result.data = sysex.data();
+			return result;
+		}
 	};
 
 	// Records the input of record-enabled tracks while the transport records (docs/features/recording.md,
@@ -326,9 +325,9 @@ namespace gnubase::engine
 			ObjectId channel = 0;
 			uint32_t offset = 0;       // frames from the chunk's device frame
 			time::Samples played = -1; // where the transport played it, or -1
-			graph::ProcessEvent event;
-			PlayedLap lap;           // PlayedPositions::lapAt
-			bool overdubbed = false; // from MidiSequencer::overdubbed
+			graph::ProcessEvent event; // a SysEx's bytes are in m_sysex, or null if it had no room for them
+			PlayedLap lap;             // PlayedPositions::lapAt
+			bool overdubbed = false;   // from MidiSequencer::overdubbed
 		};
 
 		// Consecutive device frames, recorded at consecutive positions from position, or not recorded: -1, or
@@ -348,12 +347,14 @@ namespace gnubase::engine
 			uint64_t setup = 0;           // the latest setup when it was sent (m_setupCount)
 			bool discard = false;         // ends the recording, which Re-Record throws away
 			PlayedPositions::Stops stops; // MIDI: PlayedPositions::stops
+			uint64_t sysexEnd = 0;        // MIDI: m_sysex.written() after its events
 		};
 
 		// A file being written. A full one (AudioFileFull, at 4 GB) goes on in a file of its own (#580).
 		struct File
 		{
 			RecordTrack track;
+			std::filesystem::path folder; // it goes on in
 			std::string path;
 			std::unique_ptr<AudioFileWriter> writer;
 			WriteOptions options;
@@ -406,6 +407,11 @@ namespace gnubase::engine
 		bool drain(bool mayBegin);
 		void handle(const Chunk& chunk);
 		void begin(const Chunk& chunk);
+		// Without m_mutex, while begin creates the files. Creates the folder and lists the names in it, once for all
+		// tracks of a recording. False if it can't, which fails once, with what becomes of its tracks.
+		bool openFolder(const std::filesystem::path& folder, const char* otherwise);
+		// Creates the track's file in the folder, which is open. False if it can't, which fails with otherwise.
+		bool openFile(const RecordTrack& track, const std::filesystem::path& folder, const char* otherwise);
 		// The pre-record frames that came in just before the chunk, if none is missing in between.
 		size_t historyBefore(const Chunk& chunk) const;
 		// Writes that many of them into the files.
@@ -474,9 +480,10 @@ namespace gnubase::engine
 		uint32_t m_maxFrames = 0;
 		std::vector<Chunk> m_chunks;
 		std::vector<Chunk> m_midiChunks;
-		std::unique_ptr<rt::SpscQueue<Chunk*>> m_free;     // disk thread to audio thread
-		std::unique_ptr<rt::SpscQueue<Chunk*>> m_midiFree; // the same for MIDI chunks
-		std::unique_ptr<rt::SpscQueue<Chunk*>> m_filled;   // audio thread to disk thread, both kinds in order
+		std::unique_ptr<rt::SpscQueue<Chunk*>> m_free;          // disk thread to audio thread
+		std::unique_ptr<rt::SpscQueue<Chunk*>> m_midiFree;      // the same for MIDI chunks
+		std::unique_ptr<rt::SpscQueue<Chunk*>> m_filled;        // audio thread to disk thread, both kinds in order
+		graph::SysexRing m_sysex{size_t{1} << 20U, g_maxSysex}; // the bytes of the MIDI chunks' SysEx
 
 		// Audio thread.
 		// The disk thread waits for the end: the last chunk sent was recorded, or punched out with the recording open.
@@ -523,7 +530,8 @@ namespace gnubase::engine
 		RecordSetup m_current;     // the recording's
 		bool m_recording = false;
 		std::vector<File> m_files;
-		std::set<std::string> m_taken; // the names taken in the folder (createFreeFile)
+		std::map<std::filesystem::path, std::set<std::string>> m_taken; // the names taken per folder (createFreeFile)
+		std::set<std::filesystem::path> m_refused;                      // the recording's folders that can't be made
 		std::vector<Take> m_takes;
 		bool m_cycled = false;             // a take began a cycle lap
 		bool m_punchedOut = false;         // since the last take's frames, by a punch out that keeps the recording open

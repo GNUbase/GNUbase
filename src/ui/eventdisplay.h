@@ -379,6 +379,9 @@ namespace gnubase::ui
 		// splits there, and a double click on an empty MIDI or instrument lane adds a one-bar part, or one between
 		// the locators when the click is between them; one below the tracks adds a MIDI track (see onAddTrack).
 		const std::vector<uint64_t>& selection() const { return m_selection; }
+		// Those of the events that aren't video events, which can't be muted, named, colored, phase-inverted, glued
+		// or grouped (#198).
+		std::vector<uint64_t> withoutVideo(std::vector<uint64_t> events) const;
 		// The tracks of the selected events and parts; none until the display's project has them all, as events just
 		// made are selected before it is read.
 		std::vector<uint64_t> tracksOfSelection() const;
@@ -732,6 +735,10 @@ namespace gnubase::ui
 			Scale,  // scales a segment vertically with the handle above it (reference manual p. 877)
 			None,
 		};
+
+	public:
+		// The smart controls of the event editors around selected points (reference manual pp. 400, 876, 1450): the
+		// automation event editor's, the volume curve editor's and the tempo event editor's.
 		enum class EditorControl : uint8_t
 		{
 			MoveVertically,
@@ -742,7 +749,8 @@ namespace gnubase::ui
 			CompressLeft,        // with Alt on the upper left corner (reference manual pp. 400, 876)
 			CompressRight,       // with Alt on the upper right corner
 			ScaleRelativeCenter, // with Alt on the center of the right border: around the selection's own center
-			ScaleAbsoluteCenter, // on the center of the right border: around 0 dB for a volume curve
+			ScaleAbsoluteCenter, // on the center of the right border: around 0 dB for a volume curve, the middle of
+								 // the visible tempos for the tempo curve
 		};
 		// What a drag of a smart control does with points from first to last in time and low to high in value: the drag
 		// goes dt in time and dv in value, and center is the absolute center.
@@ -759,6 +767,8 @@ namespace gnubase::ui
 		};
 		// The time and value it gives one of the points.
 		static std::pair<double, double> reshaped(const Reshape& reshape, double time, double value);
+
+	private:
 		// The part of an automation lane's curve in m_automationRange, with a point at each edge that has a curve
 		// (reference manual p. 877), and what goes around it so that the curve outside keeps its values.
 		struct RangePoints
@@ -794,6 +804,7 @@ namespace gnubase::ui
 			uint64_t track = 0;
 			bool linear = false; // its track's time base
 			bool midi = false;   // a MIDI part
+			bool video = false;  // a video event (#198)
 		};
 
 		void ProcessEvent(Rml::Event& event) override;
@@ -1603,6 +1614,8 @@ namespace gnubase::ui
 		std::set<uint64_t> m_independent;
 		std::set<uint64_t> m_locked;
 		std::set<uint64_t> m_shared;
+		std::set<uint64_t>
+			m_video; // video events, which can't be muted, named, colored, phase-inverted, glued or grouped (#198)
 		std::set<uint64_t> m_stretched;
 		std::set<uint64_t> m_extended;
 		std::set<uint64_t> m_grouped;               // events whose group (#2908) has others

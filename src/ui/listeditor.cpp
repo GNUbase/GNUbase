@@ -491,7 +491,12 @@ namespace gnubase::ui
 			R"(<svg class="icon" src="../icons/track-solo.svg"/></button>)"
 			R"(<button id="list-solo-mode" class="icon-only" menu="list-solo-menu" )"
 			R"(data-i18n-title="keyEditor.soloEditorMode">)"
-			R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button><span class="separator"/>)" +
+			R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button>)"
+			R"(<button id="list-record" class="icon-only" setting="recordInEditor" )"
+			R"(data-i18n-title="keyEditor.recordInEditor">)"
+			R"(<svg class="icon" src="../icons/track-record-arm.svg"/></button>)"
+			R"(<button id="list-retrospective" class="icon-only" data-i18n-title="keyEditor.insertRetrospective">)"
+			R"(<svg class="icon" src="../icons/general-undo.svg"/></button><span class="separator"/>)" +
 			tools + R"(<span class="separator"/>)" + trackLoopControls() +
 			R"(<span class="separator"/><button id="list-insert-type" menu="list-insert-type-menu" )"
 			R"(data-i18n-title="listEditor.insertEventType"/><button id="list-length-quantize" )"
@@ -1087,6 +1092,7 @@ namespace gnubase::ui
 		setClass(root, "no-status-line", !status);
 		setClass(root->QuerySelector("#list-value-display"), "checked", values);
 		setClass(root->QuerySelector("#list-solo"), "checked", m_view.value("soloEditor", false));
+		setClass(root->QuerySelector("#list-record"), "checked", m_view.value("recordInEditor", false));
 		showTrackLoop(*root, m_view, m_project, m_time);
 		Rml::ElementList buttons;
 		root->QuerySelectorAll(buttons, ".list-tool");
@@ -2229,6 +2235,14 @@ namespace gnubase::ui
 			if (button->GetId() == "list-solo")
 			{
 				setView({{"soloEditor", !m_view.value("soloEditor", false)}});
+				return;
+			}
+			// Insert MIDI Retrospective Recording in Editor (p. 355), as in the key editor.
+			if (button->GetId() == "list-retrospective")
+			{
+				m_binding.send("midi.insertRetrospective",
+					{{"track", m_view.value("activeTrack", uint64_t{0})},
+						{"part", m_view.value("activePart", uint64_t{0})}});
 				return;
 			}
 			// The Snap On/Off (p. 1247): the project's snap setting, which the project window's toolbar shows too.

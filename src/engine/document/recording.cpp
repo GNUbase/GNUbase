@@ -23,6 +23,7 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <optional>
 #include <set>
 #include <string>
@@ -36,7 +37,8 @@ namespace gnubase::engine
 	{
 		using Run = std::function<Json(const char* command, const Json& parameters)>;
 
-		constexpr int g_lastLane = 1000; // event.set's: the takes beyond it share it
+		constexpr int g_lastLane = 1000;        // event.set's: the takes beyond it share it
+		constexpr int g_resetControllers = 121; // the control change Reset All Controllers
 
 		void require(bool condition, const std::string& message)
 		{
@@ -106,29 +108,115 @@ namespace gnubase::engine
 			return lane;
 		}
 
+		// How a MIDI recording goes into the project.
+		struct MidiPlacing
+		{
+			std::string mode; // the MIDI record mode
+			bool snap = false;
+			ObjectId part = 0; // Record in Editor (reference manual pp. 349-350): the part it goes into, or 0
+			// The user settings midi.replaceInEditors, midi.lengthAdjustment and midi.insertResetEvents.
+			std::string replaceInEditors = "none";
+			time::Ticks gap = 0;
+			bool reset = false;
+		};
+
+		// Length Adjustment (reference manual p. 1610): shortens the notes added to the part (ids, as played: notes)
+		// so that they end gap ticks before the next one played after them with their pitch and channel.
+		void keepGaps(
+			const Project& project, const Run& run, ObjectId part, const Json& notes, const Json& ids, time::Ticks gap)
+		{
+			const auto start = [&notes](size_t index) { return notes[index].at("position").get<time::Samples>(); };
+			std::vector<size_t> order(notes.size());
+			std::iota(order.begin(), order.end(), size_t{0});
+			std::stable_sort(order.begin(), order.end(), [&start](size_t a, size_t b) { return start(a) < start(b); });
+			std::map<std::pair<int, int>, size_t> last; // by channel and pitch
+			Json changes = Json::array();
+			for (const size_t index : order)
+			{
+				const std::pair<int, int> key(notes[index].value("channel", 0), notes[index].at("pitch").get<int>());
+				const auto [found, first] = last.try_emplace(key, index);
+				const size_t before = std::exchange(found->second, index);
+				// Notes that sounded together, of several laps, are no repetition.
+				if (first || start(before) + notes[before].at("length").get<time::Samples>() > start(index))
+					continue;
+				const std::map<ObjectId, Note>& added = project.midiParts.at(part).notes;
+				const Note& note = added.at(ids[before].at("id").get<ObjectId>());
+				const Note& next = added.at(ids[index].at("id").get<ObjectId>());
+				const time::Ticks longest = next.position - gap - note.position;
+				if (next.position > note.position && note.length > longest)
+					changes.push_back({{"id", note.id}, {"length", std::max<time::Ticks>(longest, 1)}});
+			}
+			if (!changes.empty())
+				run("note.set", {{"part", part}, {"notes", changes}});
+		}
+
+		// Insert Reset Events after Record (reference manual p. 1610): a Reset All Controllers (CC 121) on the last
+		// sample before the part's end, on each MIDI channel that was recorded and has none there yet. The part's last
+		// tick would play at its end, where the next part's first controllers are.
+		void insertReset(
+			const Project& project, const Run& run, ObjectId id, const Json& notes, const Json& controllers)
+		{
+			const MidiPart& part = project.midiParts.at(id);
+			const time::Ticks last =
+				std::max<time::Ticks>(project.tempo.toTicks(partSpan(project, part).second - 1, project.sampleRate) -
+						time::toTicks(part.position, project.tempo, project.sampleRate),
+					0);
+			std::set<int> channels;
+			for (const Json& note : notes)
+				channels.insert(note.value("channel", 0));
+			for (const Json& controller : controllers)
+				if (const std::string type = controller.value("type", std::string("controller"));
+					type != "articulation" && type != "sysEx")
+					channels.insert(controller.value("channel", 0));
+			for (const auto& entry : part.controllers)
+				if (entry.second.type == ControllerType::Control && entry.second.number == g_resetControllers &&
+					entry.second.position == last)
+					channels.erase(entry.second.channel);
+			Json resets = Json::array();
+			for (const int channel : channels)
+				resets.push_back({{"type", "controller"}, {"number", g_resetControllers}, {"channel", channel},
+					{"value", 0}, {"position", last}, {"curve", "step"}});
+			if (!resets.empty())
+				run("controller.add", {{"part", id}, {"controllers", resets}});
+		}
+
 		// Adds a MIDI track's recorded notes and controller events (positions and lengths in project samples),
 		// recorded from start to takesEnd, by the MIDI record mode: a part of their own over that range (to whole
 		// bars with snapToBars), or, merging or replacing, into the first unlocked part they overlap, which grows to
 		// hold them. Replacing first removes the notes that start and the controller events that lie in that range
-		// from every unlocked part it overlaps. With the project's auto quantize, the notes are quantized. Returns the
-		// part.
+		// from every unlocked part it overlaps. Record in Editor's part (how.part) takes them wherever it is, and grows
+		// only to where they lie. With the project's auto quantize, the notes are quantized. Returns the part.
 		ObjectId addMidi(Project& project, const Run& run, const Track& track, time::Samples start,
-			time::Samples takesEnd, const Json& notes, const Json& controllers, const std::string& mode, bool snap)
+			time::Samples takesEnd, const Json& notes, const Json& controllers, const MidiPlacing& how)
 		{
 			const auto& tempo = project.tempo;
 			const double rate = project.sampleRate;
+			time::Samples begin = start; // where the part begins at the latest, and where it ends at the earliest
 			time::Samples end = takesEnd;
+			if (how.part != 0)
+			{
+				begin = std::numeric_limits<time::Samples>::max();
+				for (const Json* items : {&notes, &controllers})
+					for (const Json& item : *items)
+						begin = std::min(begin, item.at("position").get<time::Samples>());
+				if (notes.empty() && controllers.empty())
+					return how.part;
+				end = begin + 1;
+				for (const Json& controller : controllers)
+					end = std::max(end, controller.at("position").get<time::Samples>() + 1);
+			}
 			for (const Json& note : notes)
 				end = std::max(end, note.at("position").get<time::Samples>() + note.at("length").get<time::Samples>());
-			require(start < end, "a MIDI track's recording needs a take");
+			require(begin < end, "a MIDI track's recording needs a take");
 
 			// The takes' range picks the overlapped parts and what replace removes; snapping to bars only lengthens
 			// the part the recording adds or grows (reference manual pp. 352, 1616).
 			const time::Ticks takesStartTick = tempo.toTicks(start, rate);
 			const time::Ticks takesEndTick = tempo.toTicks(takesEnd, rate);
-			time::Ticks startTick = takesStartTick;
+			const time::Ticks beginTick = tempo.toTicks(begin, rate);
+			time::Ticks startTick = beginTick;
 			time::Ticks endTick = tempo.toTicks(end, rate);
-			if (snap)
+			if (how.snap)
 			{
 				startTick = barLine(project.signatures, startTick, false);
 				endTick = barLine(project.signatures, endTick, true);
@@ -138,7 +226,11 @@ namespace gnubase::engine
 			{ return linear ? tempo.toSamples(tick, rate) : tick; }; // in the track's time base
 
 			std::vector<ObjectId> overlapping; // unlocked parts the recording overlaps, by position
-			if (mode != "newParts")
+			if (how.part != 0)
+			{
+				overlapping.push_back(how.part);
+			}
+			else if (how.mode != "newParts")
 			{
 				const time::Samples from = start;
 				const time::Samples to = takesEnd;
@@ -153,8 +245,9 @@ namespace gnubase::engine
 				for (const auto& [position, id] : found)
 					overlapping.push_back(id);
 			}
-			if (mode == "replace")
+			if (how.mode == "replace" && (how.part == 0 || how.replaceInEditors != "none"))
 			{
+				const bool replacesNotes = how.part == 0 || how.replaceInEditors == "all";
 				for (const ObjectId id : overlapping)
 				{
 					const MidiPart& part = project.midiParts.at(id);
@@ -166,7 +259,7 @@ namespace gnubase::engine
 					};
 					Json removedNotes = Json::array();
 					for (const auto& [noteId, note] : part.notes)
-						if (inside(note.position))
+						if (replacesNotes && inside(note.position))
 							removedNotes.push_back(noteId);
 					Json removedControllers = Json::array();
 					for (const auto& [controllerId, controller] : part.controllers)
@@ -205,7 +298,7 @@ namespace gnubase::engine
 					time::toTicks({target.position.base, target.position.value + target.length}, tempo, rate);
 				// Normal sizing keeps the part's events where they are. It grows only where the recording reaches
 				// past it, then to the bar line with snapToBars.
-				if (takesStartTick < partStart)
+				if (beginTick < partStart)
 					run("event.resize",
 						{{"events", Json::array({part})}, {"edge", "start"}, {"ticks", startTick - partStart}});
 				if (tempo.toTicks(end, rate) > partEnd)
@@ -242,6 +335,8 @@ namespace gnubase::engine
 						ids.push_back(note.at("id"));
 					run("quantize.apply", {{"part", part}, {"notes", ids}});
 				}
+				if (how.gap > 0)
+					keepGaps(project, run, part, notes, result.at("notes"), how.gap);
 			}
 			if (!controllers.empty())
 			{
@@ -265,6 +360,8 @@ namespace gnubase::engine
 				}
 				run("controller.add", {{"part", part}, {"controllers", added}});
 			}
+			if (how.reset)
+				insertReset(project, run, part, notes, controllers);
 			return part;
 		}
 
@@ -316,10 +413,11 @@ namespace gnubase::engine
 		// too, after overwrite dropped what input in a later take overwrote and keepLast kept only one take
 		// (keptTake); stacked and mixStacked add a new part per take that recorded anything, each on a lane of its
 		// own (firstFreeLane), and stacked mutes all of them but the last. The cycle record mode applies only to a
-		// cycle recording of several takes: the takes of a linear one, which a locate starts, all stay. Returns the
+		// cycle recording of several takes: the takes of a linear one, which a locate starts, all stay. With Record
+		// in Editor (the entry's part, while it is there and unlocked) all go into that part (p. 352). Returns the
 		// parts.
-		Json addMidiRecording(Project& project, const Run& run, const Track& track, const Json& entry,
-			const std::string& mode, std::string cycleMode, bool snap)
+		Json addMidiRecording(Project& project, const Run& run, const Track& track, const Json& entry, MidiPlacing how,
+			std::string cycleMode)
 		{
 			std::vector<MidiTake> takes;
 			for (const Json& take : entry.at("takes"))
@@ -356,7 +454,10 @@ namespace gnubase::engine
 				note.erase("midi2Attribute");
 			distribute(played, &MidiTake::notes);
 			distribute(playedControllers, &MidiTake::controllers);
-			if (takes.size() < 2)
+			const auto edited = project.midiParts.find(entry.value("part", ObjectId{0}));
+			if (edited != project.midiParts.end() && edited->second.track == track.id && !edited->second.lock)
+				how.part = edited->first;
+			if (takes.size() < 2 || how.part != 0)
 				cycleMode = "mix"; // mixing a single take adds it by the MIDI record mode alone
 
 			if (cycleMode == "stacked" || cycleMode == "mixStacked")
@@ -373,7 +474,7 @@ namespace gnubase::engine
 					}
 				if (!recorded.empty())
 				{
-					if (snap) // the parts take whole bars, and so do the lanes they need
+					if (how.snap) // the parts take whole bars, and so do the lanes they need
 					{
 						const auto& tempo = project.tempo;
 						const double rate = project.sampleRate;
@@ -381,12 +482,13 @@ namespace gnubase::engine
 						to = tempo.toSamples(barLine(project.signatures, tempo.toTicks(to, rate), true), rate);
 					}
 					const int lane = firstFreeLane(project, track.id, from, to);
+					how.mode = "newParts";
 					Json parts = Json::array();
 					for (size_t index = 0; index < recorded.size(); ++index)
 					{
 						const MidiTake& take = *recorded[index];
 						const ObjectId part = addMidi(project, run, track, take.position, take.end(), Json(take.notes),
-							Json(take.controllers), "newParts", snap);
+							Json(take.controllers), how);
 						run("event.set",
 							{{"events", Json::array({part})},
 								{"lane", std::min(lane + static_cast<int>(index), g_lastLane)},
@@ -413,7 +515,7 @@ namespace gnubase::engine
 				notes.insert(notes.end(), take.notes.begin(), take.notes.end());
 				controllers.insert(controllers.end(), take.controllers.begin(), take.controllers.end());
 			}
-			return Json::array({addMidi(project, run, track, start, end, Json(notes), Json(controllers), mode, snap)});
+			return Json::array({addMidi(project, run, track, start, end, Json(notes), Json(controllers), how)});
 		}
 	}
 
@@ -592,7 +694,8 @@ namespace gnubase::engine
 				{{"track", integer}, {"path", {{"type", "string"}}}, {"takes", {{"type", "array"}, {"items", take}}},
 					{"notes", {{"type", "array"}, {"items", note}}},
 					{"controllers", {{"type", "array"}, {"items", controller}}}, {"chordsOnly", {{"type", "boolean"}}},
-					{"overdub", {{"type", "array"}, {"items", overdubbed}}}, {"latched", {{"type", "boolean"}}}}},
+					{"part", integer}, {"overdub", {{"type", "array"}, {"items", overdubbed}}},
+					{"latched", {{"type", "boolean"}}}}},
 			{"required", {"track", "takes"}}};
 
 		add(engine,
@@ -621,6 +724,11 @@ namespace gnubase::engine
 				"record mode: newParts (the default) adds a part of their own; merge adds them to the first unlocked "
 				"part they overlap, which grows to hold them; replace does too, after it removed the notes that "
 				"start and the controller events that lie in that range from the unlocked parts it overlaps. "
+				"part, a MIDI part of the track (Record in Editor, editor.set recordInEditor, pp. 349-350): what was "
+				"recorded goes into that part instead, the takes of a cycle all mixed, and the part grows to hold it; "
+				"with replace it replaces there what the user setting midi.replaceInEditors says. A part that is "
+				"gone or locked is left out of account. The user settings midi.lengthAdjustment and "
+				"midi.insertResetEvents apply to what is recorded into every MIDI part. "
 				"cycleMode, the MIDI cycle record mode, says what becomes of the takes: mix (the default) puts them "
 				"all into the part; overwrite first drops what earlier takes recorded from where a take's first note "
 				"or controller event lies to that take's end; keepLast keeps only the last complete take that "
@@ -765,11 +873,18 @@ namespace gnubase::engine
 	{
 		const Json& parameters = context.parameters();
 		const std::string mode = parameters.value("mode", std::string(g_audioRecordModes[0]));
-		const std::string midiMode = parameters.value("midiMode", std::string(g_midiRecordModes[0]));
 		const bool cycle = parameters.value("cycle", false);
 		const std::string cycleMode =
 			cycle ? parameters.value("cycleMode", std::string(g_midiCycleRecordModes[0])) : std::string("mix");
-		const bool snap = parameters.value("snapToBars", false);
+		const auto setting = [&context](const char* key)
+		{ return context.call("settings.get", {{"key", key}}).at("value"); };
+		MidiPlacing placing;
+		placing.mode = parameters.value("midiMode", std::string(g_midiRecordModes[0]));
+		placing.snap = parameters.value("snapToBars", false);
+		placing.replaceInEditors = setting("midi.replaceInEditors").get<std::string>();
+		placing.gap = setting("midi.lengthAdjustment").get<time::Ticks>() *
+			(time::g_ticksPerQuarter / 4 / time::g_defaultDisplayTicksPerSixteenth);
+		placing.reset = setting("midi.insertResetEvents").get<bool>();
 		const bool discarded = parameters.value("discarded", false);
 		const Run run = [this, &project, &context](const char* command, const Json& commandParameters)
 		{ return runEdit(command, project, commandParameters, context); };
@@ -855,7 +970,7 @@ namespace gnubase::engine
 					"track " + std::to_string(trackId) + " isn't an audio track: it records MIDI, not a file");
 				if (entry.value("chordsOnly", false) || discarded)
 					continue; // its notes only make chord events, below
-				for (const Json& part : addMidiRecording(project, run, found->second, entry, midiMode, cycleMode, snap))
+				for (const Json& part : addMidiRecording(project, run, found->second, entry, placing, cycleMode))
 					parts.push_back(part);
 				continue;
 			}

@@ -150,8 +150,9 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   and Quit make no preview. A project with unsaved changes isn't written, so that the changes the user discards don't
   end up in its file, and neither is one without a file, or one that misses a media file, freeze file or track picture
   it uses, whose embedded copy saving would drop, or one whose file has GNUbase data that couldn't be read; the file
-  keeps its media in it or refers to them, as it did. A preview that can't be made, such as of a project without audio
-  or with an external effect, doesn't keep the project open.
+  keeps its media in it or refers to them, as it did. A preview that can't be made, such as of a project without audio,
+  doesn't keep the project open. One through external hardware plays in real time and the command waits for it, at most
+  30 seconds, so closing takes those seconds longer (p. 133); it needs a running device.
 - **Recent projects.** Every file saved (not auto saved) or opened becomes the first of the recent projects, at most 10,
   kept in `recent-projects.json` in the settings folder ([settings.md](settings.md)), so they are the user's, not the
   project's, and several GNUbase processes add to the list without losing each other's entries (`Store::modify`).
@@ -200,8 +201,10 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   audio engine, on the timeline also in arranger mode, skipping the main mix's path latency (plugin slots, strip
   look-ahead and the longest path into it) as a mixdown export does, so its first frame is the preview start's sample,
   and keeps it for the next save; it needs the device at the project's sample rate, a stereo output bus as the main mix
-  and audio to play, and it is refused while recording or counting in, or with an external effect that isn't bypassed or
-  an active external instrument on the way to the main mix, which only a mixdown plays
+  and audio to play, and it is refused while recording or counting in. With an external effect that isn't bypassed or an
+  active external instrument on the way to the main mix it renders in real time through them (p. 133), as a job
+  `project.createPreview` whose progress the window shows with Cancel; its end gives the project the preview with the
+  internal command `project.finishPreview`, unless another project was opened meanwhile
   ([external-hardware.md](external-hardware.md)). It is not an undo step but counts as a change, as the project file
   changes.
   `project.removePreview` takes it away, and `project.save` and `project.saveNewVersion` write what is there: a GNUbase
@@ -341,6 +344,18 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   manager): with unsaved changes, GNUbase writes an auto-save backup as a timed auto save does, never over the project
   file, and quits (`Shell::onSignalQuit`, `ProjectFiles::quitOnSignal`; SDL's signal handlers are off, the window system
   handles them).
+- **Lost display server (Linux, #3408).** When the Wayland compositor or the X server goes away, every window goes with
+  it, so Kuhbeat does what it does on SIGTERM: it auto saves unsaved changes and quits. A thread watches the connection's
+  socket (`ui/displaywatch.h`), which the server's end closes, and the window system sends `WindowEventKind::DisplayLost`.
+  From then on the shell draws nothing, and the window system asks SDL for no more events. SDL's Wayland driver sends a
+  quit request of its own, which would ask the unsaved changes question in a window that nobody sees; it is dropped.
+  The UI can't always do it: a graphics driver may wait for the server forever in the middle of a frame, as NVIDIA's
+  does on Wayland, and Xlib ends the process at its next call, before anything is saved. So the UI thread stops there
+  (`XSetIOErrorHandler`), and if the process still runs 5 seconds after the loss, the watch's thread ends the recording
+  and auto saves through the engine API itself (`quitWithoutUi` in `app/windowed.cpp`). Either way the process ends
+  without closing its windows, as what is left of them may crash or wait for the server. A plugin host that goes with
+  the server leaves its plugins' last known states to the auto save ([plugin-recovery.md](plugin-recovery.md)).
+  `--headless` has no display server.
 - **Start screen.** `start-screen.rml`, the minimal version of the reference's hub: the templates with Create, Create
   Empty Project, the recent projects that are still there with Open, and Open Other..., which asks for a file. A double
   click on a row, or Enter while its list has the focus, does what the list's button does. File > New Project opens it,
@@ -450,7 +465,8 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   panel's own window, don't keep it away. If another project dialog, such as the start screen, is open, the error shows
   at the next failure instead. The other File menu commands that read or write files use the dialog too: File > Export >
   Selected Tracks shows the engine's refusal in it, and under the title Export Selected Tracks
-  (`ProjectFiles::showNotice`) the tracks an export that worked left out ([track-presets.md](track-presets.md)).
+  (`ProjectFiles::showNotice`) the tracks an export that worked left out, `notices.exportTracksLeftOut`, and the media
+  files that are missing, `notices.missingMediaFiles`, their names as user data ([track-presets.md](track-presets.md)).
 - **One dialog at a time.** The project dialogs open one at a time, and one that comes while another is open waits
   for it and opens once it closed or went with its window, in the order they came (#485): the unsaved changes question
   of a project opened through File > Open's key in a panel's own window, MCP or Lua while the start screen or Save as
@@ -522,8 +538,11 @@ window it was asked in went, and of a device name where it can be a file, not on
 each through file dialogs, Open and Revert with the unsaved changes dialog, Save asking for a file after Open of an auto
 save and proposing the project file it was made of, quitting through the main window's close button and the OS's quit
 request with and without unsaved changes, a signal (SIGINT and SIGTERM) quitting without the question after auto saving
-unsaved changes and without touching the project file, all of these and Close Project during a recording, also a locked,
-a failed and a lossy one, SDL's close and quit requests for the last window and more
+unsaved changes and without touching the project file, a lost display server doing the same
+(`tests/displaylost_tests.cpp`, Linux: the watch of the connection, also over TCP, and the whole app in a process of its
+own, recording, under KWin, where it is installed, and Xvfb; `tests/wayland_tests.cpp`: SDL's Wayland driver), all of
+these and Close Project during a recording, also a locked, a failed and a lossy one, SDL's close and quit requests for the
+last window and more
 requests while the question is open asking one question (the same document stays open) that Cancel and Discard answer, a
 question asked in a panel's own window that closes with it leaving the next quit request to ask again, the start
 screen's buttons and double clicks, creating a project in the folder a dialog chose or in the default location and Save

@@ -72,7 +72,10 @@ namespace gnubase::tests::vst3adapter
 		ViewDelay = 34,               // hidden: how long, in seconds, the next view takes to create and to attach
 		LowLatency = 35,              // hidden: the low-latency mode, named by IParameterFunctionName: no latency from
 									  // the next activation on
-		ParamCount = 36,
+		ViewWayland = 36,             // hidden list: how the view behaves on Wayland from the next time it is attached
+									  // on, a ViewOnWayland
+		ViewFixed = 37,               // hidden: 1 for a view that can't be resized
+		ParamCount = 38,
 	};
 
 	// A note on for this key makes the component send expressions out of their ranges and without numbers.
@@ -85,6 +88,18 @@ namespace gnubase::tests::vst3adapter
 		AskAfterResizing = 1, // the view reports the new size before it asks, as many plugins' do
 		AskInOnSize = 2,      // while it takes a size it asks once more, for 600 x 400
 		AskOnThread = 3,      // on a thread of its own
+	};
+
+	// ViewWayland's steps; its normalized value is step / 4.
+	enum ViewOnWayland : uint8_t
+	{
+		WaylandPlain = 0,
+		WaylandNoWindow = 1, // as the SDK's toolkit: it asks its frame for the connection and the window, and shows
+							 // nothing in one it is given, but answers that all went well. It also counts the views it
+							 // shows, and one that isn't the first in the count stays empty.
+		WaylandNothing = 2,  // it never shows anything and answers that all went well
+		WaylandEarly = 3,    // it is connected since the parameter was set, and asks for nothing when it is attached
+		WaylandAnimated = 4, // it draws again whenever the compositor says that the last picture showed
 	};
 
 	// ProcessContext state flag bits, and the scale ContextState reports them with, as bit values for the tests.

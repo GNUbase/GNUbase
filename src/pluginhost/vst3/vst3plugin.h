@@ -87,8 +87,9 @@ namespace gnubase::pluginhost::vst3
 	{
 	public:
 		// [main] The thread it is created on is its main thread.
-		Vst3Plugin(VST3::Hosting::Module::Ptr module, const VST3::UID& classId, plugin::Descriptor descriptor,
-			plugin::Host& host);
+		// moduleApplication: the host application that the module's factory has, which outlives the plugin.
+		Vst3Plugin(VST3::Hosting::Module::Ptr module, const HostApplication& moduleApplication,
+			const VST3::UID& classId, plugin::Descriptor descriptor, plugin::Host& host);
 		~Vst3Plugin() override;
 		Vst3Plugin(const Vst3Plugin&) = delete;
 		Vst3Plugin& operator=(const Vst3Plugin&) = delete;
@@ -379,7 +380,7 @@ namespace gnubase::pluginhost::vst3
 		plugin::HostPlayback* m_hostPlayback = nullptr;
 
 		ComponentHandler m_handler{*this};
-		Editor m_editor{m_handler};
+		Editor m_editor{m_handler, m_application};
 		vst::IPtr<vst::Vst::IComponent> m_component;
 		vst::IPtr<vst::Vst::IAudioProcessor> m_processor;
 		vst::IPtr<vst::Vst::IEditController> m_controller;

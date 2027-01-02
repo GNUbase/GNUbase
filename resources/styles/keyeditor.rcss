@@ -701,11 +701,17 @@
 	pointer-events: none; /* the note or the expression editor's area takes the mouse */
 }
 
+/* A selected point (p. 1311): a thicker line, so that it also stands out with a Parameter Color. */
+.key-expression-step.selected
+{
+	height: 3dp;
+}
+
 .key-expression-editor
 {
 	position: absolute;
 	height: 96dp;
-	min-width: 72dp; /* wider than Parameter Selection on a short note */
+	min-width: 184dp; /* wider than Parameter Selection, One-Shot Mode and Horizontal Snap on a short note */
 	box-sizing: border-box;
 	display: flex;
 	flex-direction: column;
@@ -714,6 +720,15 @@
 .key-expression-editor.off
 {
 	display: none;
+}
+
+/* The editor's top row: Parameter Selection, One-Shot Mode and Horizontal Snap (p. 1309). */
+.key-expression-controls
+{
+	display: flex;
+	flex-direction: row;
+	flex-shrink: 0;
+	align-items: flex-start;
 }
 
 .key-expression-type

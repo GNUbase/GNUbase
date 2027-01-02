@@ -208,7 +208,8 @@ switches and applies its A/B settings (p. 1069). It closes with its modulator or
 **Assign to Modulator** (p. 1072, `ui::ModulatorMenu`) is in the context menus of the parameters: the fader, pan, send
 levels and the channel strip's knobs in the mixer, the channel settings and the inspector, and the parameters on the
 control panels of effects and instruments. It adds a modulator of a type that is connected to the parameter, one undo
-step with `modulator.add`'s `connections`, or connects one that the track has.
+step with `modulator.add`'s `connections`, or connects one that the track has. The menu's other item, Pick for MIDI
+Remote Mapping, is in [controller-surfaces.md](controller-surfaces.md).
 
 **Modulation connections on control panels** (pp. 1073-1074, `ui::ModulationConnections`): the panels of insert effects,
 instruments and modulators have Modulation Connections, which is lit while modulators move one of the panel's

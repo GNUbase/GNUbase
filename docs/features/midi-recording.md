@@ -61,7 +61,15 @@ undo step.
   with the next note-off of its pitch and channel into a note (`MidiTakeBuilder`); a note-on of a pitch that sounds ends
   it first, and notes that still sound when a cycle lap or the recording ends end there. Other channel messages become
   controller events; with MPE input, those of the notes' channels become their per-note expression
-  ([note-expression.md](note-expression.md)). SysEx doesn't come from the inputs yet.
+  ([note-expression.md](note-expression.md)).
+- **SysEx** (pp. 351, 1256-1257; #3373) records as it came in, up to 64 KiB a message (`controller.add`'s `sysEx`), also
+  into the retrospective buffers, which keep 4 MiB of it each. An input hands on a message longer than 32 bytes, such as a
+  dump, in pieces ([sync.md](sync.md#sysex-input-and-output)); `MidiPorts` puts them together (`midi::SysexAssembler`)
+  into one event, whose bytes stay valid for at least a second, as a track that ran ahead of the device takes its input
+  a little later. The recorder's audio thread copies the bytes into a ring (`graph::SysexRing`, 1 MiB) that the disk
+  thread empties; a message that finds no room counts as lost input. `recording.get` and `recording.changed` leave the
+  bytes out. MIDI thru leaves SysEx out by default (`midi.thruFilter`), as a dump echoed to its device confuses it (p.
+  1256). Tests: `tests/sysex_tests.cpp`, `tests/midirecording_tests.cpp`, `tests/midi_tests.cpp`.
 - **Latency compensation** (pp. 350, 1616). MIDI and instrument tracks have a `latencyCompensation` switch
   (`channel.set`, saved with the project, undoable and refused on track types that cannot play MIDI, where it is false):
   the track list control of that name, which the track controls settings dialog offers for MIDI and instrument tracks
@@ -93,14 +101,48 @@ undo step.
   overlaps, which grows to hold it (normal sizing: its events stay where they are); `replace` does too, after it
   removed the notes that start and the controller events that lie in the range from every unlocked part it
   overlaps.
+- **Record in Editor** (pp. 349-350, 1191, 1244; #3373). While a key, drum or list editor is open with the view's
+  `recordInEditor` on (`editor.set`; the toolbar's Record in Editor button), what the active part's track records goes
+  into that part with the MIDI record mode `merge` or `replace`, wherever the recording lies: a recording outside the
+  part's borders enlarges it to the notes and controller events recorded (whole bars with `midi.snapPartsToBars`), not
+  to where the recording started. With `newParts` the button has no effect. The laps of a cycle all go into the part,
+  whatever the cycle record mode (p. 352). `replace` replaces there what the user setting `midi.replaceInEditors` says
+  (Replace Recording in Editors, p. 1616): `none` (the default), `controllers` or `all`. The track still has to be
+  record-enabled, as for every recording. The views give `Project::recordParts`, the recorder takes the part from it as
+  the recording starts (`MidiRecordTrack::part`), and `recording.add` gets it as the track's `part`; a part that is gone
+  or locked by then is left alone, and the MIDI record mode decides alone. As with Solo Editor, the button counts while
+  the editor is open, whichever window has the focus; of several editors with parts of one track the editor window's
+  counts, then the lower zone's. With the preference 'Edit Solo'/'Record in MIDI Editors' Follow Focus (p. 1595,
+  `editing.soloRecordFollowFocus`, off by default) both pause while the project window has the keyboard focus outside its
+  lower zone and the in-place editors: `AppUi::updateEditorSuspension` follows the focus, a menu's aside, and tells the
+  engine with `editor.suspend`. A recording that runs keeps its part. Tests: `tests/midirecording_tests.cpp`,
+  `tests/sequencing_tests.cpp`, `tests/midieditorkeys_ui_tests.cpp`.
+- **Length Adjustment and reset events** (pp. 350, 1610; #3373). `midi.lengthAdjustment`, in ticks of 120 per sixteenth
+  note (0, off, by default), shortens a recorded note that ends less than that before the next one played after it with
+  the same pitch and MIDI channel, after the auto quantize; notes that sounded together, as those of several cycle laps,
+  stay. `midi.insertResetEvents` (off by default) puts a Reset All Controllers (CC 121) on the last sample before
+  the end of each recorded part, on every MIDI channel recorded, so that it plays in a cycle that ends with the part,
+  and before the controllers that a part right after it starts with. `recording.add` applies both, so also to an
+  inserted retrospective recording.
+- **What MIDI thru plays** (pp. 1613, 1615; #3373). `midi.thruFilter` (`types`, the MIDI Filter page's Thru section)
+  leaves message types out of MIDI thru, which are still recorded, by default SysEx; `midi.recordFilter`'s channels and
+  controllers are left out of both, but for SysEx, which has no channel. With `midi.recordEnableThru` off (Record-Enable allows MIDI Thru, on by default) a record-enabled
+  track plays its MIDI input, the chord pads too, only while it monitors, but records it all the same. The input still
+  reaches the track's sequencer, its input transformer and the MIDI inserts above the divider, as the recorder takes it
+  there; only what plays on is left out (`MidiSequencer::playsThru`). The release of a key or pedal that sounds always
+  plays, and so does what `midi.inject` plays, such as the editors' acoustic feedback, with its per-note
+  expression. The one exception are MIDI inserts above the divider on a track that monitors or is record-enabled: what
+  they play for injected MIDI is filtered as MIDI thru is. Other tracks have no MIDI thru, and nothing is left out
+  there.
 - **Preferences.** User settings: `midi.snapPartsToBars` (on by default) makes recorded parts start and end at whole
   bars (p. 1616); `midi.recordCatchRange` (ms, 0 by default) records input that came that long before recording started
   at its start, unless it came before or during an earlier recording of the track, whether that one caught it or not
   (outside its catch range, left out by the record filter, with a catch range of 0, or to a track that only monitors
   while the chord track records). Input from before the audio device was set again is left out too (p. 1616);
-  `midi.recordFilter` leaves message types (notes, controllers, pitch bend, channel and poly pressure, program changes),
-  MIDI channels and controller numbers out of recordings, while they still play (MIDI Filter, Record, Channels and
-  Controller, p. 1613). A controller that CC Automation Setup sends to an automation track
+  `midi.recordFilter` leaves message types (notes, controllers, pitch bend, channel and poly pressure, program changes,
+  SysEx),
+  MIDI channels and controller numbers out of recordings (MIDI Filter, Record, Channels and Controller, p. 1613), the
+  types while they still play. A controller that CC Automation Setup sends to an automation track
   ([automation.md](automation.md)) is recorded when the catch range takes it from before the start, and written onto the
   automation track only while the transport records: the audio thread queues controller input only then, so the input
   from before the start stays in the part. `midi.latencyCompensationDefault` (on by default) is the initial value of new
@@ -144,6 +186,11 @@ undo step.
   all (p. 356). The Retrospective Recording button among the inspector's top buttons of a MIDI or instrument track opens
   its pop-up menu (pp. 354-356): Insert as Linear Recording, Insert as Cycle Recording and Empty Retrospective Record
   Buffer, for that track (`tests/inspector_tests.cpp`).
+- **Insert MIDI Retrospective Recording in Editor** (pp. 355, 1191, 1245; #3373), a button of the key, drum and list
+  editors' toolbars, inserts the buffer of the active part's track into that part: `midi.insertRetrospective` with
+  `part`, through `recording.add`'s `part` in the merge mode. Input from playback goes where it played, input from stop
+  mode to the project cursor, and the part grows to hold it. A locked part is refused, which keeps the buffer. Tests:
+  `tests/midirecording_tests.cpp`, `tests/midieditorkeys_ui_tests.cpp`.
 - **Insert from All MIDI Inputs** (#641, p. 354). What came in at all MIDI inputs, before the tracks' routing (the
   audio engine's block of all inputs, which MIDI thru plays to the tracks), goes into a retrospective buffer of its own
   (`Recorder::process`, the buffer of channel 0), kept as the tracks' buffers are, whatever the tracks' MIDI inputs,
@@ -154,5 +201,5 @@ undo step.
 
 ## Not yet
 
-Record in Editor (p. 349); Length Adjustment and Insert Reset Events after Record (p. 350); the MIDI thru filter and the
-reference's Record-Enable allows MIDI Thru switch; SysEx from the inputs.
+SysEx events of tracks don't reach MIDI output ports, neither from playback nor from MIDI thru: only plugins get them, so
+a recorded dump can't be sent back to its device yet (p. 1257).

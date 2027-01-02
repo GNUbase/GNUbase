@@ -70,8 +70,9 @@ The code is `src/ui/automationpanel.{h,cpp}`, registered in `src/app/appui.cpp` 
   their lanes or without one, and no others: the manual doesn't say what happens to those that show, and an overview of
   one parameter is what the options are for. A group with several parameter sets shows one of them, on all tracks the
   same, and a repeated click the next, after the last the first again: the pan and the combined panner's two sides, an
-  equalizer band, the gate, the compressor or the limiter, a send, or eight parameters of an insert, those of the first
-  slot first. The sets are `automationLane.targets`' `parameterSet`, the groups its `parameterGroup`. Used Only
+  equalizer band, the gate, the compressors, the limiters with the maximizer, the tools' switch and type with the
+  de-esser, the envelope shaper or the saturation, a send, or eight parameters of an insert, those of the first slot
+  first. The sets are `automationLane.targets`' `parameterSet`, the groups its `parameterGroup`. Used Only
   (`button[option="usedOnly"]`) limits them to automation tracks with automation, and skips the sets without any. Show
   Used and Hide All are the track list's `track.showUsedAutomation` and `track.hideAllAutomation`. Which automation
   tracks show is view state, so none of this changes the project ([automation-tracks.md](automation-tracks.md)).
@@ -139,8 +140,8 @@ mode, `trim` and the fill options stay the user's ([automation.md](automation.md
 the inspector and the track list send them — and the pre, equalizer and strip section settings that its pre, eq and
 strip change) record the parameter they set as the last touched one (the panel's Last Touched Parameter, p. 894):
 **`automation.touched`** lists them, most recent first, at most 16, each with its `track`, `channel` and `target`; a
-new or loaded project starts with none. Both announce the list in the event `automation.touched`, once per call that
-touched a parameter, also when it was the last touched one already (QC Learn Mode in
+new or loaded project starts with none. Both announce the list in the event `automation.touched`, which has `held`
+false when `parameter.set` got that, as from a MIDI remote control, once per call that touched a parameter, also when it was the last touched one already (QC Learn Mode in
 [quick-controls.md](quick-controls.md) takes each as a touch); `history.changed` leaves the event out of a step's
 `events`, so a fader drag's steps still read no project. In the project window:
 

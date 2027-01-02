@@ -17,7 +17,7 @@ namespace gnubase::engine
 
 		// How long an equalizer goes on running after its last band went off: its glide to a pass-through and more.
 		constexpr double g_filterTailSeconds = 0.1;
-		// How long the gate and the compressor crossfade when they switch on or off, as long as channel.set's glides.
+		// How long the modules crossfade when they switch on or off, as long as channel.set's glides.
 		constexpr double g_switchSeconds = 0.005;
 
 		double slopeIndex(int slope)
@@ -87,8 +87,55 @@ namespace gnubase::engine
 
 		bool samePost(const ChannelSections& a, const ChannelSections& b)
 		{
-			return std::tie(a.eqBypass, a.eq, a.gate, a.compressor, a.limiter) ==
-				std::tie(b.eqBypass, b.eq, b.gate, b.compressor, b.limiter);
+			return std::tie(a.eqBypass, a.eq, a.gate, a.compressor, a.limiter, a.modules) ==
+				std::tie(b.eqBypass, b.eq, b.gate, b.compressor, b.limiter, b.modules);
+		}
+
+		// Which of the tools plays, and whether the saturation does.
+		bool deEsserOn(const StripModules& modules)
+		{
+			return modules.toolsOn >= 0.5 && modules.toolsType < 0.5;
+		}
+
+		bool shaperOn(const StripModules& modules)
+		{
+			return modules.toolsOn >= 0.5 && modules.toolsType >= 0.5;
+		}
+
+		bool saturationOn(const StripModules& modules)
+		{
+			return modules.saturationOn >= 0.5;
+		}
+
+		enum class CompressorType : uint8_t
+		{
+			Standard,
+			Tube,
+			Vintage,
+		};
+
+		bool compressorOn(const ChannelSections& sections, CompressorType type)
+		{
+			return sections.compressor.on && static_cast<long>(type) == std::lround(sections.modules.compressorType);
+		}
+
+		// Switches a module's core: one that comes on starts afresh, rather than with what it held when it went off.
+		template <typename Core> void turn(Core& core, ParameterRamp& wet, bool on, bool was, bool all, uint32_t fade)
+		{
+			if (on && (all || !was))
+				core.reset();
+			if (all || on != was)
+				wet.set(on ? 1.0 : 0.0, fade);
+		}
+
+		void setFilter(dsp::StripDetector& detector, double on, double type, double frequency, double q, double listen)
+		{
+			using Detector = dsp::StripDetector;
+			detector.setParameter(Detector::On, on);
+			detector.setParameter(Detector::Type, type);
+			detector.setParameter(Detector::Frequency, frequency);
+			detector.setParameter(Detector::Q, q);
+			detector.setParameter(Detector::Listen, listen);
 		}
 	}
 
@@ -160,7 +207,14 @@ namespace gnubase::engine
 		if (!m_freshPost)
 			m_eq.core.glideChanges();
 		m_gate.prepare(sampleRate, maxFrames);
+		m_gateDetector.prepare(sampleRate, maxFrames);
 		m_compressor.prepare(sampleRate, maxFrames);
+		m_tube.prepare(sampleRate, maxFrames);
+		m_tubeDetector.prepare(sampleRate, maxFrames);
+		m_vintage.prepare(sampleRate, maxFrames);
+		m_deEsser.prepare(sampleRate, maxFrames);
+		m_shaper.prepare(sampleRate, maxFrames);
+		m_saturation.prepare(sampleRate, maxFrames);
 		m_limiter.prepare(sampleRate, maxFrames);
 		m_limiterRuns = false; // prepare cleared it
 	}
@@ -219,49 +273,177 @@ namespace gnubase::engine
 		if (all || settings.eqBypass != old.eqBypass || settings.eq != old.eq)
 			m_eq.on = setEq(m_eq.core, settings);
 
-		// Dynamics that come on start afresh, rather than with what they held when they went off; they crossfade in
-		// and out, except with the first values.
+		// The modules crossfade in and out, except with the first values.
 		const uint32_t fade = all ? 0 : m_switchFrames;
-		const StripGate& gate = settings.gate;
-		if (gate.on && (all || !old.gate.on))
-			m_gate.reset();
-		if (all || gate.on != old.gate.on)
-			m_gateWet.set(gate.on ? 1.0 : 0.0, fade);
-		m_gate.setParameter(dsp::Gate::Threshold, gate.threshold);
-		m_gate.setParameter(dsp::Gate::Range, gate.range);
-		m_gate.setParameter(dsp::Gate::Attack, gate.attack);
-		m_gate.setParameter(dsp::Gate::Release, gate.release);
-		const StripCompressor& compressor = settings.compressor;
-		if (compressor.on && (all || !old.compressor.on))
-			m_compressor.reset();
-		if (all || compressor.on != old.compressor.on)
-			m_compressorWet.set(compressor.on ? 1.0 : 0.0, fade);
-		m_compressor.setParameter(dsp::Compressor::Threshold, compressor.threshold);
-		m_compressor.setParameter(dsp::Compressor::Ratio, compressor.ratio);
-		m_compressor.setParameter(dsp::Compressor::Attack, compressor.attack);
-		m_compressor.setParameter(dsp::Compressor::Release, compressor.release);
-		m_compressor.setParameter(dsp::Compressor::Makeup, compressor.makeup);
-		m_limiter.setParameter(dsp::Limiter::Ceiling, settings.limiter.threshold);
-		m_limiter.setParameter(dsp::Limiter::Release, settings.limiter.release);
+		if (all ||
+			!(settings.gate == old.gate && settings.compressor == old.compressor && settings.modules == old.modules))
+			applyDynamics(all, fade);
+		applyModules(all, fade);
 
 		m_appliedPost = settings;
 		m_freshPost = false;
 		m_eq.core.glideChanges();
 	}
 
-	template <typename Core> void StripSections::crossfade(Core& core, ParameterRamp& wet, float* const* audio,
-		int channels, uint32_t begin, uint32_t end, uint32_t measureFrom) noexcept
+	void StripSections::applyDynamics(bool all, uint32_t fade) noexcept
 	{
+		const ChannelSections& settings = m_postValues;
+		const ChannelSections& old = m_appliedPost;
+		const StripModules& modules = settings.modules;
+		const StripGate& gate = settings.gate;
+		if (gate.on && (all || !old.gate.on))
+			m_gateDetector.reset();
+		turn(m_gate, m_gateWet, gate.on, old.gate.on, all, fade);
+		m_gate.setParameter(dsp::Gate::Threshold, gate.threshold);
+		m_gate.setParameter(dsp::Gate::Range, gate.range);
+		m_gate.setParameter(dsp::Gate::Attack, gate.attack);
+		m_gate.setParameter(dsp::Gate::Release, gate.release);
+		m_gate.setParameter(dsp::Gate::AutoReleaseOn, modules.gateAutoRelease);
+		constexpr double bandPass = 1.0;
+		setFilter(m_gateDetector, modules.gateFilter, bandPass, modules.gateFilterFrequency, modules.gateFilterQ,
+			modules.gateListen);
+
+		const auto turnCompressor = [&](auto& core, ParameterRamp& wet, CompressorType type)
+		{ turn(core, wet, compressorOn(settings, type), compressorOn(old, type), all, fade); };
+		using Compressor = dsp::Compressor;
+		const StripCompressor& compressor = settings.compressor;
+		turnCompressor(m_compressor, m_compressorWet, CompressorType::Standard);
+		m_compressor.setParameter(Compressor::Threshold, compressor.threshold);
+		m_compressor.setParameter(Compressor::Ratio, compressor.ratio);
+		m_compressor.setParameter(Compressor::Attack, compressor.attack);
+		m_compressor.setParameter(Compressor::Release, compressor.release);
+		m_compressor.setParameter(Compressor::Makeup, compressor.makeup);
+		m_compressor.setParameter(Compressor::AutoReleaseOn, modules.compressorAutoRelease);
+		m_compressor.setParameter(Compressor::AutoMakeup, modules.compressorAutoMakeup);
+
+		using Driven = dsp::DrivenCompressor;
+		if (compressorOn(settings, CompressorType::Tube) && (all || !compressorOn(old, CompressorType::Tube)))
+			m_tubeDetector.reset();
+		turnCompressor(m_tube, m_tubeWet, CompressorType::Tube);
+		m_tube.setParameter(Driven::Input, modules.tubeInput);
+		m_tube.setParameter(Driven::Output, modules.tubeOutput);
+		m_tube.setParameter(Driven::Ratio, modules.tubeRatio >= 0.5 ? 10.0 : 3.0);
+		m_tube.setParameter(Driven::Attack, modules.tubeAttack);
+		m_tube.setParameter(Driven::Release, modules.tubeRelease);
+		m_tube.setParameter(Driven::AutoReleaseOn, modules.tubeAutoRelease);
+		m_tube.setParameter(Driven::Drive, modules.tubeDrive);
+		m_tube.setParameter(Driven::Character, modules.tubeCharacter);
+		m_tube.setParameter(Driven::Mix, modules.tubeMix);
+		setFilter(m_tubeDetector, modules.tubeFilter, modules.tubeFilterType, modules.tubeFilterFrequency,
+			modules.tubeFilterQ, modules.tubeListen);
+
+		turnCompressor(m_vintage, m_vintageWet, CompressorType::Vintage);
+		constexpr std::array<double, 4> ratios = {2.0, 4.0, 8.0, 20.0};
+		const long ratio = std::max(0L, std::min(3L, std::lround(modules.vintageRatio)));
+		m_vintage.setParameter(Driven::Input, modules.vintageInput);
+		m_vintage.setParameter(Driven::Output, modules.vintageOutput);
+		m_vintage.setParameter(Driven::Ratio, ratios[static_cast<size_t>(ratio)]);
+		m_vintage.setParameter(Driven::Attack, modules.vintageAttack);
+		m_vintage.setParameter(Driven::Release, modules.vintageRelease);
+		m_vintage.setParameter(Driven::AutoReleaseOn, modules.vintageAutoRelease);
+		m_vintage.setParameter(Driven::Punch, modules.vintagePunch);
+		m_vintage.setParameter(Driven::Mix, modules.vintageMix);
+	}
+
+	void StripSections::applyModules(bool all, uint32_t fade) noexcept
+	{
+		const StripModules& modules = m_postValues.modules;
+		const StripModules& old = m_appliedPost.modules;
+		const StripLimiter& limiter = m_postValues.limiter;
+		if (all || !(modules == old))
+		{
+			using DeEsser = dsp::StripDeEsser;
+			turn(m_deEsser, m_deEsserWet, deEsserOn(modules), deEsserOn(old), all, fade);
+			m_deEsser.setParameter(DeEsser::Threshold, modules.deEsserThreshold);
+			m_deEsser.setParameter(DeEsser::Reduction, modules.deEsserReduction);
+			m_deEsser.setParameter(DeEsser::AutoThreshold, modules.deEsserAuto);
+			m_deEsser.setParameter(DeEsser::Release, modules.deEsserRelease);
+			m_deEsser.setParameter(DeEsser::Low, modules.deEsserLow);
+			m_deEsser.setParameter(DeEsser::High, modules.deEsserHigh);
+			m_deEsser.setParameter(DeEsser::Solo, modules.deEsserSolo);
+			m_deEsser.setParameter(DeEsser::Diff, modules.deEsserDiff);
+
+			using Shaper = dsp::TransientShaper;
+			turn(m_shaper, m_shaperWet, shaperOn(modules), shaperOn(old), all, fade);
+			m_shaper.setParameter(Shaper::Attack, modules.shaperAttack * 100.0 / Shaper::g_range);
+			m_shaper.setParameter(Shaper::Sustain, modules.shaperRelease * 100.0 / Shaper::g_range);
+			m_shaper.setParameter(Shaper::Length, modules.shaperLength);
+			m_shaper.setParameter(Shaper::Output, modules.shaperOutput);
+
+			using Saturation = dsp::StripSaturation;
+			turn(m_saturation, m_saturationWet, saturationOn(modules), saturationOn(old), all, fade);
+			m_saturation.setParameter(Saturation::Tube, modules.saturationType);
+			m_saturation.setParameter(Saturation::Drive, modules.saturationDrive);
+			m_saturation.setParameter(Saturation::Low, modules.saturationLow);
+			m_saturation.setParameter(Saturation::High, modules.saturationHigh);
+			m_saturation.setParameter(Saturation::Dual, modules.saturationDual);
+			m_saturation.setParameter(Saturation::AutoGain, modules.saturationAutoGain);
+			m_saturation.setParameter(Saturation::Output, modules.saturationOutput);
+		}
+
+		// The limiters and the maximizer are one core, so that a change of the type needs no other look-ahead.
+		struct Limiting
+		{
+			double input;
+			double ceiling;
+			double release;
+			double autoRelease;
+			double mix = 100.0;
+			double softClip = 0.0;
+			double recover = 0.0;
+		};
+		Limiting values{0.0, limiter.threshold, limiter.release, modules.limiterAutoRelease};
+		if (const long type = std::lround(modules.limiterType); type == 1)
+		{
+			const bool modern = modules.maximizerMode >= 0.5;
+			values = {modules.maximizerOptimize, modules.maximizerOutput,
+				modern ? modules.maximizerRelease : StripLimiter{}.release, 0.0, modules.maximizerMix,
+				modules.maximizerSoftClip, modern ? modules.maximizerRecover : 0.0};
+		}
+		else if (type == 2)
+		{
+			values = {
+				modules.standardInput, modules.standardOutput, modules.standardRelease, modules.standardAutoRelease};
+		}
+		using Limiter = dsp::Limiter;
+		m_limiter.setParameter(Limiter::Input, values.input);
+		m_limiter.setParameter(Limiter::Ceiling, values.ceiling);
+		m_limiter.setParameter(Limiter::Release, values.release);
+		m_limiter.setParameter(Limiter::AutoReleaseOn, values.autoRelease);
+		m_limiter.setParameter(Limiter::Mix, values.mix);
+		m_limiter.setParameter(Limiter::SoftClip, values.softClip);
+		m_limiter.setParameter(Limiter::Recover, values.recover);
+	}
+
+	template <typename Core> void StripSections::crossfade(Core& core, ParameterRamp& wet, float* const* audio,
+		int channels, uint32_t begin, uint32_t end, uint32_t measureFrom, const graph::AudioBus* sideChain,
+		dsp::StripDetector* detector) noexcept
+	{
+		const auto process = [&]
+		{
+			const float* const* detected = sideChain != nullptr ? sideChain->audio : nullptr;
+			const int detectedChannels = sideChain != nullptr ? sideChain->channels : channels;
+			if (detector != nullptr)
+			{
+				const float* const* const signal = detected != nullptr ? detected : audio;
+				if (const float* const* filtered = detector->filter(signal, detectedChannels, begin, end);
+					filtered != signal)
+					detected = filtered;
+			}
+			core.process(audio, channels, begin, end, measureFrom, detected, detectedChannels);
+			if (detector != nullptr)
+				detector->listen(audio, std::min(channels, detectedChannels), begin, end);
+		};
 		if (wet.length == 0)
 		{
 			if (wet.value != 0.0)
-				core.process(audio, channels, begin, end, measureFrom);
+				process();
 			return;
 		}
 		const int count = std::min(channels, dsp::g_maxChannels);
 		for (int c = 0; c < count; ++c)
 			std::copy(audio[c] + begin, audio[c] + end, m_dry.begin() + (static_cast<std::ptrdiff_t>(c) * m_maxFrames));
-		core.process(audio, channels, begin, end, measureFrom);
+		process();
 		for (uint32_t i = begin; i < end; ++i)
 		{
 			const auto amount = static_cast<float>(wet.next());
@@ -302,7 +484,7 @@ namespace gnubase::engine
 	}
 
 	void StripSections::processPost(const graph::EventBuffer& events, bool lookAhead, float* const* audio, int channels,
-		uint32_t frames, MeterPublication* meters) noexcept
+		uint32_t frames, MeterPublication* meters, const graph::AudioBus* sideChain, int sideChainCount) noexcept
 	{
 		const uint32_t measureFrom = m_reductions.leaveOut(frames);
 		std::array<float, StripModuleCount> reductions{}; // the strongest in the block from there on, in dB
@@ -313,13 +495,36 @@ namespace gnubase::engine
 			{
 				applyPost();
 				const ChannelSections& settings = m_postValues;
-				crossfade(m_gate, m_gateWet, audio, channels, begin, end, measureFrom);
-				crossfade(m_compressor, m_compressorWet, audio, channels, begin, end, measureFrom);
+				const StripModules& modules = settings.modules;
+				const auto input = [&](StripSideChain::Input module, double on) -> const graph::AudioBus*
+				{
+					const bool connected = module < sideChainCount && sideChain[module].channels > 0;
+					return on >= 0.5 && connected ? sideChain + module : nullptr;
+				};
+				crossfade(m_gate, m_gateWet, audio, channels, begin, end, measureFrom,
+					input(StripSideChain::Gate, modules.gateSideChain), &m_gateDetector);
 				if (settings.gate.on)
 					reduced(GateModule, dsp::gainToDb(m_gate.lowestGain()));
-				if (settings.compressor.on)
+				const graph::AudioBus* const compressing =
+					input(StripSideChain::Compressor, modules.compressorSideChain);
+				crossfade(m_compressor, m_compressorWet, audio, channels, begin, end, measureFrom, compressing);
+				crossfade(m_tube, m_tubeWet, audio, channels, begin, end, measureFrom, compressing, &m_tubeDetector);
+				crossfade(m_vintage, m_vintageWet, audio, channels, begin, end, measureFrom, compressing);
+				if (compressorOn(settings, CompressorType::Standard))
 					reduced(CompressorModule, m_compressor.strongestReduction());
+				else if (compressorOn(settings, CompressorType::Tube))
+					reduced(CompressorModule, m_tube.strongestReduction());
+				else if (compressorOn(settings, CompressorType::Vintage))
+					reduced(CompressorModule, m_vintage.strongestReduction());
 				m_eq.process(audio, channels, begin, end, m_tailFrames);
+				const graph::AudioBus* const shaping = input(StripSideChain::Tools, modules.toolsSideChain);
+				crossfade(m_deEsser, m_deEsserWet, audio, channels, begin, end, measureFrom, shaping);
+				crossfade(m_shaper, m_shaperWet, audio, channels, begin, end, measureFrom, shaping);
+				crossfade(m_saturation, m_saturationWet, audio, channels, begin, end, measureFrom);
+				if (deEsserOn(modules))
+					reduced(ToolsModule, m_deEsser.strongestReduction());
+				if (saturationOn(modules))
+					reduced(SaturationModule, m_saturation.reduction());
 				// Only while its look-ahead counts in the channel's latency, so that it never delays a channel the
 				// graph doesn't compensate for; a limiter that starts running does so afresh, unless it ran bypassed
 				// to keep its look-ahead.
@@ -335,8 +540,8 @@ namespace gnubase::engine
 				m_limiterRuns = lookAhead;
 			});
 		// A module that is off at the block's end has no reading.
-		const std::array<bool, StripModuleCount> on = {
-			m_postValues.gate.on, m_postValues.compressor.on, m_postValues.limiter.on && lookAhead};
+		const std::array<bool, StripModuleCount> on = {m_postValues.gate.on, m_postValues.compressor.on,
+			m_postValues.limiter.on && lookAhead, deEsserOn(m_postValues.modules), saturationOn(m_postValues.modules)};
 		for (size_t i = 0; i < on.size(); ++i)
 			if (!on[i])
 				reductions[i] = -1.0f;

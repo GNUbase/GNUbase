@@ -54,7 +54,8 @@ changes on the audio thread otherwise, and no graph but the export's has a tap.
 
 - `source`: what plays on the channel (its events or instrument, the automation), before the pre section and the
   plugin slots: in the strip that runs the source, the source node's on a channel with slots.
-- `inserts`: after the slots, before the strip's other sections (gate, compressor, EQ, limiter).
+- `inserts`: after the slots, before the strip's other sections (gate, compressor, EQ, tools, saturation, limiter or
+  maximizer).
 - `strip`: after those, before the fader: where pre-fader sends take the audio.
 - `fader`: after the fader and the mute, before the panner: where post-fader sends take the audio (`adm.export`'s
   objects, [object-audio.md](object-audio.md)).
@@ -69,9 +70,9 @@ sample a 24-bit file doesn't hold as silence, or at the range's end.
 ## Freeze
 
 - **`track.freeze`** renders each audio track, instrument track and standalone rack return from the project's start to
-  the end of its last event or note (on an instrument track or return also those of the MIDI tracks that play it through
-  their output or a MIDI send) at `inserts`, with a tail of up to 30 s by default, into a 32-bit float WAV file named
-  after the track in the `Freeze` folder next to the project file (p. 220), or for a project without a file in the
+  the end of its last event or note (on an instrument track or return also those of the tracks that play it through
+  their output, a MIDI send or drum sounds with an output of their own) at `inserts`, with a tail of up to 30 s by
+  default, into a 32-bit float WAV file named after the track in the `Freeze` folder next to the project file (p. 220), or for a project without a file in the
   folder its recordings go to. The file skips the latency of the path it replaces (the pre-fader slots and pre section
   up to `inserts`, or the instrument up to `source`), so the frozen track plays at the same project positions as before
   freezing. Then the track is frozen: `Track::frozen` holds the file, its sample rate, channels and length, saved in the
@@ -178,7 +179,7 @@ track below the track, named after it with "(Rendered)", in its folder, time bas
   use their whole boundaries, including silence before or after their notes. Each file renders only its own input,
   including during its tail, so another event cannot play into that tail. A source-track option applies once per source,
   and all destination tracks, files and events belong to the same undo step. MIDI parts feeding the instrument through
-  either a MIDI output or a MIDI send participate in the grouping, using the same routing check as the render input
+  a MIDI output, a MIDI send or drum sounds participate in the grouping, using the same routing check as the render input
   locks.
 - `events` optionally selects audio event, audio part and MIDI part ids on the tracks in `tracks`. Only that material
   renders, including where unselected material overlaps it; `start` and `end`, if given, clip the selected ranges. The

@@ -38,15 +38,30 @@ namespace gnubase::engine
 			GateRange = 52,
 			GateAttack = 53,
 			GateRelease = 54,
+			GateAutoRelease = 55, // from here on to GateListen and from CompressorType on: see g_stripFields
+			GateFilter = 56,
+			GateFilterFrequency = 57,
+			GateFilterQ = 58,
+			GateListen = 59,
 			CompressorOn = 60,
 			CompressorThreshold = 61,
 			CompressorRatio = 62,
 			CompressorAttack = 63,
 			CompressorRelease = 64,
 			CompressorMakeup = 65,
+			CompressorType = 66,
+			CompressorAutoRelease = 67,
+			CompressorAutoMakeup = 68,
 			LimiterOn = 70,
 			LimiterThreshold = 71,
 			LimiterRelease = 72,
+			LimiterType = 73, // from here on to MaximizerSoftClip and from ToolsOn on: see g_stripFields
+			MaximizerOptimize = 74,
+			MaximizerMix = 75,
+			MaximizerOutput = 76,
+			MaximizerSoftClip = 77,
+			LimiterAutoRelease = 78,
+			MaximizerMode = 79,
 			// The surround panner's (SurroundPan), in the order of g_surroundFields.
 			SurroundFront = 80,
 			SurroundHeight = 81,
@@ -80,6 +95,62 @@ namespace gnubase::engine
 			ObjectZones = 107,
 			SpeakerSnap = 108,
 			ObjectSize = 109,
+			// Whether the modules hear their side-chain sources.
+			GateSideChain = 110,
+			CompressorSideChain = 111,
+			ToolsSideChain = 112,
+			// The strip's tools: the de-esser and the envelope shaper.
+			ToolsOn = 120,
+			ToolsType = 121,
+			DeEsserThreshold = 122,
+			DeEsserReduction = 123,
+			DeEsserAuto = 124,
+			DeEsserRelease = 125,
+			DeEsserLow = 126,
+			DeEsserHigh = 127,
+			DeEsserSolo = 128,
+			DeEsserDiff = 129,
+			ShaperAttack = 130,
+			ShaperLength = 131,
+			ShaperRelease = 132,
+			ShaperOutput = 133,
+			SaturationOn = 140,
+			SaturationType = 141,
+			SaturationDrive = 142,
+			SaturationLow = 143,
+			SaturationHigh = 144,
+			SaturationDual = 145,
+			SaturationAutoGain = 146,
+			SaturationOutput = 147,
+			// More of the maximizer's, then the standard limiter's.
+			MaximizerRelease = 150,
+			MaximizerRecover = 151,
+			StandardLimiterInput = 152,
+			StandardLimiterOutput = 153,
+			StandardLimiterRelease = 154,
+			StandardLimiterAutoRelease = 155,
+			TubeInput = 160,
+			TubeDrive = 161,
+			TubeOutput = 162,
+			TubeAttack = 163,
+			TubeRelease = 164,
+			TubeAutoRelease = 165,
+			TubeMix = 166,
+			TubeCharacter = 167,
+			TubeRatio = 168,
+			TubeFilter = 169,
+			TubeFilterType = 170,
+			TubeFilterFrequency = 171,
+			TubeFilterQ = 172,
+			TubeListen = 173,
+			VintageInput = 180,
+			VintageOutput = 181,
+			VintageAttack = 182,
+			VintageRelease = 183,
+			VintageAutoRelease = 184,
+			VintagePunch = 185,
+			VintageMix = 186,
+			VintageRatio = 187,
 		};
 
 		// The id of an EQ band's (1 to 4) parameter.
@@ -95,8 +166,8 @@ namespace gnubase::engine
 		static_cast<size_t>(StripParameter::DecoderFlipLeftRight - StripParameter::SurroundFront);
 
 	// Every section parameter of an audio channel, in the order the mixer shows them: the pre section, the equalizer,
-	// then the gate, the compressor and the limiter, then the surround panner, which busses don't have. Each one's id
-	// is its ParameterInfo::id. A band type's values are bell, shelf and cut.
+	// then the gate, the compressor, the tools, the saturation and the limiter, then the surround panner, which busses
+	// don't have. Each one's id is its ParameterInfo::id. A band type's values are bell, shelf and cut.
 	const std::vector<processors::ParameterInfo>& stripParameters();
 
 	// The parameter with an id, or null.
@@ -111,7 +182,7 @@ namespace gnubase::engine
 	// Whether a parameter is the surround panner's or the Ambisonics decoder's, which the fader applies.
 	inline bool isSurroundPan(uint32_t id)
 	{
-		return id >= StripParameter::SurroundFront;
+		return id >= StripParameter::SurroundFront && id <= StripParameter::ObjectSize;
 	}
 
 	// Whether a parameter is the Ambisonics decoder's, which decodes an Ambisonics channel into a speaker destination.
@@ -191,8 +262,128 @@ namespace gnubase::engine
 		return g_surroundFields.size();
 	}
 
-	// The channel.set key a parameter's section is under: pre, eq, strip (the gate, compressor and limiter) or
-	// surround.
+	// The settings in StripModules by their places in channel.set's strip: the module's object and the key in it. A
+	// parameter with the choices Off and On is a boolean there, one with others has a name for each in choices.
+	struct StripField
+	{
+		StripParameter::Id id;
+		const char* module;
+		const char* key;
+		double StripModules::* member;
+		std::array<const char*, 4> choices{}; // as many as it has, then null
+	};
+	inline constexpr std::array<StripField, 68> g_stripFields = {{
+		{StripParameter::GateAutoRelease, "gate", "autoRelease", &StripModules::gateAutoRelease, {}},
+		{StripParameter::GateFilter, "gate", "filter", &StripModules::gateFilter, {}},
+		{StripParameter::GateFilterFrequency, "gate", "filterFrequency", &StripModules::gateFilterFrequency, {}},
+		{StripParameter::GateFilterQ, "gate", "filterQ", &StripModules::gateFilterQ, {}},
+		{StripParameter::GateListen, "gate", "listen", &StripModules::gateListen, {}},
+		{StripParameter::GateSideChain, "gate", "sideChain", &StripModules::gateSideChain, {}},
+		{StripParameter::CompressorType, "compressor", "type", &StripModules::compressorType,
+			{"standard", "tube", "vintage"}},
+		{StripParameter::CompressorAutoRelease, "compressor", "autoRelease", &StripModules::compressorAutoRelease, {}},
+		{StripParameter::CompressorAutoMakeup, "compressor", "autoMakeup", &StripModules::compressorAutoMakeup, {}},
+		{StripParameter::CompressorSideChain, "compressor", "sideChain", &StripModules::compressorSideChain, {}},
+		{StripParameter::TubeInput, "tubeCompressor", "input", &StripModules::tubeInput, {}},
+		{StripParameter::TubeDrive, "tubeCompressor", "drive", &StripModules::tubeDrive, {}},
+		{StripParameter::TubeOutput, "tubeCompressor", "output", &StripModules::tubeOutput, {}},
+		{StripParameter::TubeAttack, "tubeCompressor", "attack", &StripModules::tubeAttack, {}},
+		{StripParameter::TubeRelease, "tubeCompressor", "release", &StripModules::tubeRelease, {}},
+		{StripParameter::TubeAutoRelease, "tubeCompressor", "autoRelease", &StripModules::tubeAutoRelease, {}},
+		{StripParameter::TubeMix, "tubeCompressor", "mix", &StripModules::tubeMix, {}},
+		{StripParameter::TubeCharacter, "tubeCompressor", "character", &StripModules::tubeCharacter, {}},
+		{StripParameter::TubeRatio, "tubeCompressor", "ratio", &StripModules::tubeRatio, {"low", "high"}},
+		{StripParameter::TubeFilter, "tubeCompressor", "filter", &StripModules::tubeFilter, {}},
+		{StripParameter::TubeFilterType, "tubeCompressor", "filterType", &StripModules::tubeFilterType,
+			{"lowPass", "bandPass", "highPass"}},
+		{StripParameter::TubeFilterFrequency, "tubeCompressor", "filterFrequency", &StripModules::tubeFilterFrequency,
+			{}},
+		{StripParameter::TubeFilterQ, "tubeCompressor", "filterQ", &StripModules::tubeFilterQ, {}},
+		{StripParameter::TubeListen, "tubeCompressor", "listen", &StripModules::tubeListen, {}},
+		{StripParameter::VintageInput, "vintageCompressor", "input", &StripModules::vintageInput, {}},
+		{StripParameter::VintageOutput, "vintageCompressor", "output", &StripModules::vintageOutput, {}},
+		{StripParameter::VintageAttack, "vintageCompressor", "attack", &StripModules::vintageAttack, {}},
+		{StripParameter::VintageRelease, "vintageCompressor", "release", &StripModules::vintageRelease, {}},
+		{StripParameter::VintageAutoRelease, "vintageCompressor", "autoRelease", &StripModules::vintageAutoRelease, {}},
+		{StripParameter::VintagePunch, "vintageCompressor", "punch", &StripModules::vintagePunch, {}},
+		{StripParameter::VintageMix, "vintageCompressor", "mix", &StripModules::vintageMix, {}},
+		{StripParameter::VintageRatio, "vintageCompressor", "ratio", &StripModules::vintageRatio,
+			{"2:1", "4:1", "8:1", "20:1"}},
+		{StripParameter::ToolsOn, "tools", "on", &StripModules::toolsOn, {}},
+		{StripParameter::ToolsType, "tools", "type", &StripModules::toolsType, {"deEsser", "envelopeShaper"}},
+		{StripParameter::ToolsSideChain, "tools", "sideChain", &StripModules::toolsSideChain, {}},
+		{StripParameter::DeEsserThreshold, "deEsser", "threshold", &StripModules::deEsserThreshold, {}},
+		{StripParameter::DeEsserReduction, "deEsser", "reduction", &StripModules::deEsserReduction, {}},
+		{StripParameter::DeEsserAuto, "deEsser", "autoThreshold", &StripModules::deEsserAuto, {}},
+		{StripParameter::DeEsserRelease, "deEsser", "release", &StripModules::deEsserRelease, {}},
+		{StripParameter::DeEsserLow, "deEsser", "lowFrequency", &StripModules::deEsserLow, {}},
+		{StripParameter::DeEsserHigh, "deEsser", "highFrequency", &StripModules::deEsserHigh, {}},
+		{StripParameter::DeEsserSolo, "deEsser", "solo", &StripModules::deEsserSolo, {}},
+		{StripParameter::DeEsserDiff, "deEsser", "diff", &StripModules::deEsserDiff, {}},
+		{StripParameter::ShaperAttack, "envelopeShaper", "attack", &StripModules::shaperAttack, {}},
+		{StripParameter::ShaperLength, "envelopeShaper", "attackLength", &StripModules::shaperLength, {}},
+		{StripParameter::ShaperRelease, "envelopeShaper", "release", &StripModules::shaperRelease, {}},
+		{StripParameter::ShaperOutput, "envelopeShaper", "output", &StripModules::shaperOutput, {}},
+		{StripParameter::SaturationOn, "saturation", "on", &StripModules::saturationOn, {}},
+		{StripParameter::SaturationType, "saturation", "type", &StripModules::saturationType, {"tape", "tube"}},
+		{StripParameter::SaturationDrive, "saturation", "drive", &StripModules::saturationDrive, {}},
+		{StripParameter::SaturationLow, "saturation", "lowFilter", &StripModules::saturationLow, {}},
+		{StripParameter::SaturationHigh, "saturation", "highFilter", &StripModules::saturationHigh, {}},
+		{StripParameter::SaturationDual, "saturation", "dual", &StripModules::saturationDual, {}},
+		{StripParameter::SaturationAutoGain, "saturation", "autoGain", &StripModules::saturationAutoGain, {}},
+		{StripParameter::SaturationOutput, "saturation", "output", &StripModules::saturationOutput, {}},
+		{StripParameter::LimiterType, "limiter", "type", &StripModules::limiterType,
+			{"brickwall", "maximizer", "standard"}},
+		{StripParameter::LimiterAutoRelease, "limiter", "autoRelease", &StripModules::limiterAutoRelease, {}},
+		{StripParameter::MaximizerOptimize, "maximizer", "optimize", &StripModules::maximizerOptimize, {}},
+		{StripParameter::MaximizerMix, "maximizer", "mix", &StripModules::maximizerMix, {}},
+		{StripParameter::MaximizerOutput, "maximizer", "output", &StripModules::maximizerOutput, {}},
+		{StripParameter::MaximizerSoftClip, "maximizer", "softClip", &StripModules::maximizerSoftClip, {}},
+		{StripParameter::MaximizerMode, "maximizer", "mode", &StripModules::maximizerMode, {"classic", "modern"}},
+		{StripParameter::MaximizerRelease, "maximizer", "release", &StripModules::maximizerRelease, {}},
+		{StripParameter::MaximizerRecover, "maximizer", "recover", &StripModules::maximizerRecover, {}},
+		{StripParameter::StandardLimiterInput, "standardLimiter", "input", &StripModules::standardInput, {}},
+		{StripParameter::StandardLimiterOutput, "standardLimiter", "output", &StripModules::standardOutput, {}},
+		{StripParameter::StandardLimiterRelease, "standardLimiter", "release", &StripModules::standardRelease, {}},
+		{StripParameter::StandardLimiterAutoRelease, "standardLimiter", "autoRelease",
+			&StripModules::standardAutoRelease, {}},
+	}};
+
+	// How many choices a field has, 0 for a number or a switch.
+	inline size_t choiceCount(const StripField& field)
+	{
+		size_t count = 0;
+		while (count < field.choices.size() && field.choices[count] != nullptr)
+			++count;
+		return count;
+	}
+
+	// The field of a parameter id, or null.
+	inline const StripField* findStripField(uint32_t id)
+	{
+		for (const StripField& field : g_stripFields)
+			if (static_cast<uint32_t>(field.id) == id)
+				return &field;
+		return nullptr;
+	}
+
+	// The switch of the module that a parameter of the strip's modules (from StripParameter::GateOn on) belongs to; the
+	// envelope shaper's count as a module of their own.
+	inline uint32_t stripModuleOn(uint32_t id)
+	{
+		if (id == StripParameter::GateSideChain)
+			return StripParameter::GateOn;
+		if (id == StripParameter::CompressorSideChain || id >= StripParameter::TubeInput)
+			return StripParameter::CompressorOn;
+		if (id == StripParameter::ToolsSideChain)
+			return StripParameter::ToolsOn;
+		if (id >= StripParameter::MaximizerRelease)
+			return StripParameter::LimiterOn;
+		return id - (id % 10);
+	}
+
+	// The channel.set key a parameter's section is under: pre, eq, strip (the gate, compressor, tools, saturation and
+	// limiter) or surround.
 	inline const char* stripKey(uint32_t id)
 	{
 		if (isPreSection(id))

@@ -10,6 +10,7 @@
 #include "engine/document/chordpads.h"
 
 #include "engine/clock.h"
+#include "engine/document/chordtrack.h"
 #include "engine/document/history.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
@@ -441,14 +442,20 @@ namespace gnubase::engine
 		}
 
 		// The inversion of a pad's basic voicing that its current voicing is, for a pad with adaptive voicing whose
-		// voicing changes by hand.
+		// voicing changes by hand. Only the notes above the bass count: an adaptive voicing keeps its bass note where
+		// inverted moves it down to stay the lowest.
 		int inversionOf(const ChordPads& pads, const midi::ChordSymbol& chord, const std::vector<int>& voicing)
 		{
 			const std::vector<int> basic = playerVoicing(pads, chord);
+			if (basic.empty() || voicing.empty())
+				return 0;
 			const auto upper = static_cast<int>(basic.size()) - 1;
 			for (int steps = -2 * upper; steps <= 2 * upper; ++steps)
-				if (chordpads::inverted(basic, steps) == voicing)
+			{
+				const std::vector<int> inversion = chordpads::inverted(basic, steps);
+				if (std::equal(inversion.begin() + 1, inversion.end(), voicing.begin() + 1, voicing.end()))
 					return steps;
+			}
 			return 0;
 		}
 
@@ -616,24 +623,34 @@ namespace gnubase::engine
 
 		std::vector<int> inverted(std::vector<int> voicing, int steps)
 		{
+			if (steps != 0) // two guitar strings may play the same note
+				voicing.erase(std::unique(voicing.begin(), voicing.end()), voicing.end());
 			if (voicing.size() < 2)
 				return voicing;
 			const auto upper = voicing.begin() + 1;
-			for (; steps > 0; --steps)
+			// Moves an upper note by octaves to the next one that no other upper note has.
+			const auto move = [&voicing, upper](int& note, int octave)
 			{
-				std::rotate(upper, upper + 1, voicing.end());
-				voicing.back() += 12;
-			}
+				int pitch = note + octave;
+				while (std::find(upper, voicing.end(), pitch) != voicing.end())
+					pitch += octave;
+				note = pitch;
+				std::sort(upper, voicing.end());
+			};
+			for (; steps > 0; --steps)
+				move(*upper, 12);
 			for (; steps < 0; ++steps)
 			{
-				std::rotate(upper, voicing.end() - 1, voicing.end());
-				*upper -= 12;
+				move(voicing.back(), -12);
+				while (voicing.front() >= *upper)
+					voicing.front() -= 12;
 			}
 			return voicing;
 		}
 
 		std::vector<Suggestion> suggestions(const midi::ChordSymbol& reference, int key, const std::string& scale,
-			const std::string& algorithm, int commonNotes, const std::string& cadenceType)
+			const std::string& algorithm, int commonNotes, const std::string& cadenceType,
+			const midi::ChordSymbol& next)
 		{
 			const std::vector<int> steps = scaleOf(scale);
 			// The harmonic function of a root's scale degree: tonic I, iii, vi; subdominant ii, IV; dominant V, vii.
@@ -645,6 +662,12 @@ namespace gnubase::engine
 				return degree < 7 ? std::string(functions.at(static_cast<size_t>(degree))) : std::string();
 			};
 			const std::vector<int> referenceClasses = classesOf(reference);
+			const std::vector<int> nextClasses = classesOf(next);
+			const auto sharedWith = [](const std::vector<int>& classes, const std::vector<int>& others)
+			{
+				return static_cast<int>(std::count_if(classes.begin(), classes.end(),
+					[&others](int note) { return std::find(others.begin(), others.end(), note) != others.end(); }));
+			};
 			// How strongly a root step follows: a fifth down, a fifth up, the relative chords, a second, a third.
 			const auto rank = [](int step)
 			{
@@ -669,18 +692,14 @@ namespace gnubase::engine
 					chord.type = types.at(type).first;
 					if (*types.at(type).second != '\0')
 						chord.tensions = {types.at(type).second};
-					if (chord == reference)
+					if (chord == reference || chord == next)
 						continue;
 					const std::vector<int> classes = classesOf(chord);
 					const auto outside = static_cast<int>(std::count_if(classes.begin(), classes.end(),
 						[&steps, key](int note) { return !inScale(steps, key, note); }));
-					const auto shared = static_cast<int>(std::count_if(classes.begin(), classes.end(),
-						[&referenceClasses](int note)
-						{
-							return std::find(referenceClasses.begin(), referenceClasses.end(), note) !=
-								referenceClasses.end();
-						}));
-					if (algorithm == "commonNotes" && shared != commonNotes)
+					if (algorithm == "commonNotes" &&
+						(sharedWith(classes, referenceClasses) != commonNotes ||
+							(next.root >= 0 && sharedWith(classes, nextClasses) != commonNotes)))
 						continue;
 					if (cadenceType != "all" && function(root) != cadenceType)
 						continue;
@@ -688,7 +707,8 @@ namespace gnubase::engine
 					const int step = reference.root < 0 ? 0 : pitchClass(root - reference.root);
 					const int distance =
 						reference.root < 0 ? fifthsDistance(root, key) : fifthsDistance(root, reference.root);
-					const int strength = algorithm == "commonNotes" ? 0 : rank(step);
+					const int onwards = next.root < 0 ? 0 : rank(pitchClass(next.root - root));
+					const int strength = algorithm == "commonNotes" ? 0 : rank(step) + onwards;
 					candidates.push_back(
 						{{level, strength, distance, static_cast<int>(type), root}, {std::move(chord), level}});
 				}
@@ -1048,16 +1068,19 @@ namespace gnubase::engine
 		// Each control's gesture for its undo step's merge key, a new one after a second without its messages.
 		std::array<int, 3> gestures{};
 		std::array<Clock::TimePoint, 3> lastControl{};
-		std::string listen;       // "", "assign" or "learn"
+		std::string listen;       // "", "assign", "learn" or "chordEvent"
 		int pad = -1;             // assign: the pad that gets the chord
+		ObjectId chordEvent = 0;  // chordEvent: the chord event that gets each chord played
 		std::string target;       // learn: "range" or a modifier's name
 		std::set<int> down;       // the notes down while listening
-		std::vector<int> pitches; // assign: the notes played; learn range: the keys pressed
+		std::vector<int> pitches; // assign, chordEvent: the notes played; learn range: the keys pressed
 
 		Json listening() const
 		{
 			if (listen.empty())
 				return nullptr;
+			if (listen == "chordEvent")
+				return {{"chordEvent", chordEvent}};
 			return listen == "assign" ? Json{{"assign", pad}} : Json{{"learn", target}};
 		}
 
@@ -1361,7 +1384,8 @@ namespace gnubase::engine
 		Json assistant(const Project& project, CommandContext& context)
 		{
 			const Json& parameters = context.parameters();
-			const int key = project.chordPads.rootKey;
+			const int key = parameters.value("rootKey", project.chordPads.rootKey);
+			require(key >= 0 && key < 12, "rootKey must be 0 to 11");
 			// A chord's degree in the key, empty for a chord with notes outside the key's scale.
 			const auto entry = [key](const midi::ChordSymbol& chord, const std::string& scale)
 			{
@@ -1395,10 +1419,12 @@ namespace gnubase::engine
 			const std::string& scale = project.chordPads.scale;
 			const std::string algorithm = parameters.value("algorithm", std::string("cadence"));
 			const bool near = parameters.at("kind") == "proximity";
+			const midi::ChordSymbol next =
+				parameters.contains("next") ? chordFrom(parameters.at("next").get<std::string>()) : midi::ChordSymbol();
 			for (const chordpads::Suggestion& suggestion : near
 					? chordpads::proximity(reference, key, scale)
 					: chordpads::suggestions(reference, key, scale, algorithm, parameters.value("commonNotes", 2),
-						  algorithm == "cadence" ? parameters.value("cadenceType", std::string("all")) : "all"))
+						  algorithm == "cadence" ? parameters.value("cadenceType", std::string("all")) : "all", next))
 			{
 				Json item = entry(suggestion.chord, scale);
 				item["degree"] = chordpads::degreeName(suggestion.chord, key, scale);
@@ -1568,7 +1594,7 @@ namespace gnubase::engine
 				"with the mouse); remote, remoteStart and remoteEnd (the pads' remote keys); preset (the last loaded) "
 				"and scale (its scale); stepInput, moveInsert and stepPosition (ticks); outputMode, latch, overlaps, "
 				"filterNotes, modifiers, modifierKeys and remotePort (as chordPads.set takes them); listening, what "
-				"chordPads.listen listens for ({assign: pad} or {learn: target}), or null.",
+				"chordPads.listen listens for ({assign: pad}, {learn: target} or {chordEvent: event}), or null.",
 				objectSchema({}), padsResult, true},
 			[remote](Project& project, CommandContext&)
 			{
@@ -2096,12 +2122,15 @@ namespace gnubase::engine
 				"chords of one harmonic function, by the scale degree of their root: tonic (I, iii, vi), subdominant "
 				"(ii, IV) or dominant (V, vii). kind proximity (the Proximity assistant, p. 1374): the same chords "
 				"around the reference, at most 24, nearest first, each with its distance: how many of its notes the "
-				"reference doesn't have, one more for a seventh.",
+				"reference doesn't have, one more for a seventh. next (with list, p. 1324): the chord after the "
+				"suggested one, such as between two chord events: they lead to it too. rootKey (0 C to 11 B): the key, "
+				"by default the chord pads'.",
 				objectSchema(
 					{{"kind", {{"type", "string"}, {"enum", {"list", "circle", "proximity"}}}}, {"chord", stringSchema},
 						{"algorithm", {{"type", "string"}, {"enum", {"cadence", "commonNotes"}}}},
 						{"cadenceType", {{"type", "string"}, {"enum", {"all", "tonic", "subdominant", "dominant"}}}},
-						{"commonNotes", integerSchema}, {"minor", booleanSchema}},
+						{"commonNotes", integerSchema}, {"minor", booleanSchema}, {"next", stringSchema},
+						{"rootKey", integerSchema}},
 					{"kind"}),
 				{{"type", "object"}}, true},
 			[](Project& project, CommandContext& context) { return assistant(project, context); });
@@ -2415,10 +2444,12 @@ namespace gnubase::engine
 				"subsectionKeys or playerKeys (p. 1389), the next keys become those keys one after another, until each "
 				"has one; modifyAllVoicings, modifyAllTensions or transposeAllPads (p. 1387), the next aftertouch, "
 				"pitch bend or controller becomes what moves all pads' voicings, tensions or transposition "
-				"(chordPads.set controlSources and controlNumbers). Without either it stops listening. Emits "
-				"chordPads.listening with listening ({assign: pad}, {learn: target} or null), also once it is done; "
-				"chordPads.get has it too.",
-				objectSchema({{"assign", integerSchema},
+				"(chordPads.set controlSources and controlNumbers); chordEvent (Activate MIDI Input of the chord "
+				"editor, p. 1322), a chord event of the chord track that gets each chord recognized in the notes "
+				"played, once they are all released, until it listens for something else. Without any it stops "
+				"listening. Emits chordPads.listening with listening ({assign: pad}, {learn: target}, {chordEvent: "
+				"event} or null), also once it is done; chordPads.get has it too.",
+				objectSchema({{"assign", integerSchema}, {"chordEvent", integerSchema},
 					{"learn",
 						{{"type", "string"},
 							{"enum",
@@ -2429,7 +2460,7 @@ namespace gnubase::engine
 			[this, remote](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
-				require(!(parameters.contains("assign") && parameters.contains("learn")), "give assign or learn");
+				require(parameters.size() <= 1, "give only one of assign, learn and chordEvent");
 				ChordPadRemote& state = *remote;
 				if (parameters.contains("assign"))
 				{
@@ -2439,12 +2470,18 @@ namespace gnubase::engine
 					require(!m_project.chordPads.pads[static_cast<size_t>(pad)].locked,
 						"chord pad " + std::to_string(pad) + " is locked");
 				}
+				require(!parameters.contains("chordEvent") ||
+						hasChordEvent(m_project, parameters.at("chordEvent").get<ObjectId>()),
+					"no such chord event");
 				state.listen.clear();
 				if (parameters.contains("assign"))
 					state.listen = "assign";
 				else if (parameters.contains("learn"))
 					state.listen = "learn";
+				else if (parameters.contains("chordEvent"))
+					state.listen = "chordEvent";
 				state.pad = parameters.value("assign", -1);
+				state.chordEvent = parameters.value("chordEvent", ObjectId{0});
 				state.target = parameters.value("learn", std::string());
 				state.down.clear();
 				state.pitches.clear();
@@ -2590,6 +2627,15 @@ namespace gnubase::engine
 							context.call("chordPads.assign",
 								{{"assignments", {{{"pad", state.pad}, {"pitches", state.pitches}}}}});
 							done = true;
+						}
+						else if (state.listen == "chordEvent" && state.down.empty() && !state.pitches.empty())
+						{
+							const std::optional<midi::ChordSymbol> chord =
+								midi::recognizeChordSymbol(std::exchange(state.pitches, {}), true, true);
+							done = !hasChordEvent(m_project, state.chordEvent); // it was removed
+							if (chord.has_value() && !done)
+								context.call("chord.set",
+									{{"events", {{{"event", state.chordEvent}, {"chord", midi::chordName(*chord)}}}}});
 						}
 						else if (state.listen == "learn" && state.target == "range" && state.pitches.size() == 2)
 						{

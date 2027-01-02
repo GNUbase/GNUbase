@@ -713,7 +713,9 @@ TEST_CASE("the Audio Connections dialog has no untranslated text in pseudo mode"
 	click(app, window, "#connections-add-external");
 	auditAndCancel(app, "add-bus", "#add-bus");
 	// External Instruments: one that is set up and one that a track plays without it, and the add dialog.
-	app.call("externalInstrument.add", {{"name", "Lead"}, {"midiDevice", "Rack"}});
+	app.call("externalInstrument.add",
+		{{"name", "Lead"}, {"midiDevice", "Rack"}, {"furtherReturns", Json::array({Json::array({"Input 3"})})}});
+	app.call("externalInstrument.saveFavorite", {{"name", "Lead"}});
 	const Json instrumentTrack = app.call("track.add", {{"type", "instrument"}}).at("channel").at("id");
 	app.call("externalInstrument.add", {{"name", "Pad"}, {"returnPorts", {"Absent", "Input 4"}}});
 	app.call("channel.set", {{"channel", instrumentTrack}, {"instrument", "externalInstrument:Pad"}});
@@ -1776,6 +1778,16 @@ TEST_CASE("the offline processing window has no untranslated text in pseudo mode
 	waitForElement(app, window, "#offline-setting-ratio");
 	auditPart("#offline-zones");
 	auditPart("#offline-list-menu");
+	click(app, window, "#offline-add");
+	waitForElement(app, window, "#offline-add-fadeIn");
+	click(app, window, "#offline-add-fadeIn");
+	waitForElement(app, window, "#offline-setting-curve-display");
+	auditPart("#offline-zones");
+	click(app, window, "#offline-add");
+	waitForElement(app, window, "#offline-add-envelope");
+	click(app, window, "#offline-add-envelope");
+	waitForElement(app, window, "#offline-setting-curve-display");
+	auditPart("#offline-zones");
 	run(app, "window.offlineProcessing");
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "offline-processing"); }));
 }
@@ -1892,6 +1904,31 @@ TEST_CASE("the chord track dialogs have no untranslated text in pseudo mode", "[
 	auditAndCancel(app, "create-chord-events");
 	run(app, "track.mapToChordTrackSelected");
 	auditAndCancel(app, "map-to-chord-track");
+	app.call("settings.set",
+		{{"key", "midi.scales"},
+			{"value", {{"own", {{{"name", "Same as major"}, {"pitches", {2, 4, 5, 7, 9, 11}}}}}}}});
+	run(app, "window.musicalScales");
+	auditAndCancel(app, "musical-scales");
+
+	// The Follow Chord Track dialog, which the first mode chosen for a track opens.
+	app.call("track.add", {{"type", "chord"}});
+	app.appUi().docking().open("inspector");
+	app.setDpRatio(0.5F); // so that the Chords section fits in the window
+	selectTrack(app, track);
+	const std::string follow = ".inspector select[control=followChords]";
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			const Json sections = app.ui().dom(std::nullopt, ".inspector [section=chords]", 0).at("elements");
+			return !sections.empty() && sections[0].at("visible") == true;
+		}));
+	click(app, std::nullopt, ".inspector [section=midiInserts] .section-header");
+	click(app, std::nullopt, ".inspector [section=midiSends] .section-header");
+	click(app, std::nullopt, follow);
+	app.ui().key(std::nullopt, "Down");
+	click(app, std::nullopt, follow);
+	REQUIRE(app.waitUntil([&app] { return shown(app, "follow-chord-track"); }));
+	auditAndCancel(app, "follow-chord-track");
 }
 
 TEST_CASE("the controller lane preset dialog has no untranslated text in pseudo mode", "[ui]")

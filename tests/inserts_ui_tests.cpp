@@ -19,9 +19,9 @@
 #define NOMINMAX
 #include <windows.h>
 
-#include <SDL3/SDL.h>
 #endif
 
+#include <SDL3/SDL.h>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -1256,6 +1256,26 @@ TEST_CASE("the insert rack's edit button opens and closes a hosted effect's own 
 	CHECK(app.waitUntil([&] { return has(element(app, window, first), "open"); }, std::chrono::seconds(30)));
 }
 #endif
+
+TEST_CASE("the engine hears which window the plugins' editors stay in front of on Wayland", "[ui]")
+{
+	test::UiApp app({1280, 800});
+	const auto owner = [&] { return app.engine().pluginHosts().editorOwner(); };
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(owner().empty()); // as on every other window system
+
+	// As SDL does once the compositor has given the window its handle.
+	SDL_Window* const window = ui::SdlWindowSystem::sdlWindow(app.appUi().mainWindow().id());
+	const auto name = [window](const char* handle)
+	{
+		return SDL_SetStringProperty(
+			SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WAYLAND_XDG_TOPLEVEL_EXPORT_HANDLE_STRING, handle);
+	};
+	REQUIRE(name("exported-7"));
+	CHECK(app.waitUntil([&] { return owner() == "exported-7"; }, std::chrono::seconds(30)));
+	REQUIRE(name("exported-8"));
+	CHECK(app.waitUntil([&] { return owner() == "exported-8"; }, std::chrono::seconds(30)));
+}
 
 #ifndef GNUBASE_NO_TEST_PLUGINS
 TEST_CASE("Window > Hide, Show and Close All Plug-in Windows covers hosted plugin editors", "[ui]")
@@ -2893,7 +2913,7 @@ TEST_CASE("the plugin editor's header follows its editor and offers its controls
 	CHECK(grown.width == still.width);
 	for (const char* item : {".plugin-header-open-presets", ".plugin-header-copy-settings",
 			 ".plugin-header-paste-settings", ".plugin-header-switch-settings", ".plugin-header-apply-settings",
-			 "#plugin-header-allow-resize", "#plugin-header-generic-editor"})
+			 "#plugin-header-scaling", "#plugin-header-allow-resize", "#plugin-header-generic-editor"})
 	{
 		INFO(item);
 		const std::string found = std::string("#plugin-header-functions-menu ") + item;
@@ -2901,6 +2921,23 @@ TEST_CASE("the plugin editor's header follows its editor and offers its controls
 	}
 	// Nothing of the menu is out of the window, which would make it scroll.
 	CHECK(!has(element(app, header, "#plugin-header-functions-menu"), "scrolls"));
+	// User Interface Scaling keeps a factor per plugin too, whose item in the submenu is checked.
+	const std::string scaleItem = "#plugin-header-scaling .plugin-header-scale";
+	CHECK(has(element(app, header, scaleItem + "[scale=\"1\"]"), "checked"));
+	app.ui().move(header, {"#plugin-header-scaling", 0, std::nullopt});
+	REQUIRE(app.waitUntil([&] { return element(app, header, scaleItem + "[scale=\"2\"]").at("visible").get<bool>(); }));
+	click(app, header, scaleItem + "[scale=\"1.5\"]");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return app.call("settings.get", {{"key", "plugins.editorScale"}}).at("value") == Json{{"test:gain", 1.5}};
+		}));
+	REQUIRE(app.waitUntil([&] { return has(element(app, header, scaleItem + "[scale=\"1.5\"]"), "checked"); }));
+	CHECK(!has(element(app, header, scaleItem + "[scale=\"1\"]"), "checked"));
+	REQUIRE(app.waitUntil([&] { return elements(app, header, "#plugin-header-functions-menu.open").empty(); }));
+	REQUIRE(app.waitUntil([&] { return app.shell().bounds(header) == still; }));
+	click(app, header, "#plugin-header-functions");
+	REQUIRE(app.waitUntil([&] { return elements(app, header, "#plugin-header-functions-menu.open").size() == 1; }));
 	click(app, header, allowItem);
 	REQUIRE(app.waitUntil(
 		[&]
@@ -3255,6 +3292,10 @@ TEST_CASE("the plugin editor's header names the preset another client loads", "[
 	{ return headerText(app, header, "#plugin-header-preset") == preset; };
 	REQUIRE(
 		app.waitUntil([&] { return named(app.appUi().strings().text("inserts.noPreset")); }, std::chrono::seconds(30)));
+
+	// A name alone picks a preset from the plugin's list, which is there once its host has read it.
+	REQUIRE(app.waitUntil([&] { return !app.call("plugin.presets", {{"slot", slotId}}).at("pending").get<bool>(); },
+		std::chrono::seconds(30)));
 
 	// The header's own jobs refresh the field, and so does a load that another client starts, as the preset browser
 	// that the field opens does: plugin.changed says that a preset loaded (#69).

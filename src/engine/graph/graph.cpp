@@ -161,9 +161,10 @@ namespace gnubase::engine::graph
 			entry[i] = channelNode;
 			outputNode[i] = channelNode;
 			// An instrument whose further outputs play on returns has a source node too: their path branches off
-			// after the instrument, before the latency of the channel's own strip.
-			if (channel.slots.empty() && (!channel.instrumentSlot || channel.instrumentSlot->outputs.empty()) &&
-				sources.count(channel.id) == 0)
+			// after the instrument, before the latency of the channel's own strip. So has a channel whose strip has
+			// side-chain sources: they meet the audio behind the source and its latency.
+			if (channel.stripSideChain.empty() && channel.slots.empty() &&
+				(!channel.instrumentSlot || channel.instrumentSlot->outputs.empty()) && sources.count(channel.id) == 0)
 				continue;
 			const auto addSlot = [&](const RenderSlot& slot, int& previous, bool& splitBefore, bool postFader)
 			{
@@ -403,7 +404,8 @@ namespace gnubase::engine::graph
 				if (cue.destination < 0 || cue.destination >= static_cast<int>(snapshot.busses.size()))
 					continue;
 				const ChannelFormat format = cue.panner == Panner::Mono ? ChannelFormat::Stereo : channel.format;
-				const ChannelFormat cueOutput = cue.panner == Panner::Surround
+				// A cue send with the surround panner or the format converter puts out its cue mix's format.
+				const ChannelFormat cueOutput = cue.panner == Panner::Surround || cue.panner == Panner::Converter
 					? snapshot.busses[static_cast<size_t>(cue.destination)].format
 					: ChannelFormat::None;
 				const int node = static_cast<int>(graph.nodes.size());
@@ -450,6 +452,7 @@ namespace gnubase::engine::graph
 				// the ports of the modulators' places, past the instrument's 0.
 				for (const RenderModulator& modulator : destination.modulators)
 					addSideChain(modulator.sideChain, entry[d]);
+				addSideChain(destination.stripSideChain, firstChannel + static_cast<int>(d));
 			}
 			for (const RenderBus& destination : snapshot.busses)
 				for (const RenderSlot& slot : destination.slots)

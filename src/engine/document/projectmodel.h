@@ -9,6 +9,7 @@
 #include "engine/document/history.h"
 #include "engine/document/rendersnapshot.h"
 #include "engine/engine.h"
+#include "engine/jobs/jobs.h"
 #include "engine/media/backup.h"
 #include "platform/audio/device.h"
 #include "platform/files.h"
@@ -229,6 +230,7 @@ namespace gnubase::engine
 		std::vector<AudioEvent> audioEvents; // with those of the audio parts
 		std::vector<AudioPart> audioParts;
 		std::vector<MidiPart> midiParts;
+		std::vector<VideoEvent> videoEvents;    // on video tracks (#198)
 		std::vector<AutomationLane> automation; // the points in the range, with the curve's values at its edges
 		// Each copied track's lane, counted from the first of the copied lanes, and its place in it, 0 for the lane's
 		// own track and from 1 the tracks of a folded folder's lane (#1978).
@@ -359,6 +361,9 @@ namespace gnubase::engine
 		// Sets the history's maximum number of undo steps from the user setting editing.maxUndoSteps (reference manual
 		// p. 112): trims the history, drops the files of unfreezes it drops, and with context emits history.changed.
 		void setMaxUndoSteps(size_t maxSteps, CommandContext* context = nullptr);
+		// Takes the user's own scales and the scales in use from the user setting midi.scales (midi::setUserScales,
+		// reference manual p. 1332), chordtrack.cpp. With context, what plays and the chord track follow a change.
+		void setScales(const Json& setting, CommandContext* context = nullptr);
 		// Takes the user settings editing.automationFollowsEvents and editing.automationWriteMode, which automation.get
 		// and automation.set carry too, none for one that stays; with context emits automation.changed if they changed.
 		void setAutomationUserSettings(std::optional<bool> followsEvents, std::optional<AutomationWriteMode> writeMode,
@@ -390,6 +395,11 @@ namespace gnubase::engine
 		{
 			m_trackLoopsSource = std::move(source);
 		}
+		// The same for Project::recordParts, the editors' Record in Editor.
+		void setRecordPartsSource(std::function<std::vector<ObjectId>()> source)
+		{
+			m_recordPartsSource = std::move(source);
+		}
 		// Project::cycle, from the transport: the project cycle's start and end, or none while it is off. A loop that
 		// plays starts anew with it, so a render snapshot is published then. Only on the command thread.
 		void setCycle(std::optional<std::pair<time::Samples, time::Samples>> cycle);
@@ -401,10 +411,10 @@ namespace gnubase::engine
 		}
 		// Whether the transport records: recording.followSelection waits for the recording's end.
 		void setRecords(std::function<bool()> records) { m_records = std::move(records); }
-		// Sets Project::soloNotes, Project::soloParts and Project::trackLoops from their sources, for the editor views
-		// when they change: Solo Instrument, Solo Editor and Independent Track Loop change what plays, not the project,
-		// so it publishes a render snapshot but leaves the project as saved and auto saved as it was. Only on the
-		// command thread.
+		// Sets Project::soloNotes, Project::soloParts, Project::trackLoops and Project::recordParts from their sources,
+		// for the editor views when they change: Solo Instrument, Solo Editor and Independent Track Loop change what
+		// plays, and Record in Editor what records, not the project, so it publishes a render snapshot but leaves the
+		// project as saved and auto saved as it was. Only on the command thread.
 		void updateSoloNotes();
 		// Sets Project::workspaces, for the workspace commands (#163), which aren't edits either: the project file
 		// saves the project workspaces and the active one, so a change advances the revision as setQuantizePreset's
@@ -434,6 +444,9 @@ namespace gnubase::engine
 		std::filesystem::path projectFolder() const;
 		std::filesystem::path mediaFolder() const;
 		std::filesystem::path writeFolder() const;
+		// The folder of its own that recordings of the audio track go into (Track::recordFolder), or empty for
+		// writeFolder: also if it isn't one on this system, as in a project from another one.
+		std::filesystem::path recordFolder(const Track& track) const;
 		// Announces project.titleChanged with the project's name, as project.location gives it, and whether it has
 		// unsaved changes, if either changed since the last announcement: Engine calls it after every command (#2932).
 		void announceTitle(CommandContext& context);
@@ -618,9 +631,10 @@ namespace gnubase::engine
 		// parameter's decibels, so only for a control that shows shares of any range. Nothing for other targets.
 		std::optional<double> midiFaderPosition(const Channel& channel, const Json& named) const;
 
-		// The project's preview (reference manual pp. 132-133): project.createPreview renders it offline through the
-		// audio engine, project.save writes it into the project file and project.playPreview plays one from a file
-		// without opening its project. The audio engine wires these.
+		// The project's preview (reference manual pp. 132-133): project.createPreview renders it through the audio
+		// engine, offline, or in real time as a job's work where external hardware is on the way (AudioEngine::
+		// previewWork, empty for none; waiting: the command thread runs it), project.save writes it into the project
+		// file and project.playPreview plays one from a file without opening its project. The audio engine wires these.
 		struct PreviewPlayback
 		{
 			std::function<void(std::vector<float> samples, int channels, double sampleRate, std::string file)> play;
@@ -636,9 +650,11 @@ namespace gnubase::engine
 			m_transportState = std::move(current);
 			m_restoreTransport = std::move(restore);
 		}
-		void setPreviewRenderer(std::function<PreviewAudio(double seconds, std::optional<time::Samples> start)> render)
+		void setPreviewRenderer(std::function<PreviewAudio(double seconds, std::optional<time::Samples> start)> render,
+			std::function<Jobs::Work(double seconds, std::optional<time::Samples> start, bool waiting)> work)
 		{
 			m_renderPreview = std::move(render);
+			m_previewWork = std::move(work);
 		}
 		void setPreviewPlayback(PreviewPlayback playback) { m_previewPlayback = std::move(playback); }
 		// What the channel.latency command reports for a slot's plugin: its latency in samples and what latency
@@ -671,15 +687,17 @@ namespace gnubase::engine
 		};
 		void setSlotPresets(SlotPresets presets) { m_slotPresets = std::move(presets); }
 		// The audio engine's plugin editor operations, wired here (AudioEngine::openSlotEditor,
-		// closeSlotEditor, resizeSlotEditor and captureSlotEditor). The engine always wires them; each runs on the
-		// plugin job thread.
+		// setSlotEditorScale, closeSlotEditor, resizeSlotEditor and captureSlotEditor). The engine always wires them;
+		// each runs on the plugin job thread.
 		struct SlotEditors
 		{
-			// without a scale at the user's UI scale; allowWindowResize is the slot plugin's Allow Window to be Resized
+			// scale is without the monitor's; allowWindowResize is the slot plugin's Allow Window to be Resized
 			// setting, from plugins.allowWindowResize
 			std::function<plugins::SlotInstances::PendingEditor(
-				ObjectId slot, bool floating, std::optional<double> scale, bool allowWindowResize)>
+				ObjectId slot, bool floating, double scale, bool allowWindowResize)>
 				open;
+			// The open editors of every slot with this plugin.
+			std::function<void(const std::string& plugin, double scale)> setScale;
 			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot)> close;
 			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot, bool shown)> setShown;
 			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot, uint32_t width, uint32_t height)> resize;
@@ -803,7 +821,7 @@ namespace gnubase::engine
 		void registerVideoCommands(Engine& engine);                  // videotrack.cpp: videoEvent.*, video.* (#198)
 		void registerArrangerCommands(Engine& engine);               // arranger.cpp: arranger.* (#167)
 		void registerTransposeCommands(Engine& engine);              // transpose.cpp: transpose.* (#168)
-		void registerChordCommands(Engine& engine);                  // chordtrack.cpp: chord.* (#173)
+		void registerChordCommands(Engine& engine);                  // chordtrack.cpp: chord.* (#173), midi.scales
 		void registerChordPadCommands(Engine& engine);               // chordpads.cpp: chordPads.* (#174)
 		void registerTempoCommands(Engine& engine);                  // tempo.cpp: tempo.*
 		Json detectTempo(Project& project, CommandContext& context); // tempo.cpp: tempo.detect
@@ -926,7 +944,7 @@ namespace gnubase::engine
 		void publishAsSaved();
 
 		struct TrackRender;
-		static Json renderInput(const Project& project, const TrackRender& render);
+		static Json renderInput(const Project& edited, const TrackRender& render);
 		void checkRenderLocks(const Project& project, const std::vector<const ProjectChange*>& changes) const;
 		static bool affectsRender(const ProjectChange& change, const TrackRender& render);
 		std::string renderAction(uint64_t token) const;
@@ -1002,6 +1020,7 @@ namespace gnubase::engine
 		// The project's preview, which project.save writes into the file; none if it has none.
 		std::optional<DawProjectPreview> m_preview;
 		std::function<PreviewAudio(double seconds, std::optional<time::Samples> start)> m_renderPreview;
+		std::function<Jobs::Work(double seconds, std::optional<time::Samples> start, bool waiting)> m_previewWork;
 		std::function<TransportState()> m_transportState;
 		std::function<void(const TransportState& state)> m_restoreTransport;
 		PreviewPlayback m_previewPlayback;
@@ -1042,6 +1061,7 @@ namespace gnubase::engine
 		std::filesystem::path m_settingsDirectory;   // the user settings' folder, empty without one
 		std::shared_ptr<settings::Store> m_recent;   // the recent projects
 		AutomationUserSettings m_automationSettings; // the user's automation settings, not part of the project
+		Json m_scales;                               // the user setting midi.scales (setScales)
 		// The audio engine's controller input queue, drained by automation.writeInput.
 		std::function<std::vector<ControllerAutomationInput>()> m_controllerAutomationInput;
 		// The audio engine's plugin parameter change queue, drained before a stop or jump punches the passes out (#70).
@@ -1277,6 +1297,7 @@ namespace gnubase::engine
 		std::function<std::vector<std::pair<ObjectId, ObjectId>>()> m_soloNotesSource;
 		std::function<std::optional<std::vector<ObjectId>>()> m_soloPartsSource;
 		std::function<std::vector<TrackLoop>()> m_trackLoopsSource;
+		std::function<std::vector<ObjectId>()> m_recordPartsSource;
 		std::optional<std::pair<time::Samples, time::Samples>> m_cycle; // setCycle's, also for the next project
 		// The channels' solo states before Play Selection Solo or Loop Selection Solo, while it runs; empty otherwise.
 		std::map<ObjectId, bool> m_selectionSoloBefore;

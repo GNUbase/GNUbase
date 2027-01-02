@@ -470,8 +470,7 @@ namespace gnubase::engine::midi
 		const Json integerSchema = {{"type", "integer"}};
 		const Json numberSchema = {{"type", "number"}};
 		const Json booleanSchema = {{"type", "boolean"}};
-		const Json scale =
-			objectSchema({{"root", integerSchema}, {"type", enumSchema(scaleTypeNames())}}, {"root", "type"});
+		const Json scale = objectSchema({{"root", integerSchema}, {"type", {{"type", "string"}}}}, {"root", "type"});
 		const Json partsResult = {
 			{"type", "object"}, {"properties", {{"parts", arraySchema(idSchema)}}}, {"required", {"parts"}}};
 		const char* const selection = " notes limits it to these notes of the parts.";
@@ -479,7 +478,8 @@ namespace gnubase::engine::midi
 		const std::vector<PartCommand> commands = {
 			{"midi.transpose", "Transpose",
 				"Transposes the notes of MIDI parts by semitones (-127 to 127). fromScale and toScale (a root 0-11, 0 "
-				"is C, and a scale type) correct the notes from one scale to another: a note moves from its degree "
+				"is C, and a scale type, as midi.scales lists them) correct the notes from one scale to another: a "
+				"note moves from its degree "
 				"in fromScale to the same degree in toScale, and notes outside fromScale, or all of them when the "
 				"scales have a different number of degrees, go to the closest note of toScale. lowest and highest "
 				"(0-127) keep notes in range: a note that leaves it moves by octaves into it, or to the limit it "
@@ -604,6 +604,41 @@ namespace gnubase::engine::midi
 							for (auto& entry : part.notes)
 								if (notes.contains(entry.first))
 									entry.second.pitch = map->sounds.at(entry.second.pitch).oNote;
+					};
+				}},
+			{"noteExpression.trim", "Trim note expression",
+				"Trim Note Expression to Note Length (reference manual p. 1314): removes each note's expression points "
+				"at "
+				"or after its end, and, for a note with a release phase, at or after that phase's end, so that points "
+				"that never play go; the note's other points stay.",
+				Json::object(), {}, true,
+				[](const Json&) -> PartFunction
+				{
+					return [](Project&, MidiPart& part, const NoteSelection& selection)
+					{
+						for (auto& [id, note] : part.notes)
+						{
+							if (!selection.contains(id))
+								continue;
+							const Ticks end = note.length + note.releaseLength;
+							note.expressions.erase(
+								std::remove_if(note.expressions.begin(), note.expressions.end(),
+									[end](const ExpressionPoint& point) { return point.position >= end; }),
+								note.expressions.end());
+						}
+					};
+				}},
+			{"noteExpression.remove", "Remove note expression",
+				"Remove Note Expression (reference manual p. 1314): removes all expression points of the notes of the "
+				"MIDI parts in parts, or of the notes named in notes.",
+				Json::object(), {}, true,
+				[](const Json&) -> PartFunction
+				{
+					return [](Project&, MidiPart& part, const NoteSelection& selection)
+					{
+						for (auto& [id, note] : part.notes)
+							if (selection.contains(id))
+								note.expressions.clear();
 					};
 				}},
 			{"midi.deleteControllers", "Delete controllers",

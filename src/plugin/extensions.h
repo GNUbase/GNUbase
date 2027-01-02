@@ -538,7 +538,7 @@ namespace gnubase::plugin
 		Win32,   // HWND in handle
 		Cocoa,   // NSView* in handle
 		X11,     // Window in handle
-		Wayland, // floating windows only; WindowHandle::exported names a window of another process
+		Wayland, // wl_surface* in handle, or WindowHandle::exported, which names a window of another process
 	};
 
 	// A window of the plugin host process, or of GNUbase for guiSetTransient. Native handles are 64 bits in every
@@ -584,7 +584,9 @@ namespace gnubase::plugin
 		virtual bool guiAdjustSize(uint32_t& width, uint32_t& height) const = 0; // to the nearest size the editor takes
 		virtual bool guiSetSize(uint32_t width, uint32_t height) = 0;
 		virtual bool guiSetParent(const WindowHandle& parent) = 0;
-		virtual bool guiSetTransient(const WindowHandle& owner) = 0; // floating: stay in front of this window
+		// Floating: stay in front of this window. Of a plugin in a host process also for an embedded editor on Wayland,
+		// whose frame then does.
+		virtual bool guiSetTransient(const WindowHandle& owner) = 0;
 		virtual bool guiShow() = 0;
 		virtual bool guiHide() = 0;
 
@@ -640,8 +642,8 @@ namespace gnubase::plugin
 		~GuiCapture() = default;
 	};
 
-	// An area of the desktop, in its pixels: where an editor's frame window shows, its outer rectangle, or the area it
-	// is docked over.
+	// An area of the desktop, in its pixels, which are points on macOS: where an editor's frame window shows, its outer
+	// rectangle, or the area it is docked over.
 	struct EditorArea
 	{
 		int32_t x = 0;

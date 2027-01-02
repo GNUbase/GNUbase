@@ -43,8 +43,8 @@ its track's.
   [canvas.md](canvas.md)); folder data blocks and the overview line show the same colors. Muted and selected events
   are drawn over them by the style sheets as before. Audio events' waveforms are in the same color where the theme
   tints own colors; the waveforms in an audio part are in the part's color, its own or else its track's, never in
-  their events' colors. The default theme shows events tinted: a translucent body in the color, the outline and the
-  waveform in a lighter shade of it, and selected events lit over it (#1312); the other themes fill events opaque.
+  their events' colors. The themes show events tinted: a translucent body in the color, the outline and the
+  waveform in a lighter shade of it, darker in the light theme, and selected events lit over it (#1312).
   The tint outlines colored events also where the theme gives uncolored ones no outline, and waveforms, fade lines,
   marker events and part marks keep the events' inset off their lanes' edges too (#1332, [canvas.md](canvas.md)). Muted
   events' names and notes are dimmed by the themes as their bodies are (#1830).
@@ -91,27 +91,28 @@ its track's.
   Select Colors by Name (`#colors-by-name`) shows `ui.selectColorsByName`, and Apply sets it (Cancel drops a change).
   The dialog's fixed text comes from the table (`projectColors.*`); the color names in its list are user data.
 - **The MIDI editors' Event Colors** (pp. 1133-1136, 1269): the key, drum and in-place editors' toolbar button
-  `#key-event-colors` opens a menu that sets the editor view's `eventColors` (`editor.set`, view state): `velocity`,
-  the default, `pitch` and `channel`, each note in the color the user setting `ui.eventColors` gives its velocity's
-  range (8 ranges of 16 velocities each, 0-15 to 112-127), its pitch class (12, from C) or its MIDI channel (16);
-  `part`, each note in its part's color, its own or else its track's; `gridMatch`, each note in the color
-  `ui.eventColors` gives its grid position: the quantize grid's cell within its bar when the note starts on the grid
-  (the grid counts from each bar's start, as quantize's does; 16 colors, around at the end), or the palette's last
-  color when it starts off it, so that a chord's notes that don't start at the same grid position get different
-  colors (p. 1133); `soundSlot`, in the color of
-  the sound slot of its track's articulation map that it plays (`midi::soundSlots`,
-  [articulation-maps.md](articulation-maps.md)); `voice`, in the color `ui.eventColors` gives the note's assigned
-  voice, 0 soprano (the highest) to 3 bass (`note.set` `voice`, which `chord.assignVoices` gives the notes, p. 1342;
-  a note without one keeps the style sheets' color); `scaleChords`, in the color `ui.eventColors` gives whether the
-  note matches the chord event playing at its start, its scale, both or neither (4 colors), as the Scale Assistant's
-  Use Chord Track takes the current chord and scale (pp. 1205-1207). There is no item for the style sheets' colors,
-  as in the reference. Notes without such a color, selected notes and those of parts that aren't editable keep the
-  style sheets' look. A colored note has the color as `background-color` and in its attribute `color`. The menu's
-  Setup (disabled for Part and Sound Slot, p. 1134) opens the scheme's setup dialog, `resources/ui/event-colors.rml`
-  (Velocity, Pitch, Channel, Grid, Voice or Chord and Scale Colors Setup, pp. 1134-1136): a row per color with its
-  swatch and what it is for, and the color picker for the selected one; OK sets `ui.eventColors`, which the editors
-  follow at once, and Cancel drops the changes. Its fixed text, including the scheme titles and the rows' names and
-  numbers, comes from the table (`eventColors.*`). The colors are the user's, not the project's.
+  `#key-event-colors` opens a menu that sets the editor view's `eventColors` (`editor.set`, view state): `velocity`, the
+  default, `pitch` and `channel`, each note in the color the user setting `ui.eventColors` gives its velocity's range (8
+  ranges of 16 velocities each, 0-15 to 112-127, by default from cyan over violet to magenta, #3365), its pitch class
+  (12, from C) or its MIDI channel (16); `part`, each note in its part's color, its own or else its track's;
+  `gridMatch`, each note in the color `ui.eventColors` gives its grid position: the quantize grid's cell within its bar
+  when the note starts on the grid (the grid counts from each bar's start, as quantize's does; 16 colors, around at the
+  end), or the palette's last color when it starts off it, so that a chord's notes that don't start at the same grid
+  position get different colors (p. 1133); `soundSlot`, in the color of the sound slot of its track's articulation map
+  that it plays (`midi::soundSlots`, [articulation-maps.md](articulation-maps.md)); `voice`, in the color
+  `ui.eventColors` gives the note's assigned voice, 0 soprano (the highest) to 3 bass (`note.set` `voice`, which
+  `chord.assignVoices` gives the notes, p. 1342; a note without one keeps the style sheets' color); `scaleChords`, in
+  the color `ui.eventColors` gives whether the note matches the chord event playing at its start, its scale, both or
+  neither (4 colors), as the Scale Assistant's Use Chord Track takes the current chord and scale (pp. 1205-1207). There
+  is no item for the style sheets' colors, as in the reference. Notes without such a color, selected notes and those of
+  parts that aren't editable keep the style sheets' look; a selected note's is the text's color, which no default color
+  of the velocities comes near (#3365). A colored note has the color as `background-color` and in its attribute `color`.
+  The menu's Setup (disabled for Part and Sound Slot, p. 1134) opens the scheme's setup dialog,
+  `resources/ui/event-colors.rml` (Velocity, Pitch, Channel, Grid, Voice or Chord and Scale Colors Setup, pp.
+  1134-1136): a row per color with its swatch and what it is for, and the color picker for the selected one; OK sets
+  `ui.eventColors`, which the editors follow at once, and Cancel drops the changes. Its fixed text, including the scheme
+  titles and the rows' names and numbers, comes from the table (`eventColors.*`). The colors are the user's, not the
+  project's.
 - **The list editor's Event Colors** (pp. 1133-1134, 1249, 1255): its toolbar's `#list-event-colors` opens
   `#list-event-colors-menu` with the same schemes and Setup, on the same `eventColors` of its view, and colors the
   events in its event display (`.list-event`): Velocity and Pitch the notes, Channel every event with a channel (all
@@ -199,8 +200,7 @@ to Notes (p. 1342): the voices are assigned and stored on the notes, shown only 
 - `tests/eventdisplay_tests.cpp`: audio events' waveforms are in their events' colors, or else their tracks'; an audio
   part's waveforms are in the part's color, its own or else its track's; with a track's lanes shown, an event's
   waveforms on the track and on its lane are in its color.
-- `tests/theme_tests.cpp`: only the default theme tints own colors and insets events; the other themes leave events
-  as they were.
+- `tests/theme_tests.cpp`: every theme tints own colors and insets events.
 - `tests/uiapp_tests.cpp`: the golden image `event-colors.png` shows a colored audio event with its waveform and
   colored parts plain, selected and muted in the default theme.
 - `tests/dawproject_tests.cpp`: track, event and part colors and the color set come back from the file, and the

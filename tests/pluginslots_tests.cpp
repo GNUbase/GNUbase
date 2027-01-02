@@ -308,6 +308,10 @@ namespace
 		bool failProcess = false;
 		bool created = false;
 		bool floatingOnly = false;
+		std::optional<gnubase::plugin::WindowApi> showsNothingOn;
+		std::vector<gnubase::plugin::WindowApi> createdOn;
+		std::string owner;
+		double scale = 0.0; // the last one it was given
 		uint32_t width = 640;
 		uint32_t height = 480;
 
@@ -332,11 +336,12 @@ namespace
 			++guiCalls;
 			return floating || !floatingOnly;
 		}
-		bool guiCreate(gnubase::plugin::WindowApi /*api*/, bool /*floating*/) override
+		bool guiCreate(gnubase::plugin::WindowApi api, bool /*floating*/) override
 		{
 			++guiCalls;
 			if (created)
 				return false;
+			createdOn.push_back(api);
 			created = true;
 			return true;
 		}
@@ -346,10 +351,11 @@ namespace
 			++destroys;
 			created = false;
 		}
-		bool guiSetScale(double scale) override
+		bool guiSetScale(double newScale) override
 		{
 			++guiCalls;
-			return created && scale > 0.0;
+			scale = newScale;
+			return created && newScale > 0.0;
 		}
 		bool guiSize(uint32_t& outWidth, uint32_t& outHeight) const override
 		{
@@ -388,15 +394,16 @@ namespace
 			++guiCalls;
 			return created;
 		}
-		bool guiSetTransient(const gnubase::plugin::WindowHandle& /*owner*/) override
+		bool guiSetTransient(const gnubase::plugin::WindowHandle& window) override
 		{
 			++guiCalls;
+			owner = window.exported;
 			return created;
 		}
 		bool guiShow() override
 		{
 			++guiCalls;
-			return created;
+			return created && (!showsNothingOn || createdOn.back() != *showsNothingOn);
 		}
 		bool guiHide() override
 		{
@@ -1655,6 +1662,109 @@ TEST_CASE("the slots' plugins get offline blocks while the engine renders offlin
 	slots.setProcessMode(gnubase::plugin::ProcessMode::Realtime);
 	processBlock(*processor, left, right);
 	CHECK(made->mode == gnubase::plugin::ProcessMode::Realtime);
+}
+
+#ifdef __linux__
+TEST_CASE("a slot's editor opens on Wayland while GNUbase names its window there, else on X11", "[unit]")
+{
+	using gnubase::plugin::WindowApi;
+	plugins::HostManager jobs;
+	EditorPlugin* made = nullptr;
+	plugins::SlotInstances slots(
+		jobs, [] {}, [](uint64_t /*generation*/) { return true; },
+		[&made](const std::string& /*plugin*/, uint32_t /*channels*/,
+			gnubase::plugin::Host& /*host*/) -> std::unique_ptr<gnubase::plugin::Plugin>
+		{
+			auto plugin = std::make_unique<EditorPlugin>();
+			made = plugin.get();
+			return plugin;
+		});
+	RenderSlot slot;
+	slot.id = 1;
+	slot.plugin = "test:editor";
+	slots.update({{&slot, 2}}, 48000.0, 128);
+	jobs.run([] {}).get();
+	slots.update({{&slot, 2}}, 48000.0, 128); // in the graph now
+	REQUIRE(made != nullptr);
+	const auto opens = [&]
+	{
+		made->createdOn.clear();
+		plugins::SlotInstances::PendingEditor opening = slots.openEditor(1, false, 1.0);
+		plugins::SlotInstances::PendingEditor closing = slots.closeEditor(1);
+		CHECK(opening.result.get().ok);
+		CHECK(closing.result.get().changed);
+		return made->createdOn;
+	};
+
+	CHECK(opens() == std::vector{WindowApi::X11});
+	CHECK(made->owner.empty());
+	jobs.setEditorOwner("exported-7");
+	CHECK(opens() == std::vector{WindowApi::Wayland});
+	CHECK(made->owner == "exported-7");
+	// Such as one that says it can, but finds something missing.
+	made->showsNothingOn = WindowApi::Wayland;
+	CHECK(opens() == std::vector{WindowApi::Wayland, WindowApi::X11});
+}
+#endif
+
+TEST_CASE("plugin.setEditorScale scales a plugin's editors, the open ones at once", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	std::vector<EditorPlugin*> made; // on the plugin job thread, which waitForPlugin and settle wait for
+	engine.setRenderPluginFactory(
+		[&made](const std::string& /*plugin*/, uint32_t /*channels*/,
+			gnubase::plugin::Host& /*host*/) -> std::unique_ptr<gnubase::plugin::Plugin>
+		{
+			auto plugin = std::make_unique<EditorPlugin>();
+			made.push_back(plugin.get());
+			return plugin;
+		});
+	run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 64}, {"inputChannels", 0}});
+	const Json channel = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id");
+	const auto insert = [&](const char* plugin)
+	{
+		const Json slot = run(client, "plugin.insert", {{"channel", channel}, {"plugin", plugin}}).at("slot").at("id");
+		waitForPlugin(client, slot);
+		return slot;
+	};
+	const Json slot = insert("builtin:gainPan");
+	insert("builtin:gainPan");
+	const Json other = insert("builtin:eq");
+	REQUIRE(made.size() == 3);
+	const auto settle = [&] { engine.pluginHosts().run([] {}).get(); };
+	const auto open = [&](const Json& which, Json parameters = Json::object())
+	{
+		parameters["slot"] = which;
+		const Json job = run(client, "plugin.openEditor", std::move(parameters)).at("job");
+		REQUIRE(gnubase::test::waitForJob(client, job.at("id").get<uint64_t>()).at("state") == "done");
+	};
+
+	CHECK(run(client, "plugin.setEditorScale", {{"slot", slot}, {"scale", 1.5}}) ==
+		Json{{"plugin", "builtin:gainPan"}, {"scale", 1.5}});
+	const auto setting = [&] { return run(client, "settings.get", {{"key", "plugins.editorScale"}}).at("value"); };
+	CHECK(setting() == Json{{"builtin:gainPan", 1.5}});
+	settle();
+	CHECK(made[0]->scale == 0.0); // no editor is open
+	open(slot);
+	CHECK(made[0]->scale == 1.5);
+	open(other, {{"scale", 2.0}});
+	CHECK(made[2]->scale == 2.0); // another plugin has its own
+
+	// On top of the UI scale, and at once for an open editor.
+	run(client, "settings.set", {{"key", "ui.scale"}, {"value", 2.0}});
+	run(client, "plugin.setEditorScale", {{"slot", slot}, {"scale", 0.75}});
+	settle();
+	CHECK(made[0]->scale == 1.5);
+	CHECK(made[1]->scale == 0.0); // its editor isn't open
+	CHECK(made[2]->scale == 2.0);
+	run(client, "plugin.setEditorScale", {{"slot", slot}, {"scale", 1.0}});
+	settle();
+	CHECK(made[0]->scale == 2.0);
+	CHECK(setting() == Json::object());
+
+	CHECK(!client.call("plugin.setEditorScale", {{"slot", slot}, {"scale", 0.25}}).ok());
+	CHECK(!client.call("plugin.setEditorScale", {{"slot", 9999}, {"scale", 1.5}}).ok());
 }
 
 TEST_CASE("resizing a slot's editor updates its tracked size and requires an open editor", "[unit]")

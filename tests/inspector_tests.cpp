@@ -4,6 +4,7 @@
 // change every selected one, as one undo step; the inspector shows the selected track's basics, routing, inserts and
 // notepad, and its controls change the track's channel.
 #include "testutils/commandholds.h"
+#include "testutils/moviefiles.h"
 #include "testutils/pseudoaudit.h"
 #include "testutils/testutils.h"
 #include "uiapp.h"
@@ -546,6 +547,66 @@ TEST_CASE("the info line's Invert Phase field inverts the selected audio events,
 	REQUIRE(window.app.waitUntil([&] { return window.find("audioEvents", first).at("invertPhase") == false; }));
 	REQUIRE(
 		window.app.waitUntil([&] { return !hasClass(window.app, "#info-line button[field=invertPhase]", "checked"); }));
+}
+
+TEST_CASE("the info line edits only the audio events of a selection that has a video event too", "[ui]")
+{
+	Window window;
+	const test::TempDir dir;
+	test::Audio audio;
+	audio.samples.assign(48000, 0.25F);
+	const auto file = dir.path() / "tone.wav";
+	test::writeWav(file, audio);
+	const uint64_t track = window.addTrack({{"type", "audio"}, {"channels", 1}, {"timeBase", "linear"}});
+	const auto media = window.call("media.add", {{"path", file.u8string()}}).at("media").at("id");
+	const auto clip = window.call("clip.add", {{"media", media}}).at("clip").at("id");
+	const uint64_t event =
+		window.call("audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 0}, {"length", 12000}})
+			.at("event")
+			.at("id")
+			.get<uint64_t>();
+	const auto avi = dir.path() / "clip.avi";
+	test::writeBytes(avi, test::makeAvi(320, 240, 1, 25, 100));
+	const uint64_t videoTrack = window.addTrack({{"type", "video"}, {"timeBase", "linear"}});
+	const auto videoMedia = window.call("media.add", {{"path", avi.u8string()}}).at("media").at("id");
+	const uint64_t video = window
+							   .call("videoEvent.add",
+								   {{"media", videoMedia}, {"track", videoTrack}, {"position", 48000}, {"end", 144000}})
+							   .at("event")
+							   .at("id")
+							   .get<uint64_t>();
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			const Json project = window.display.project();
+			return !project.value("audioEvents", Json::array()).empty() &&
+				!project.value("videoEvents", Json::array()).empty();
+		}));
+	const auto videoEvent = [&window, video] { return window.find("videoEvents", video); };
+
+	// A video event alone: name, mute and phase are unavailable, lock is available.
+	window.display.select({video});
+	REQUIRE(window.app.waitUntil([&] { return !hasClass(window.app, "#info-line", "empty"); }));
+	CHECK(hasClass(window.app, "#info-line [info-field=name]", "unavailable"));
+	CHECK(hasClass(window.app, "#info-line [info-field=mute]", "unavailable"));
+	CHECK(hasClass(window.app, "#info-line [info-field=invertPhase]", "unavailable"));
+	CHECK_FALSE(hasClass(window.app, "#info-line [info-field=lock]", "unavailable"));
+
+	// With an audio event selected too, the first by start: name, mute and invert phase edit the audio event only.
+	window.display.select({event, video});
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, "#info-line", "multiple"); }));
+	CHECK_FALSE(hasClass(window.app, "#info-line [info-field=name]", "unavailable"));
+	window.type("#info-line textdisplay[field=name]", "Lead");
+	REQUIRE(window.app.waitUntil([&] { return window.find("audioEvents", event).at("name") == "Lead"; }));
+	CHECK(videoEvent().at("offset") == 0);
+	window.click("#info-line button[field=mute]");
+	REQUIRE(window.app.waitUntil([&] { return window.find("audioEvents", event).at("mute") == true; }));
+	CHECK(videoEvent().at("lock") == false);
+	window.click("#info-line button[field=invertPhase]");
+	REQUIRE(window.app.waitUntil([&] { return window.find("audioEvents", event).at("invertPhase") == true; }));
+	CHECK(videoEvent().at("position") == 48000);
+	CHECK(videoEvent().at("end") == 144000);
+	CHECK(videoEvent().at("offset") == 0);
 }
 
 TEST_CASE("the info line shows the note an in-place editor has selected, and edits it", "[ui]")
@@ -1588,8 +1649,8 @@ TEST_CASE("the inspector's Pre, Equalizer and Strip sections show and change the
 	window.app.ui().key(std::nullopt, "Escape");
 	REQUIRE(window.app.waitUntil([&] { return !hasClass(window.app, "#inspector-setup", "open"); }));
 
-	// Basics and Routing collapsed, so that the channel strip's sections show in full.
-	for (const char* name : {"basics", "routing"})
+	// The others collapsed, so that each of the channel strip's sections shows in full once it is open.
+	for (const char* name : {"basics", "routing", "strip"})
 		window.click(".inspector [section=" + std::string(name) + "] .section-header");
 	const auto open = [&](const char* name)
 	{
@@ -1663,6 +1724,28 @@ TEST_CASE("the inspector's Pre, Equalizer and Strip sections show and change the
 		{{"channel", window.channel(audio).at("id")}, {"strip", {{"limiter", {{"on", true}, {"threshold", -3.0}}}}}});
 	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, control("strip.limiter.on"), "checked"); }));
 	CHECK(attribute(window.app, control("strip.limiter.threshold"), "value") == "-3");
+	// The controls of the tool that plays, and the header's strip preset menu (#3370).
+	CHECK(!hasClass(window.app, control("strip.deEsser.threshold"), "unavailable"));
+	CHECK(hasClass(window.app, control("strip.envelopeShaper.attack"), "unavailable"));
+	window.call("channel.set",
+		{{"channel", window.channel(audio).at("id")}, {"strip", {{"tools", {{"type", "envelopeShaper"}}}}}});
+	REQUIRE(window.app.waitUntil(
+		[&] { return !hasClass(window.app, control("strip.envelopeShaper.attack"), "unavailable"); }));
+	CHECK(hasClass(window.app, control("strip.deEsser.threshold"), "unavailable"));
+	CHECK(!hasClass(window.app, control("strip.compressor.threshold"), "unavailable"));
+	window.call("channel.set",
+		{{"channel", window.channel(audio).at("id")}, {"strip", {{"compressor", {{"type", "vintage"}}}}}});
+	REQUIRE(window.app.waitUntil(
+		[&] { return !hasClass(window.app, control("strip.vintageCompressor.attack"), "unavailable"); }));
+	CHECK(hasClass(window.app, control("strip.compressor.threshold"), "unavailable"));
+	window.type(control("strip.vintageCompressor.attack"), "0.5");
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.channel(audio).at("strip").at("vintageCompressor").at("attack") == 0.5; }));
+	window.type(control("strip.envelopeShaper.attack"), "6");
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.channel(audio).at("strip").at("envelopeShaper").at("attack") == 6.0; }));
+	CHECK(attribute(window.app, section("strip") + " .section-header", "strip-channel") ==
+		window.channel(audio).at("id").dump());
 	collapse("strip");
 
 	// Another client's changes and undo show, including the choices.
@@ -2166,7 +2249,8 @@ TEST_CASE("the info line's setup pane shows, hides and orders its fields, with p
 	CHECK(defaults ==
 		std::vector<std::string>{"name", "start", "end", "length", "topTrack", "bottomTrack", "pitch", "volume",
 			"invertPhase", "mute", "lock", "extension", "transpose", "velocity", "releaseVelocity", "channel",
-			"rootKey", "globalTranspose", "value", "terminator", "clickPattern"});
+			"rootKey", "globalTranspose", "chord", "voicing", "scaleRoot", "scaleType", "value", "terminator",
+			"clickPattern"});
 	const auto openPane = [&window]
 	{
 		if (!hasClass(window.app, "#info-line-setup", "open"))
@@ -2563,7 +2647,7 @@ TEST_CASE("the toolbar's setup pane shows, hides and orders its sections, with p
 	const std::vector<std::string> defaults = docking.sections("project", "toolbar");
 	CHECK(defaults ==
 		std::vector<std::string>{"constrainLatency", "tools", "automationMode", "autoScroll", "zoomPresets", "snap",
-			"gridType", "quantize", "color", "nudge", "trackVisibility", "states", "rootKey", "zones"});
+			"gridType", "quantize", "color", "nudge", "trackVisibility", "states", "rootKey", "midiRemote", "zones"});
 	const auto openPane = [&window]
 	{
 		if (!hasClass(window.app, "#toolbar-setup", "open"))
@@ -4632,10 +4716,36 @@ TEST_CASE("the inspector's MIDI Modifiers section shows and changes the track's 
 		window.click(".inspector [section=" + std::string(section) + "] .section-header");
 	const auto modifiers = [&] { return window.channel(keys).at("modifiers"); };
 
+	// Hermode Tuning comes last, after the ranges (pp. 1100-1101).
+	std::vector<std::string> controls;
+	const std::function<void(const Json&)> collect = [&](const Json& node)
+	{
+		if (node.contains("attributes") && node.at("attributes").contains("control"))
+			controls.push_back(node.at("attributes").at("control").get<std::string>());
+		if (node.contains("children"))
+			for (const Json& child : node.at("children"))
+				collect(child);
+	};
+	collect(window.app.ui().dom(std::nullopt, ".inspector [section=modifiers]", -1).at("elements").at(0));
+	const auto placeOf = [&](const char* control) { return std::find(controls.begin(), controls.end(), control); };
+	REQUIRE(placeOf("modifiers-applyTuning") != controls.end());
+	REQUIRE(placeOf("modifiers-useForAnalysis") != controls.end());
+	REQUIRE(placeOf("modifiers-range-1-maximum") != controls.end());
+	CHECK(placeOf("modifiers-applyTuning") > placeOf("modifiers-range-1-maximum"));
+	CHECK(placeOf("modifiers-useForAnalysis") > placeOf("modifiers-range-1-maximum"));
+
 	window.click(".inspector button[control=modifiers-bypass]");
 	REQUIRE(window.app.waitUntil([&] { return modifiers().at("bypass") == true; }));
 	REQUIRE(window.app.waitUntil(
 		[&] { return hasClass(window.app, ".inspector button[control=modifiers-bypass]", "checked"); }));
+	window.click(".inspector button[control=modifiers-applyTuning]");
+	REQUIRE(window.app.waitUntil([&] { return modifiers().at("applyTuning") == true; }));
+	window.click(".inspector button[control=modifiers-useForAnalysis]");
+	REQUIRE(window.app.waitUntil([&] { return modifiers().at("useForAnalysis") == true; }));
+	REQUIRE(window.app.waitUntil(
+		[&] { return hasClass(window.app, ".inspector button[control=modifiers-useForAnalysis]", "checked"); }));
+	window.click(".inspector button[control=modifiers-useForAnalysis]");
+	REQUIRE(window.app.waitUntil([&] { return modifiers().at("useForAnalysis") == false; }));
 	window.type(".inspector valuefield[control=modifiers-transpose]", "5");
 	REQUIRE(window.app.waitUntil([&] { return modifiers().at("transpose") == 5; }));
 	window.type(".inspector valuefield[control=modifiers-velocityShift]", "-12");
@@ -4679,6 +4789,50 @@ TEST_CASE("the inspector's MIDI Modifiers section shows and changes the track's 
 	window.list.select({vox});
 	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Vox"));
 	CHECK(hasClass(window.app, ".inspector [section=modifiers]", "unavailable"));
+}
+
+TEST_CASE("the inspector's range fields show note names for pitch ranges and numbers for velocity ranges", "[ui]")
+{
+	Window window;
+	const uint64_t keys = window.addTrack({{"type", "instrument"}, {"name", "Keys"}});
+	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("tracks").size() == 1; }));
+	window.list.select({keys});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Keys"));
+	for (const char* section : {"basics", "routing"})
+		window.click(".inspector [section=" + std::string(section) + "] .section-header");
+	const auto range = [&] { return window.channel(keys).at("modifiers").at("range")[0]; };
+	const std::string target = ".inspector select[control=modifiers-range-0-target]";
+	const std::string minimum = ".inspector valuefield[control=modifiers-range-0-minimum]";
+	const std::string maximum = ".inspector valuefield[control=modifiers-range-0-maximum]";
+	const auto shown = [&](const std::string& selector)
+	{ return element(window.app, selector + " .valuefield-text").at("text").get<std::string>(); };
+	const auto choose = [&](const char* key, int steps)
+	{
+		window.click(target);
+		for (int i = 0; i < steps; ++i)
+			window.app.ui().key(std::nullopt, key);
+		window.click(target);
+	};
+	// Note Limit and Note Filter show pitches as names from C-2 to G8.
+	choose("Down", 3);
+	REQUIRE(window.app.waitUntil([&] { return range().at("target") == "noteLimit"; }));
+	REQUIRE(window.app.waitUntil([&] { return shown(minimum) == "C-2"; }));
+	CHECK(shown(maximum) == "G8");
+	window.type(minimum, "C3");
+	REQUIRE(window.app.waitUntil([&] { return range().at("minimum") == 60; }));
+	CHECK(shown(minimum) == "C3");
+	window.type(maximum, "d#3");
+	REQUIRE(window.app.waitUntil([&] { return range().at("maximum") == 63; }));
+	CHECK(shown(maximum) == "D#3");
+	// A velocity range shows numbers instead, keeping the values.
+	choose("Up", 2);
+	REQUIRE(window.app.waitUntil([&] { return range().at("target") == "velocityLimit"; }));
+	CHECK(shown(minimum) == "60");
+	CHECK(shown(maximum) == "63");
+	choose("Down", 3); // note filter
+	REQUIRE(window.app.waitUntil([&] { return range().at("target") == "noteFilter"; }));
+	CHECK(shown(minimum) == "C3");
+	CHECK(shown(maximum) == "D#3");
 }
 
 TEST_CASE("Ctrl+Enter on the first part's untouched Transpose or Velocity takes its value for all", "[ui]")

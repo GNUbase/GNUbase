@@ -1867,7 +1867,7 @@ namespace gnubase::ui
 						{{"command", "automationLane.set"}, {"parameters", {{"lane", lane}, {"read", read}}}});
 				if (!commands.empty())
 					m_binding.send("history.transaction",
-						{{"description", "Read Automation"}, {"commands", std::move(commands)}},
+						{{"description", m_strings.text("undo.readAutomation")}, {"commands", std::move(commands)}},
 						[this, alive = std::weak_ptr<bool>(m_alive), track = m_track](const engine::Result& result)
 						{
 							if (alive.expired() || track != m_track)

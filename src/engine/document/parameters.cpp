@@ -8,6 +8,7 @@
 // passes them on (docs/features/link-groups.md). instrument.loadProgram loads a program of an instrument track's
 // instrument into its parameters. The quickControl.* commands (#195, docs/features/quick-controls.md) assign those
 // parameters to a track's quick control slots and change their values.
+#include "engine/audio/externalinstruments.h"
 #include "engine/document/document.h"
 #include "engine/document/midifader.h"
 #include "engine/document/projectmodel.h"
@@ -893,9 +894,9 @@ namespace gnubase::engine
 		}
 
 		// The parameter set of its group that a target is in, from 1, or 0 for the groups without sets: the equalizer's
-		// bands (the first with the bypass), the gate, the compressor and the limiter, the sends, and the pan before
-		// the combined panner's sides and the surround panner. The automation panel's Show options step through them
-		// (reference manual p. 893). Plugins' depend on the channel: see listAutomationTargets.
+		// bands (the first with the bypass), the strip's modules by their switches' ids, the sends, and the pan
+		// before the combined panner's sides and the surround panner. The automation panel's Show options step through
+		// them (reference manual p. 893). Plugins' depend on the channel: see listAutomationTargets.
 		uint32_t automationSet(const AutomationTarget& target)
 		{
 			if (target.type == AutomationTargetType::Pan)
@@ -908,9 +909,9 @@ namespace gnubase::engine
 				return 0;
 			if (isSurroundPan(target.parameter))
 				return 3;
-			const uint32_t first =
-				target.parameter < StripParameter::GateOn ? StripParameter::EqBypass : StripParameter::GateOn;
-			return ((target.parameter - first) / 10) + 1;
+			if (target.parameter < StripParameter::GateOn)
+				return ((target.parameter - StripParameter::EqBypass) / 10) + 1;
+			return ((stripModuleOn(target.parameter) - StripParameter::GateOn) / 10) + 1;
 		}
 
 		// What a track's automation tracks can show (reference manual p. 880): its channel's parameters, a MIDI track's
@@ -1690,9 +1691,10 @@ namespace gnubase::engine
 				"setting one switches as channel.set's directRouting does), and on instrument tracks "
 				"the parameters of their instrument (processor.list for built-in instruments), then on channels "
 				"with audio the channel strip's sections (targets of type strip: the "
-				"pre section's gain, phase and low and high cut, the equalizer's bypass and bands and the gate, "
-				"compressor and limiter, the values channel.set changes in pre, eq and strip; switches are 0 or 1, "
-				"cut slopes and the types of EQ bands 1 and 4 stepped choices), then on MIDI and instrument tracks "
+				"pre section's gain, phase and low and high cut, the equalizer's bypass and bands and the "
+				"strip's modules, the values channel.set changes in pre, eq and strip; switches are 0 or 1, "
+				"cut slopes and the types of EQ bands 1 and 4 and of the modules stepped choices), then on MIDI and "
+				"instrument tracks "
 				"those of the MIDI effects in their MIDI insert and send slots, with targets of type midiEffect that "
 				"name the slot (number: 0-3 the inserts, 4-7 the sends), then those of the built-in "
 				"plugins in its slots and those they reported (plugin.parameters), top to bottom, with targets of "
@@ -1900,6 +1902,24 @@ namespace gnubase::engine
 				return instrumentResult(channel, context);
 			});
 		addEdit(engine,
+			{"instrument.setBypass", 1,
+				"Bypasses an external instrument (externalInstrument.add) on an instrument track or rack return, or "
+				"ends its bypass (Bypass External Instrument, reference manual p. 50): all its returns are silent, "
+				"while its MIDI device still gets the track's MIDI and delay compensation stays, unlike with "
+				"instrument.setActive. Refused for other instruments. Another instrument starts without it. One undo "
+				"step; emits channel.changed and returns the channel, whose instrumentBypass it is.",
+				objectSchema({{"channel", idSchema}, {"bypass", {{"type", "boolean"}}}}, {"channel", "bypass"}),
+				instrumentResultSchema, false},
+			"Bypass instrument",
+			[](Project& project, CommandContext& context)
+			{
+				Channel& channel = instrumentChannel(project, context, true);
+				require(externalInstrumentName(channel.instrument).has_value(),
+					"only an external instrument can be bypassed");
+				channel.instrumentBypass = context.parameters().at("bypass").get<bool>();
+				return instrumentResult(channel, context);
+			});
+		addEdit(engine,
 			{"instrument.switchSettings", 1,
 				"Switches the loaded built-in instrument's A/B parameter banks. B starts as a copy of A. "
 				"The active bank is channel.settingsB; instrumentParameters holds its values and otherParameters "
@@ -1955,7 +1975,7 @@ namespace gnubase::engine
 				"when it has one, Pre, Equalizer or Strip for the channel strip's sections, or MIDI) and lane, the "
 				"id of the track's automation lane for it, or 0; parameterGroup, its group of automation.set's "
 				"suspendRead, and parameterSet, which numbers the sets that the automation panel's Show options step "
-				"through in their order: an equalizer band, the gate, the compressor or the limiter, a send, the pan "
+				"through in their order: an equalizer band, a module of the channel strip, a send, the pan "
 				"or its sides, eight parameters of an insert, 0 for groups without sets. "
 				"Tracks without a channel have none. With bus instead "
 				"of track (an input or output bus, #2339), the parameters of its pre, equalizer and strip "

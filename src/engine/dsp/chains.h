@@ -26,20 +26,27 @@ namespace gnubase::engine::dsp
 	public:
 		enum Parameter : uint8_t
 		{
-			Attack,  // %, -100 to 100
-			Sustain, // %, -100 to 100
+			Attack,  // %, -200 to 200
+			Sustain, // %, -200 to 200
+			Length,  // ms, 5 to 200: how long a sound counts as starting
+			Output,  // dB, -24 to 24
 		};
 
-		// The most either one changes the level by, in dB.
+		// The most either one changes the level by at 100 %, in dB.
 		static constexpr double g_range = 12.0;
 
 		void prepare(double sampleRate, uint32_t maxFrames);
 		void reset() noexcept;
 		void setParameter(uint32_t id, double value) noexcept;
-		void process(float* const* audio, int channels, uint32_t begin, uint32_t end) noexcept;
+		// As the dynamics processors': it has no use for measureFrom, and with a side-chain input, that one's starts
+		// and ends are what it goes by.
+		void process(float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t measureFrom = 0,
+			const float* const* sideChain = nullptr, int sideChainChannels = 0) noexcept;
 
 	private:
-		double m_rise = 0.0; // smoothing coefficients
+		double m_sampleRate = 48000.0;
+		double m_length = 15.0; // ms
+		double m_rise = 0.0;    // smoothing coefficients
 		double m_slowRise = 0.0;
 		double m_fall = 0.0;
 		double m_slowFall = 0.0;
@@ -47,9 +54,10 @@ namespace gnubase::engine::dsp
 		double m_level = 0.0;     // rises and falls fast
 		double m_slowStart = 0.0; // rises slowly: behind the level while a sound starts
 		double m_slowEnd = 0.0;   // falls slowly: above the level while a sound rings out
-		Smoothed m_attack{0.0};   // -1 to 1
+		Smoothed m_attack{0.0};   // -2 to 2
 		Smoothed m_sustain{0.0};
-		bool m_fresh = true; // nothing processed since the last reset: parameters apply at once
+		Smoothed m_output{0.0, 1e-4}; // dB
+		bool m_fresh = true;          // nothing processed since the last reset: parameters apply at once
 	};
 
 	// Soft saturation: a tanh curve that the drive pushes the signal into. Half of the drive, in dB, stays as gain for

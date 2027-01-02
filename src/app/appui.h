@@ -3,6 +3,7 @@
 
 #include "engine/engine.h"
 #include "scripting/runtime.h"
+#include "ui/chordassistant.h"
 #include "ui/colormenu.h"
 #include "ui/docking.h"
 #include "ui/drummachinepanel.h"
@@ -20,6 +21,7 @@
 #include "ui/keycommands.h"
 #include "ui/livereload.h"
 #include "ui/mainmenu.h"
+#include "ui/mappingassistant.h"
 #include "ui/markers.h"
 #include "ui/mediarack.h"
 #include "ui/meterpanel.h"
@@ -30,6 +32,7 @@
 #include "ui/modulatorspanel.h"
 #include "ui/onscreenkeyboard.h"
 #include "ui/pannerview.h"
+#include "ui/performancemonitor.h"
 #include "ui/pluginproblems.h"
 #include "ui/poolpanel.h"
 #include "ui/projectfiles.h"
@@ -147,6 +150,14 @@ namespace gnubase::app
 		// The markers window while it is open, or null.
 		ui::MarkersWindow* markers() { return m_shell.find(m_markersWindow) != nullptr ? m_markers.get() : nullptr; }
 		ui::WindowId markersWindow() const { return m_markersWindow; }
+		// Opens the MIDI Remote Mapping Assistant (#193, reference manual pp. 1033-1038) in a window of its own
+		// (resources/ui/mapping-assistant.rml), or brings it to the front while it is open: the UI command
+		// window.mappingAssistant, which the project window's toolbar runs, and the MIDI Remote tab's button and double
+		// click. It shows the surface, or if its id is empty the one that the tab shows, with the control chosen unless
+		// its name is empty. Throws std::runtime_error if the document can't be loaded.
+		ui::MappingAssistant& openMappingAssistant(const std::string& surface = {}, const std::string& control = {});
+		// The mapping assistant's window, 0 or one that is gone while it isn't open.
+		ui::WindowId mappingAssistantWindow() const { return m_mappingAssistantWindow; }
 		// Opens the Remote Control Editor's window (#194, reference manual pp. 1083-1087) for the plug-in in a slot
 		// (resources/ui/remote-control-editor.rml), or shows that plug-in in it while it is open: the Remote Control
 		// Editor entry of a plug-in panel's context menu. The window of the slot it already shows only comes to the
@@ -226,6 +237,16 @@ namespace gnubase::app
 		// engine API.
 		void toggleHeadTracking();
 		ui::WindowId headTrackingWindow() const { return m_headTrackingWindow; }
+		// Opens the audio performance monitor (#3335, resources/ui/performance-monitor.rml,
+		// docs/features/performance.md) or closes it if it is open: the UI command window.performanceMonitor. Returns
+		// it, or null when it closed it. Throws std::runtime_error if the document can't be loaded.
+		ui::PerformanceMonitor* togglePerformanceMonitor();
+		// The performance monitor while its window is open, or null.
+		ui::PerformanceMonitor* performanceMonitor()
+		{
+			return m_shell.find(m_performanceMonitorWindow) != nullptr ? m_performanceMonitor.get() : nullptr;
+		}
+		ui::WindowId performanceMonitorWindow() const { return m_performanceMonitorWindow; }
 		// Shows a MIDI device's panels (#877, resources/ui/midi-device-panel.rml) in their window, which it opens or
 		// brings to the front.
 		void openDevicePanel(const std::string& device, const std::string& panel = std::string());
@@ -371,6 +392,7 @@ namespace gnubase::app
 		const ui::StringTable& strings() const { return m_strings; }
 
 		ui::Shell& shell() { return m_shell; }
+		ui::SdlWindowSystem& windows() { return m_windows; }
 		ui::Window& mainWindow() { return m_main; }
 		ui::RmlUi& rmlui() { return m_rmlui; }
 		scripting::Runtime& lua() { return m_lua; }
@@ -464,6 +486,13 @@ namespace gnubase::app
 			ui::WindowId window = 0;        // its window, while open and shown
 		};
 		void updatePluginEditorHeader(uint64_t slot);
+		// On native Wayland, tells the engine which window the plugins' editors stay in front of: the one the user was
+		// in last (plugin.setEditorOwner).
+		void updateEditorOwner();
+		// 'Edit Solo'/'Record in MIDI Editors' Follow Focus (reference manual p. 1595): suspends the MIDI editors' Solo
+		// Editor and Record in Editor (editor.suspend) while the project window has the keyboard focus outside its
+		// lower zone and the in-place editors.
+		void updateEditorSuspension();
 		ui::Rect pluginEditorHeaderBounds(const ui::Rect& frame) const;
 		// The bounds the header's window needs for a menu that reaches bottom dp, from its bounds without one.
 		ui::Rect pluginEditorHeaderMenuBounds(const ui::Rect& normal, float bottom, int pixels) const;
@@ -571,6 +600,8 @@ namespace gnubase::app
 		// The question before the rack deletes media files from the disk (resources/ui/media-delete.rml, reference
 		// manual p. 779), for those it selected.
 		void deleteMediaFiles(const std::vector<ui::MediaItem>& items);
+		// The name that Add Favorite gives a folder (resources/ui/media-favorite.rml, reference manual p. 771).
+		void nameMediaFavorite(const std::string& folder, bool unknownTypes);
 		// Shows why a command of the media rack's failed.
 		std::function<void(const engine::Result&)> mediaDone();
 		// The commands that quantize what a command run in the window and zone takes: the notes of an editor, by part,
@@ -790,6 +821,7 @@ namespace gnubase::app
 		void runProjectCommand(const std::string& id, ui::Window& window, Rml::Element* zone);
 		// Whether a project command can run where it was pressed: the focused key editor's selection enables Mute and
 		// Unmute for its notes (#2342), the event display's otherwise (EventDisplay::canRun).
+		ui::TempoEditor* tempoEditorIn(const ui::Window& window); // the tempo track editor if the window is its
 		bool projectCommandEnabled(const std::string& id, ui::Window& window, Rml::Element* zone);
 		void addSamplerKeys();
 		// Whether what the mouse drags in the window can be dropped on another window, by one of the drops below.
@@ -884,8 +916,12 @@ namespace gnubase::app
 		bool m_hidden = false; // the main window, and so the others
 		std::unique_ptr<ui::MarkersWindow> m_markers;
 		ui::WindowId m_markersWindow = 0;
+		std::unique_ptr<ui::MappingAssistant> m_mappingAssistant;
+		ui::WindowId m_mappingAssistantWindow = 0;
 		std::unique_ptr<ui::RemoteControlEditorWindow> m_remoteEditor;
 		ui::WindowId m_remoteControlEditorWindow = 0;
+		std::unique_ptr<ui::PerformanceMonitor> m_performanceMonitor;
+		ui::WindowId m_performanceMonitorWindow = 0;
 		std::unique_ptr<ui::VideoPlayer> m_videoPlayer;
 		ui::WindowId m_videoPlayerWindow = 0;
 		std::optional<ui::Subscription> m_videoSettingsChanged; // settings.changed of video.settings, while open
@@ -1021,6 +1057,7 @@ namespace gnubase::app
 		Rml::ObserverPtr<Rml::Element> m_preferences;       // the open preferences dialog's document
 		std::weak_ptr<ui::PoolPanel> m_pool;                // the docking system owns it while it is there
 		std::weak_ptr<ui::Inspector> m_inspector;           // so too
+		std::weak_ptr<ui::ChordEditorPanel> m_chordEditor;  // the chord track's chord editor
 		std::weak_ptr<ui::InstrumentRack> m_instrumentRack; // and the instrument rack
 		std::weak_ptr<ui::SamplerPanel> m_sampler;          // so too
 		std::weak_ptr<ui::DrumMachinePanel> m_drums;        // so too
@@ -1047,6 +1084,7 @@ namespace gnubase::app
 		uint64_t m_mediaEffectTracks = 0;                     // for the undo steps' merge keys
 		Rml::ObserverPtr<Rml::Element> m_mediaAttributes;     // the media files' attributes dialog
 		Rml::ObserverPtr<Rml::Element> m_mediaDelete;         // the question before deleting them
+		Rml::ObserverPtr<Rml::Element> m_mediaFavorite;       // the name that Add Favorite gives a folder
 		Rml::ObserverPtr<Rml::Element> m_instrumentPresets;   // the user sound preset browser
 		Rml::ObserverPtr<Rml::Element> m_midiFunction;        // the open dialog of the MIDI menu's
 		Rml::ObserverPtr<Rml::Element> m_ruleEditor;          // the open rule editor or input transformer
@@ -1094,7 +1132,10 @@ namespace gnubase::app
 		std::weak_ptr<ui::Mixer> m_lowerMixer;                    // the docking system owns it while it is there
 		bool m_syncSelection = true;                              // the user setting ui.syncSelection
 		bool m_trackSelectionFollowsEvents = false;               // ui.trackSelectionFollowsEvents
-		std::vector<ui::Subscription> m_selectionSettingsChanged; // settings.changed of the two
+		bool m_soloRecordFollowFocus = false;                     // editing.soloRecordFollowFocus
+		bool m_editorsSuspended = false;                          // what editor.suspend was told last
+		ui::WindowId m_focusedWindow = 0;                         // the app's window that has or had the focus last
+		std::vector<ui::Subscription> m_selectionSettingsChanged; // settings.changed of the three
 		// The track selection the mixers took last; nothing before the first, after the setting changed and after
 		// tracks were selected, also the same ones again: a mixer may show a bus instead.
 		std::optional<std::vector<uint64_t>> m_syncedTracks;
@@ -1228,6 +1269,7 @@ namespace gnubase::app
 		// Plug-in Windows hid the panels and plugin editors.
 		std::optional<ui::MidiActivityLights> m_panelLights;
 		bool m_pluginWindowsHidden = false;
+		std::pair<ui::WindowId, std::string> m_editorOwner;           // the window and its handle that the engine has
 		std::set<uint64_t> m_openPluginEditors;                       // slots whose plugin's own editor is open
 		std::map<uint64_t, PluginEditorHeader> m_pluginEditorHeaders; // per slot, while its editor is open
 		// The plugin.openEditor jobs openEditor started, by job, with its parameters.
@@ -1236,6 +1278,10 @@ namespace gnubase::app
 		// filled the old document and makes the transport bar's sections and the track visibility in the new one
 		// before the docking system attaches it, and the rest after.
 		void releaseProject();
+		// Deselects the arranger, chord and scale events on their lanes, but one lane's.
+		void deselectLanes(const ui::GlobalEventLane* except = nullptr);
+		// The chord or scale event selected on the chord track's lanes.
+		std::vector<uint64_t> selectedChordEvents() const;
 		void deselectTempoEvents(); // another selection takes over from the tempo lane's
 		void prepareProject(Rml::ElementDocument& document);
 		ui::EventDisplay& fillProject(Rml::ElementDocument& document);
