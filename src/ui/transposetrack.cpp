@@ -131,11 +131,13 @@ namespace gnubase::ui
 		else if (m_kind == LaneKind::Chord)
 		{
 			result.text = result.value = event.at("chord").get<std::string>();
+			result.position = event.at("position").get<int64_t>();
 			result.detected = event.value("audioEvent", uint64_t{0}) != 0;
 		}
 		else if (m_kind == LaneKind::Scale)
 		{
 			result.text = result.value = event.at("scale").get<std::string>();
+			result.position = event.at("position").get<int64_t>();
 		}
 		else
 		{
@@ -227,6 +229,12 @@ namespace gnubase::ui
 		if (m_onSelect)
 			m_onSelect();
 		show();
+	}
+
+	void GlobalEventLane::define(uint64_t event, const std::string& chord)
+	{
+		if (m_kind == LaneKind::Chord)
+			send("chord.set", {{"events", {{{"event", event}, {"chord", chord}}}}});
 	}
 
 	bool GlobalEventLane::removeSelected()
@@ -511,20 +519,25 @@ namespace gnubase::ui
 			// A second press on an event soon after the first is a double click, which opens it. The lane tells it
 			// itself: most presses stop propagating, which leaves RmlUi without one, and ProcessEvent stops RmlUi's
 			// for the presses that propagate, those that move an arranger event.
+			// With Ctrl (Cmd) or Shift a press only selects, however soon it follows another.
 			const double now = Rml::GetSystemInterface()->GetElapsedTime();
 			const std::optional<std::pair<uint64_t, double>> last = std::exchange(m_lastPress, std::nullopt);
-			if (last && last->first == *on && now - last->second < g_doubleClickTime)
+			const bool adds = m_kind != LaneKind::Transpose &&
+				(event.GetParameter<int>("ctrl_key", 0) != 0 || event.GetParameter<int>("meta_key", 0) != 0 ||
+					event.GetParameter<int>("shift_key", 0) != 0);
+			if (!adds && last && last->first == *on && now - last->second < g_doubleClickTime)
 			{
 				edit(*on);
 				return;
 			}
-			m_lastPress = std::make_pair(*on, now);
-			if (m_kind == LaneKind::Arranger)
+			if (!adds)
+				m_lastPress = std::make_pair(*on, now);
+			if (m_kind != LaneKind::Transpose)
 			{
-				// A click selects the event, with Ctrl (Cmd) or Shift adds or removes it; an edge resizes it.
+				// A click selects the event, with Ctrl (Cmd) or Shift adds or removes it; an arranger event's edge
+				// resizes it.
 				const auto selected = std::find(m_selection.begin(), m_selection.end(), *on);
-				if (event.GetParameter<int>("ctrl_key", 0) != 0 || event.GetParameter<int>("meta_key", 0) != 0 ||
-					event.GetParameter<int>("shift_key", 0) != 0)
+				if (adds)
 				{
 					if (selected == m_selection.end())
 						m_selection.push_back(*on);
@@ -545,8 +558,6 @@ namespace gnubase::ui
 					m_edge = Edge::End;
 				show();
 			}
-			// ponytail: one chord or scale event at a time; with Ctrl several, once a drag moves them all.
-			select(*on);
 			// Auditioning (reference manual pp. 1329-1330): the event plays while the button is down.
 			if (m_audition && (m_kind == LaneKind::Chord || m_kind == LaneKind::Scale))
 			{
@@ -611,8 +622,8 @@ namespace gnubase::ui
 		const Event* found = find(id);
 		if (std::abs(dx) >= g_dragStart && found != nullptr)
 		{
-			// A drag of one of the arranger events selected moves them all; an edge resizes the one.
-			const bool group = m_kind == LaneKind::Arranger && m_edge == Edge::None && m_selection.size() > 1 &&
+			// A drag of one of the events selected moves them all; an edge resizes the one.
+			const bool group = m_kind != LaneKind::Transpose && m_edge == Edge::None && m_selection.size() > 1 &&
 				std::find(m_selection.begin(), m_selection.end(), id) != m_selection.end();
 			Moved moved{id, 0.0, 0.0, found->start, found->end, true, false, group};
 			const double start = seconds(found->start);
@@ -689,7 +700,15 @@ namespace gnubase::ui
 		const std::optional<std::pair<uint64_t, float>> drag = std::exchange(m_drag, std::nullopt);
 		if (!drag)
 			return;
+		// A drag isn't the first click of a double click: a press on the event soon after it drags it again.
+		const std::optional<std::pair<uint64_t, double>> click = std::exchange(m_lastPress, std::nullopt);
 		if (m_kind == LaneKind::Arranger && m_edge == Edge::None && dropOutside(event, drag->first))
+		{
+			m_moved.reset();
+			place();
+			return;
+		}
+		if (m_kind == LaneKind::Chord && dropOnTrack(event, drag->first))
 		{
 			m_moved.reset();
 			place();
@@ -698,7 +717,10 @@ namespace gnubase::ui
 		const double dx = (mouseX - drag->second) / ratio;
 		const Event* moved = find(drag->first);
 		if (!moveTo(drag->first, dx) || !m_moved || moved == nullptr)
+		{
+			m_lastPress = click;
 			return;
+		}
 		m_moved->dragging = false;
 		const Event& found = *moved;
 		const auto answered = [this, id = found.id](const engine::Result& result)
@@ -716,7 +738,10 @@ namespace gnubase::ui
 		{
 			// All selected by as much in the track's time base, in one undo step, none before the project start. The
 			// one dragged comes last, so that what the drag shows ends once all have moved.
-			int64_t by = position(seconds(found.start) + m_moved->shift) - found.position;
+			int64_t by =
+				(m_kind == LaneKind::Arranger ? position(seconds(found.start) + m_moved->shift)
+											  : nearestBar(seconds(found.start) + (dx * m_display.view().scale))) -
+				found.position;
 			for (const uint64_t id : m_selection)
 				if (const Event* each = find(id))
 					by = std::max(by, -each->position);
@@ -724,6 +749,15 @@ namespace gnubase::ui
 			{
 				m_moved.reset();
 				place();
+				return;
+			}
+			if (m_kind != LaneKind::Arranger)
+			{
+				Json events = Json::array();
+				for (const uint64_t id : m_selection)
+					if (const Event* each = find(id))
+						events.push_back({{"event", id}, {"position", each->position + by}});
+				send(command(".set"), {{"events", std::move(events)}}, answered);
 				return;
 			}
 			Json commands = Json::array();
@@ -753,6 +787,27 @@ namespace gnubase::ui
 					{{{"event", found.id},
 						{"position", nearestBar(seconds(found.start) + (dx * m_display.view().scale))}}}}},
 				answered);
+	}
+
+	bool GlobalEventLane::dropOnTrack(const Rml::Event& event, uint64_t dragged)
+	{
+		const auto target =
+			m_display.trackAt(event.GetParameter<float>("mouse_x", 0.0F), event.GetParameter<float>("mouse_y", 0.0F));
+		const Json& project = m_display.project();
+		if (!target || !project.is_object())
+			return false;
+		const Json& tracks = project.at("tracks");
+		if (std::none_of(tracks.begin(), tracks.end(),
+				[&target](const Json& track)
+				{
+					return track.at("id") == target->first &&
+						(track.at("type") == "midi" || track.at("type") == "instrument");
+				}))
+			return false;
+		const bool selected = std::find(m_selection.begin(), m_selection.end(), dragged) != m_selection.end();
+		send("chord.toMidi",
+			{{"track", target->first}, {"events", selected ? m_selection : std::vector<uint64_t>{dragged}}});
+		return true;
 	}
 
 	bool GlobalEventLane::dropOutside(Rml::Event& event, uint64_t dragged)

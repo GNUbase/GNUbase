@@ -167,6 +167,9 @@ namespace gnubase::ui
 			R"(<select control="followVoice" data-i18n-title="inspector.singleVoice"/></div>)"
 			R"(<div class="inspector-row" row="followVoicings"><span class="inspector-label" data-i18n="chordTrack.voicings"/>)"
 			R"(<select control="followVoicings" data-i18n-title="inspector.thisTrackVoicings"/></div>)"
+			R"(<div class="inspector-row" row="followStartVoicing"><span class="inspector-label" data-i18n="inspector.start"/>)"
+			R"(<valuefield control="followStartVoicing" min="-12" max="12" default="0" step="1" decimals="0")"
+			R"( data-i18n-title="inspector.startVoicing"/></div>)"
 			R"(<div class="inspector-row" row="followMaster"><span class="inspector-label" data-i18n="inspector.master"/>)"
 			R"(<select control="followMaster" data-i18n-title="inspector.voicingMasterTrack"/></div>)"
 			R"(<div class="inspector-row" row="liveInput"><span class="inspector-label" data-i18n="inspector.liveInput"/>)"
@@ -2353,6 +2356,9 @@ namespace gnubase::ui
 			available("[row=followMaster]", mode == "singleVoice");
 			available("[row=liveInput]", noteTrack);
 			available("[row=followVoicings]", mode == "voicings" || mode == "singleVoice");
+			available("[row=followStartVoicing]", mode == "voicings");
+			if (Rml::Element* field = element("valuefield[control=followStartVoicing]"))
+				field->SetAttribute("value", std::to_string(follow.value("startVoicing", 0)));
 		}
 		// The chord track's settings.
 		available("[section=chordTrack]", type == "chord");
@@ -4708,6 +4714,14 @@ namespace gnubase::ui
 			else
 				parameters[name == "followVoice" ? "voice" : "voicings"] = value;
 			m_binding.send("chord.follow", parameters, whenRefused());
+			return;
+		}
+		if (name == "followStartVoicing")
+		{
+			m_binding.send("chord.follow",
+				{{"track", m_track},
+					{"startVoicing", static_cast<int>(std::lround(event.GetParameter<float>("value", 0.0F)))}},
+				whenRefused());
 			return;
 		}
 		// The chord track's settings (chord.setTrack).

@@ -164,6 +164,7 @@ chord track's music theory ([chord-track.md](chord-track.md)).
   keys one after another (p. 1389), and `modifyAllVoicings`, `modifyAllTensions` and `transposeAllPads` the next
   aftertouch, pitch bend or controller as what moves all pads (p. 1387; the audio thread reports it as
   `PadEvent::Kind::ControlInput`). While it listens (`midi.padListen`), no remote key triggers a pad.
+  The chord editor's MIDI input is `chordPads.listen` too, with `chordEvent` ([chord-track.md](chord-track.md)).
   `chordPads.listening` and `chordPads.get` `listening` say what it listens for. A project made or loaded ends it, and
   starts the held pads, the pad triggered last and the controls' steps again.
 - **Step input** (p. 1369): with `stepInput`, `chordPads.step` puts a pad's chord on the chord track at the start of

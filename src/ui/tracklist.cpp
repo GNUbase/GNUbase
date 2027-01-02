@@ -360,6 +360,9 @@ namespace gnubase::ui
 			// ASIO Latency Compensation (reference manual p. 193): disabled where it does not apply.
 			if (control == "latencyCompensation")
 				return true;
+			// Show Lanes (reference manual p. 226).
+			if (control == "showLanes")
+				return type == "audio" || type == "instrument" || type == "midi";
 			// Switch Time Base (reference manual pp. 179-180, 229) and Lock (pp. 171-180).
 			if (control == "timeBase" || control == "lock")
 				return type == "audio" || type == "instrument" || type == "midi" || type == "group" || type == "effect";
@@ -429,6 +432,8 @@ namespace gnubase::ui
 				return strings.text("trackControls.control.editInPlace");
 			if (control == "latencyCompensation")
 				return strings.text("trackControls.control.latencyCompensation");
+			if (control == "showLanes")
+				return strings.text("trackControls.control.showLanes");
 			if (control == "editInstrument")
 				return strings.text("trackControls.control.editInstrument");
 			throw std::out_of_range("no track control " + control);
@@ -570,7 +575,8 @@ namespace gnubase::ui
 				{"channelConfiguration", {"2", false}},
 				{"editInPlace", {R"(<svg class="icon" src="../icons/tool-draw.svg"/>)", false}},
 				{"editInstrument", {R"(<svg class="icon" src="../icons/track-instrument.svg"/>)", false}},
-				{"latencyCompensation", {"", true}}};
+				{"latencyCompensation", {"", true}},
+				{"showLanes", {R"(<svg class="icon" src="../icons/track-lanes.svg"/>)", false}}};
 			const Look& look = looks.at(control);
 			const std::string title = encode(controlTitle(strings, control));
 			const std::string content = look.letter ? encode(controlShort(strings, control)) : look.content;
@@ -598,6 +604,12 @@ namespace gnubase::ui
 		{
 			if (element.IsClassSet(name) != set)
 				element.SetClass(name, set);
+		}
+
+		// The Solo of a lane's header among a track's switches (PendingClick).
+		std::string laneSolo(int lane)
+		{
+			return "laneSolo" + std::to_string(lane);
 		}
 
 		void setDisabled(Rml::Element& element, bool disabled)
@@ -977,17 +989,14 @@ namespace gnubase::ui
 			return tracks;
 		};
 		for (const auto& [action, command] : {std::pair{"track.cleanUpLanesSelected", "track.cleanUpLanes"},
-				 std::pair{"track.createFromLanesSelected", "track.fromLanes"}})
+				 std::pair{"track.createFromLanesSelected", "track.fromLanes"},
+				 std::pair{"trackVersions.toLanes", "trackVersion.toLanes"}})
 			m_actions[action] = [this, withLanes, command = std::string(command)]
 			{
 				if (const std::vector<uint64_t> tracks = withLanes(); !tracks.empty())
-					m_binding.send(command, {{"tracks", tracks}},
-						[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
-						{
-							if (!alive.expired() && !result.ok())
-								m_display.showRefusal(result.error);
-						});
+					m_binding.send(command, {{"tracks", tracks}}, refusal());
 			};
+		m_actions["trackVersions.fromLanes"] = [this] { createVersionsFromLanes(); };
 		m_actions["track.toggleLanesSelected"] = [this, withLanes]
 		{
 			const std::vector<uint64_t> tracks = withLanes();
@@ -1307,6 +1316,8 @@ namespace gnubase::ui
 		const auto filter = [this](const Json& visibility)
 		{
 			m_filtered = visibility.at("hidden").get<std::set<uint64_t>>();
+			// The track type filter (reference manual p. 68): the tracks of the types it hides leave the list too.
+			m_filteredTypes = visibility.at("hiddenTypes").get<std::set<std::string>>();
 			hide();
 		};
 		const auto readVisibility = [this, filter]
@@ -1397,14 +1408,17 @@ namespace gnubase::ui
 			{
 				select({});
 				m_selectedLanes.clear();
+				m_selectedHeaders.clear();
 				m_automationCopied = false; // the engine's automation clipboard is empty again
 				m_pendingClicks.clear(); // the old project's tracks' clicks, whose ids the new one's may have (#1852)
 				m_writing.clear();       // and the lanes its write passes ran on
 				m_writingDeltas.clear();
 				// A height drag under way was the old project's: its release sends nothing to the new one.
-				if (m_drag == Drag::Height)
+				if (m_drag == Drag::Height || m_drag == Drag::LanePressed || m_drag == Drag::LaneMove ||
+					m_drag == Drag::LaneHeight)
 					m_drag = Drag::None;
 				m_dragTracks.clear();
+				m_sizedLanes.clear();
 				// Remove Tracks' question, the chord dialogs and the render and freeze dialogs are for the old
 				// project's tracks, events or parts: OK would act on whatever has those ids in the new one (#1586).
 				for (const Rml::ObserverPtr<Rml::Element>* open : {&m_removeDialog, &m_chordDialog, &m_renderDialog})
@@ -1665,6 +1679,15 @@ namespace gnubase::ui
 				heights[track] = height;
 		}
 		m_display.setOwnTrackHeights(std::move(heights));
+		// The lanes' as the engine has them, but for those that a drag under way sizes.
+		EventDisplay::LaneHeights laneHeights;
+		for (const Json& item : layout.value("laneHeights", Json::array()))
+			laneHeights[{item.at("track").get<uint64_t>(), item.at("lane").get<int>()}] =
+				item.at("height").get<double>();
+		m_laneHeights = laneHeights;
+		for (const Lane& lane : m_sizedLanes)
+			laneHeights[lane] = m_display.laneHeight(lane.first, lane.second);
+		m_display.setOwnLaneHeights(std::move(laneHeights));
 		// While changes of the list's own are on their way, this is from before the last of them, which replaces it in
 		// the engine too (#3191), or is that change itself.
 		const auto folded = layout.at("folded").get<std::set<uint64_t>>();
@@ -1888,7 +1911,8 @@ namespace gnubase::ui
 						  R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button>)"
 						  R"(<div class="automation-rows"/>)"
 						: "") +
-				"</listitem>";
+				// The headers of the lanes (reference manual p. 227), which are rows of their own as those are.
+				(versions ? R"(<div class="automation-rows lane-rows"/>)" : "") + "</listitem>";
 		}
 		finishRename(false);
 		const auto selected = m_view->GetAttribute<Rml::String>("value", "");
@@ -2339,6 +2363,8 @@ namespace gnubase::ui
 					on = !lanes.empty() && std::all_of(lanes.begin(), lanes.end(), [](bool read) { return read; });
 				else if (name == "trim")
 					on = track.value("trimAutomation", false);
+				else if (name == "showLanes")
+					on = m_display.lanesShown(row.id);
 				else if (name == "editInPlace")
 					on = m_display.inPlaceTracks().count(row.id) != 0;
 				else
@@ -2596,10 +2622,11 @@ namespace gnubase::ui
 	void TrackList::hide()
 	{
 		std::set<uint64_t> hidden;
-		std::set<uint64_t> filtered; // by the track visibility, with the tracks in hidden folders
+		std::set<uint64_t> filtered; // by the track visibility and the track type filter, with the tracks in folders
 		for (const Row& row : m_tracks)
 		{
-			if (m_filtered.count(row.id) != 0 || filtered.count(row.parent) != 0)
+			if (m_filtered.count(row.id) != 0 || m_filteredTypes.count(row.type) != 0 ||
+				filtered.count(row.parent) != 0)
 				filtered.insert(row.id);
 			if (filtered.count(row.id) != 0 ||
 				(row.parent != 0 && (folded(row.parent) || hidden.count(row.parent) != 0)))
@@ -2638,6 +2665,7 @@ namespace gnubase::ui
 			// The row reaches down over its lanes (#99) and automation tracks' lanes (#121).
 			const size_t end = rowEnd(lane);
 			element->SetProperty(Rml::PropertyId::Height, dp(tops[end] - tops[lane]));
+			showLaneRows(*element, lane, end);
 			showAutomationRows(*element, lane, end);
 			if (Rml::Element* meter = element->QuerySelector(".track-meter"))
 			{
@@ -2667,6 +2695,49 @@ namespace gnubase::ui
 		return end;
 	}
 
+	void TrackList::showLaneRows(Rml::Element& row, size_t lane, size_t end)
+	{
+		Rml::Element* rows = row.QuerySelector(".lane-rows");
+		if (rows == nullptr)
+			return;
+		const std::vector<double>& tops = m_display.laneTops();
+		const std::vector<int>& takes = m_display.laneTakes();
+		const uint64_t track = m_display.laneTracks()[lane];
+		if (Rml::Element* button = row.QuerySelector("button[control=showLanes]"))
+			setClass(*button, "checked", m_display.lanesShown(track));
+		size_t last = lane + 1; // past the last lane, where the automation tracks start
+		std::string rml;
+		for (; last < end && takes[last] >= 0; ++last)
+			rml += R"(<div class="automation-row lane-row" keepselection="" take=")" + std::to_string(takes[last]) +
+				R"("><span class="lane-name">)" +
+				Rml::StringUtilities::EncodeRml(
+					m_strings.text("trackList.lane", {{"number", std::to_string(takes[last] + 1)}})) +
+				R"(</span><button class="toggle solo lane-solo" keepselection="" data-i18n-help="help.trackList.laneSolo")"
+				R"( data-i18n-title="trackList.laneSolo" data-i18n="trackControls.soloShort">S</button></div>)";
+		rows->SetProperty(Rml::PropertyId::Top, dp(tops[lane + 1] - tops[lane]));
+		rows->SetProperty(Rml::PropertyId::Height, dp(tops[last] - tops[lane + 1]));
+		if (rows->GetAttribute<Rml::String>("rows", "") != rml)
+		{
+			rows->SetAttribute("rows", rml);
+			rows->SetInnerRML(rml);
+			localize(*rows, m_strings);
+		}
+		const Json& json = m_display.project().at("tracks").at(m_index.at(track));
+		const std::vector<int> solo = json.value("soloLanes", std::vector<int>());
+		for (int i = 0; i < rows->GetNumChildren(); ++i)
+		{
+			Rml::Element* element = rows->GetChild(i);
+			const size_t at = lane + 1 + static_cast<size_t>(i);
+			element->SetProperty(Rml::PropertyId::Height, dp(tops[at + 1] - tops[at]));
+			const PendingClick* pending = pendingClick(track, laneSolo(takes[at])); // #1852
+			const bool on =
+				pending != nullptr ? pending->checked : std::find(solo.begin(), solo.end(), takes[at]) != solo.end();
+			if (Rml::Element* button = element->QuerySelector(".lane-solo"))
+				setClass(*button, "checked", on);
+			setClass(*element, "selected", m_selectedHeaders.count({track, takes[at]}) != 0);
+		}
+	}
+
 	const Json* TrackList::laneOf(uint64_t lane) const
 	{
 		const Json& project = m_display.project();
@@ -2691,7 +2762,7 @@ namespace gnubase::ui
 	void TrackList::showAutomationRows(Rml::Element& row, size_t lane, size_t end)
 	{
 		Rml::Element* toggle = row.QuerySelector(".automation-toggle");
-		Rml::Element* rows = row.QuerySelector(".automation-rows");
+		Rml::Element* rows = row.QuerySelector(".automation-rows"); // before .lane-rows
 		if (toggle == nullptr || rows == nullptr)
 			return;
 		const std::vector<double>& tops = m_display.laneTops();
@@ -3182,6 +3253,28 @@ namespace gnubase::ui
 				}
 				return;
 			}
+			if (Rml::Element* button = closest(target, "lane-solo"))
+			{
+				const Row* row = rowOf(button);
+				if (row == nullptr)
+					return;
+				// The lanes whose buttons show Solo, as this click leaves them.
+				const int take = button->GetParentNode()->GetAttribute<int>("take", 0);
+				const bool on = !button->IsClassSet("checked");
+				Json lanes = Json::array();
+				const Rml::Element* rows = button->GetParentNode()->GetParentNode();
+				for (int i = 0; i < rows->GetNumChildren(); ++i)
+				{
+					Rml::Element* lane = rows->GetChild(i);
+					const int each = lane->GetAttribute<int>("take", 0);
+					const Rml::Element* solo = lane->QuerySelector(".lane-solo");
+					if (each == take ? on : solo != nullptr && solo->IsClassSet("checked"))
+						lanes.push_back(each);
+				}
+				m_binding.send("track.set", {{"track", row->id}, {"soloLanes", std::move(lanes)}},
+					showClick(*button, row->id, laneSolo(take), on));
+				return;
+			}
 			if (Rml::Element* button = closest(target, "automation-append"))
 			{
 				// The new automation track can show at once, which builds the rows again and so deletes the button:
@@ -3414,6 +3507,11 @@ namespace gnubase::ui
 		{
 			// Checked once the editor opens (showInPlace): a view of the engine's, which no project read follows.
 			m_binding.send("editor.inPlace", {{"tracks", {row.id}}});
+			return;
+		}
+		if (name == "showLanes")
+		{
+			m_display.showLanes(row.id, !m_display.lanesShown(row.id)); // checked with the lanes (showLaneRows)
 			return;
 		}
 		if (name == "timeFormat" || name == "timeOffset" || name == "chordAudition" || name == "arrangerChain" ||
@@ -4485,7 +4583,176 @@ namespace gnubase::ui
 		Rml::ElementList rows;
 		m_view->QuerySelectorAll(rows, ".automation-row");
 		for (Rml::Element* row : rows)
-			setClass(*row, "selected", m_selectedLanes.count(laneAt(row)) != 0);
+		{
+			const std::optional<Lane> lane = headerAt(row);
+			setClass(
+				*row, "selected", lane ? m_selectedHeaders.count(*lane) != 0 : m_selectedLanes.count(laneAt(row)) != 0);
+		}
+	}
+
+	std::optional<TrackList::Lane> TrackList::headerAt(Rml::Element* element) const
+	{
+		const Row* row = rowOf(element);
+		for (; row != nullptr && element != nullptr && element != m_view; element = element->GetParentNode())
+			if (element->IsClassSet("lane-row"))
+				return Lane{row->id, element->GetAttribute<int>("take", 0)};
+		return std::nullopt;
+	}
+
+	std::vector<int> TrackList::selectedLanesOf(uint64_t track) const
+	{
+		std::vector<int> lanes;
+		for (size_t lane = 0; lane < m_display.laneTracks().size(); ++lane)
+			if (const int take = m_display.laneTakes()[lane];
+				take >= 0 && m_display.laneTracks()[lane] == track && m_selectedHeaders.count({track, take}) != 0)
+				lanes.push_back(take);
+		return lanes;
+	}
+
+	void TrackList::headerDown(Rml::Event& event, const Lane& lane)
+	{
+		const int button = event.GetParameter<int>("button", 0);
+		for (const Rml::Element* part = event.GetTargetElement(); part != nullptr && !part->IsClassSet("lane-row");
+			part = part->GetParentNode())
+			if (part->GetTagName() == "button")
+				return; // Solo
+		const bool control = held(event, "ctrl_key") || held(event, "meta_key");
+		const auto y = event.GetParameter<float>("mouse_y", 0.0F);
+		const bool edge = button == 0 && heightEdge(event.GetTargetElement(), y) != nullptr;
+		// Its track is selected with it, as the menus work on the selected tracks; with Ctrl or Shift beside others.
+		std::vector<uint64_t> tracks = selectedRows();
+		const bool selected = std::find(tracks.begin(), tracks.end(), lane.first) != tracks.end();
+		const bool chosen = m_selectedHeaders.count(lane) != 0;
+		if (!edge && button == 0 && (control || held(event, "shift_key")))
+		{
+			if (chosen)
+				m_selectedHeaders.erase(lane);
+			else
+				m_selectedHeaders.insert(lane);
+			if (!selected)
+			{
+				tracks.push_back(lane.first);
+				select(tracks);
+			}
+		}
+		else if (!edge && !chosen) // a press on one of several keeps them, to move them or for the context menu
+		{
+			m_selectedHeaders = {lane};
+			if (!selected)
+				select({lane.first});
+		}
+		showLaneSelection();
+		if (button != 0)
+			return;
+		deselectLanes(); // the automation tracks
+		m_drag = edge ? Drag::LaneHeight : Drag::LanePressed;
+		m_dragY = y;
+		m_dragTrack = lane.first;
+		m_dragHeader = lane.second;
+		m_dragHeight = m_display.laneHeight(lane.first, lane.second);
+		m_dragAll = control;
+		m_laneHeights = m_display.ownLaneHeights();
+		m_sizedLanes.clear();
+	}
+
+	void TrackList::headerMove(double dy, float y)
+	{
+		const std::vector<uint64_t>& tracks = m_display.laneTracks();
+		const std::vector<int>& takes = m_display.laneTakes();
+		const std::vector<double>& tops = m_display.laneTops();
+		if (m_drag == Drag::LaneHeight)
+		{
+			if (dy == 0.0 && m_sizedLanes.empty())
+				return;
+			// With Ctrl every lane of the track, as Ctrl on a track sizes every track.
+			EventDisplay::LaneHeights heights = m_display.ownLaneHeights();
+			for (size_t lane = 0; lane < tracks.size(); ++lane)
+				if (tracks[lane] == m_dragTrack && (m_dragAll ? takes[lane] >= 0 : takes[lane] == m_dragHeader))
+				{
+					heights[{m_dragTrack, takes[lane]}] = m_dragHeight + (dy / m_display.view().trackZoom);
+					m_sizedLanes.insert({m_dragTrack, takes[lane]});
+				}
+			m_display.setOwnLaneHeights(std::move(heights));
+			return;
+		}
+		if (m_drag == Drag::LanePressed && std::abs(dy) < g_dragThreshold)
+			return;
+		m_drag = Drag::LaneMove;
+		// Before the first lane of the track whose middle is below the mouse, or below the last one.
+		const double at = ((y - m_rows->GetAbsoluteTop()) / dpRatio()) + m_display.view().top;
+		double top = 0.0;
+		for (size_t lane = 0; lane < tracks.size(); ++lane)
+			if (tracks[lane] == m_dragTrack && takes[lane] >= 0)
+			{
+				const bool before = at < (tops[lane] + tops[lane + 1]) / 2.0;
+				m_dropLane = before ? takes[lane] : takes[lane] + 1;
+				top = before ? tops[lane] : tops[lane + 1];
+				if (before)
+					break;
+			}
+		m_dropLine->SetProperty(Rml::PropertyId::Top, dp(top - m_display.view().top));
+		setClass(*m_dropLine, "shown", true);
+	}
+
+	void TrackList::moveLanes()
+	{
+		std::vector<int> lanes = selectedLanesOf(m_dragTrack);
+		if (std::find(lanes.begin(), lanes.end(), m_dragHeader) == lanes.end())
+			lanes = {m_dragHeader};
+		const int first = m_dropLane -
+			static_cast<int>(std::count_if(lanes.begin(), lanes.end(), [this](int lane) { return lane < m_dropLane; }));
+		m_binding.send("track.moveLanes", {{"track", m_dragTrack}, {"lanes", lanes}, {"before", m_dropLane}},
+			[this, track = m_dragTrack, first, count = static_cast<int>(lanes.size()), refused = refusal(),
+				alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				refused(result);
+				if (alive.expired() || !result.ok())
+					return;
+				// The lanes stay selected where they are now.
+				m_selectedHeaders.clear();
+				for (int lane = first; lane < first + count; ++lane)
+					m_selectedHeaders.insert({track, lane});
+				showLaneSelection();
+			});
+	}
+
+	void TrackList::endLaneHeightDrag()
+	{
+		// As endHeightDrag: only what the drag changed from what the engine has.
+		Json heights = Json::array();
+		for (const Lane& lane : m_sizedLanes)
+		{
+			const auto before = m_laneHeights.find(lane);
+			const double height = m_display.laneHeight(lane.first, lane.second);
+			if (m_index.count(lane.first) != 0 &&
+				height != (before == m_laneHeights.end() ? m_display.ownHeight(lane.first) : before->second))
+				heights.push_back({{"track", lane.first}, {"lane", lane.second}, {"height", height}});
+		}
+		m_sizedLanes.clear();
+		if (!heights.empty())
+			setLayout({{"laneHeights", std::move(heights)}});
+	}
+
+	void TrackList::createVersionsFromLanes()
+	{
+		const std::vector<uint64_t> tracks = versioned();
+		if (tracks.empty())
+			return;
+		// The selected lanes of a track, or all of a track without any (reference manual p. 237).
+		Json lanes = Json::array();
+		for (const uint64_t track : tracks)
+			for (const int lane : selectedLanesOf(track))
+				lanes.push_back({{"track", track}, {"lane", lane}});
+		m_binding.send("trackVersion.fromLanes", {{"tracks", tracks}, {"lanes", std::move(lanes)}}, refusal());
+	}
+
+	std::function<void(const engine::Result&)> TrackList::refusal()
+	{
+		return [this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+		{
+			if (!alive.expired() && !result.ok())
+				m_display.showRefusal(result.error);
+		};
 	}
 
 	void TrackList::addTrack()
@@ -4586,6 +4853,11 @@ namespace gnubase::ui
 			m_drag = Drag::None;
 			endHeightDrag();
 		}
+		if (m_drag == Drag::LaneHeight && event.GetParameter<int>("button", 0) == 0)
+		{
+			m_drag = Drag::None;
+			endLaneHeightDrag();
+		}
 		Rml::Element* target = event.GetTargetElement();
 		m_soloHold.pressed(target);
 		const Row* row = rowOf(target);
@@ -4595,6 +4867,13 @@ namespace gnubase::ui
 		// play a pitch, zoom or open a lane's menu, not the row's to select, move or size.
 		if (onInPlacePart(target))
 			return;
+		if (const std::optional<Lane> lane = headerAt(target))
+		{
+			headerDown(event, *lane);
+			return;
+		}
+		if (event.GetParameter<int>("button", 0) == 0)
+			m_selectedHeaders.clear();
 		selectLane(event, laneAt(target));
 		// A right click on a track that isn't selected selects it, for the context menu.
 		const std::vector<uint64_t> tracks = selectedRows();
@@ -4685,6 +4964,19 @@ namespace gnubase::ui
 				m_display.setAutomationHeight(m_dragLane, m_dragHeight + (dy / m_display.view().trackZoom));
 			return;
 		}
+		if (m_drag == Drag::LanePressed || m_drag == Drag::LaneMove || m_drag == Drag::LaneHeight)
+		{
+			// Until the button goes up, also in another window (as a track's, below).
+			if (m_root->IsPseudoClassSet("active"))
+			{
+				headerMove(dy, y);
+				return;
+			}
+			setClass(*m_dropLine, "shown", false);
+			if (std::exchange(m_drag, Drag::None) == Drag::LaneHeight)
+				endLaneHeightDrag();
+			return;
+		}
 		if (m_drag == Drag::Height)
 		{
 			// The list learns that the button went up, e.g. in another window where no mouseup reaches it, from RmlUi
@@ -4755,7 +5047,7 @@ namespace gnubase::ui
 		setClass(*m_dropLine, "shown", true);
 	}
 
-	void TrackList::mouseUp(Rml::Event& /*event*/)
+	void TrackList::mouseUp(Rml::Event& event)
 	{
 		const Drag drag = std::exchange(m_drag, Drag::None);
 		if (alive())
@@ -4764,6 +5056,16 @@ namespace gnubase::ui
 			move(m_dropParent, m_dropBefore);
 		if (drag == Drag::Height)
 			endHeightDrag();
+		if (drag == Drag::LaneHeight)
+			endLaneHeightDrag();
+		if (drag == Drag::LanePressed && alive() && !held(event, "ctrl_key") && !held(event, "meta_key") &&
+			!held(event, "shift_key")) // a click on one of several selected lanes selects it alone
+		{
+			m_selectedHeaders = {{m_dragTrack, m_dragHeader}};
+			showLaneSelection();
+		}
+		if (drag == Drag::LaneMove)
+			moveLanes();
 	}
 
 	void TrackList::endHeightDrag()

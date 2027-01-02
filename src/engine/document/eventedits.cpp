@@ -1658,10 +1658,142 @@ namespace gnubase::engine
 			return {{"events", idsOf(copies)}};
 		}
 
+		bool contains(const std::vector<ObjectId>& tracks, ObjectId track)
+		{
+			return std::find(tracks.begin(), tracks.end(), track) != tracks.end();
+		}
+
+		// The events and parts on the tracks: the unlocked ones, or with locked all.
+		std::vector<Item> itemsOn(
+			Project& project, const std::vector<ObjectId>& tracks, bool locked, bool videos = true)
+		{
+			std::vector<Item> items;
+			for (auto& [id, event] : project.audioEvents)
+				if (contains(tracks, event.track) && (locked || !isLocked(project, event)) && event.part == 0)
+					items.push_back(audioItem(event));
+			for (auto& [id, part] : project.audioParts)
+				if (contains(tracks, part.track) && (locked || !isLocked(project, part)))
+					items.push_back(audioPartItem(part));
+			for (auto& [id, part] : project.midiParts)
+				if (contains(tracks, part.track) && (locked || !isLocked(project, part)))
+					items.push_back({nullptr, &part});
+			if (videos)
+				for (auto& [id, event] : project.videoEvents)
+					if (contains(tracks, event.track) && (locked || !isLocked(project, event)))
+						items.push_back(videoItem(event));
+			return items;
+		}
+
+		// The edges of the takes that one split cut lie at most this many samples apart, by the rounding of clips at
+		// other sample rates.
+		constexpr time::Samples g_cutRounding = 3;
+
+		// An edge that event.resize moves, by the command's shift or to a place.
+		struct MovedEdge
+		{
+			Item item;
+			bool start = false;
+			std::optional<time::Position> to;
+		};
+
+		// The edges that the comp tool moves with the named takes' (event.resize with takes, reference manual p. 229):
+		// those of every take on the track that starts and ends with one, whatever its lane, and across a split the
+		// facing ones of the takes beside them. They stop at the next take, and those across a split a sample before
+		// they would be gone, so that no takes come to overlap.
+		std::vector<MovedEdge> takeEdges(
+			Project& project, const std::vector<Item>& named, bool start, const Shift& shift)
+		{
+			const auto near = [](time::Samples a, time::Samples b) { return std::abs(a - b) <= g_cutRounding; };
+			const auto edge = [&project](const Item& item, bool first)
+			{ return first ? item.position() : endOf(project, item); };
+			std::vector<MovedEdge> edges;
+			std::set<ObjectId> moved;
+			for (const Item& take : named)
+			{
+				require(
+					take.audio == nullptr || take.audio->part == 0, "an audio event in a part is no take of its track");
+				if (moved.count(take.id()) != 0)
+					continue;
+				const time::Samples from = samples(project, take.position());
+				const time::Samples until = samples(project, endOf(project, take));
+				const time::Samples at = start ? from : until;
+				// The nearest that the edge may go to on either side, and where that is exactly.
+				std::pair<time::Samples, time::Position> low{0, {time::TimeBase::Linear, 0}};
+				std::pair<time::Samples, time::Position> high{std::numeric_limits<time::Samples>::max(), {}};
+				const auto limit = [&low, &high](bool above, time::Samples to, const time::Position& exact)
+				{
+					if (above ? to < high.first : to > low.first)
+						(above ? high : low) = {to, exact};
+				};
+				const auto limitAt = [&limit](bool above, time::Samples to)
+				{ limit(above, to, {time::TimeBase::Linear, to}); };
+				limitAt(start, start ? until - 1 : from + 1);
+				std::vector<MovedEdge> together;
+				for (const Item& other : itemsOn(project, {take.track()}, true))
+				{
+					const time::Samples first = samples(project, other.position());
+					const time::Samples last = samples(project, endOf(project, other));
+					const bool locked = other.locked(project);
+					if (near(first, from) && near(last, until))
+					{
+						if (!locked)
+							together.push_back({other, start, std::nullopt});
+					}
+					else if (near(start ? last : first, at) && !locked)
+					{
+						together.push_back({other, !start, std::nullopt});
+						limitAt(!start, start ? first + 1 : last - 1);
+					}
+					else if (start ? last <= at + g_cutRounding : first >= at - g_cutRounding)
+					{
+						limit(!start, start ? last : first, edge(other, !start));
+					}
+				}
+				time::Position to = shifted(project, edge(take, start), shift, false, !start);
+				if (samples(project, to) <= low.first)
+					to = low.second;
+				else if (samples(project, to) >= high.first)
+					to = high.second;
+				for (MovedEdge& each : together)
+				{
+					if (!moved.insert(each.item.id()).second)
+						continue;
+					each.to = to;
+					edges.push_back(each);
+				}
+			}
+			return edges;
+		}
+
+		// The audio takes that go on in each other in their clip across the splits that the edges move (takeEdges):
+		// each one after a split with the one before it, on its own lane if there is one.
+		std::vector<std::pair<AudioEvent*, AudioEvent*>> joinedAt(const std::vector<MovedEdge>& edges)
+		{
+			std::vector<std::pair<AudioEvent*, AudioEvent*>> joined;
+			for (const MovedEdge& right : edges)
+			{
+				AudioEvent* after = right.item.audio;
+				if (!right.start || !right.to.has_value() || after == nullptr)
+					continue;
+				AudioEvent* found = nullptr;
+				for (const MovedEdge& left : edges)
+				{
+					AudioEvent* before = left.item.audio;
+					if (!left.start && left.to == right.to && before != nullptr && before->clip == after->clip &&
+						before->offset + before->length == after->offset &&
+						(found == nullptr || before->lane == after->lane))
+						found = before;
+				}
+				if (found != nullptr)
+					joined.emplace_back(found, after);
+			}
+			return joined;
+		}
+
 		Json resizeEvents(Project& project, CommandContext& context)
 		{
 			const Json& parameters = context.parameters();
-			const std::vector<Item> items = itemsFrom(project, parameters, true);
+			std::vector<Item> items = itemsFrom(project, parameters, true);
 			const Shift shift = shiftFrom(parameters);
 			const bool start = parameters.at("edge").get<std::string>() == "start";
 			const std::string mode = parameters.value("mode", std::string("normal"));
@@ -1669,29 +1801,58 @@ namespace gnubase::engine
 			// Normal sizing of audio events cuts the audio at the edge: there it can snap to a zero crossing.
 			const bool zero = parameters.value("zeroCrossing", false) && mode == "normal";
 			const bool timeStretch = mode == "timeStretch";
-			Stretches stretches;
-			for (const Item& item : items)
+			std::vector<MovedEdge> edges;
+			if (parameters.value("takes", false))
 			{
+				require(mode == "normal", "takes are only sized normally");
+				edges = takeEdges(project, items, start, shift);
+				items.clear();
+				for (const MovedEdge& edge : edges)
+					items.push_back(edge.item);
+			}
+			else
+			{
+				for (const Item& item : items)
+					edges.push_back({item, start, std::nullopt});
+			}
+			const std::vector<std::pair<AudioEvent*, AudioEvent*>> joined = joinedAt(edges);
+			Stretches stretches;
+			for (const MovedEdge& edge : edges)
+			{
+				const Item& item = edge.item;
+				const bool atStart = edge.start;
 				require(!timeStretch || item.video == nullptr, "video events can't be time-stretched");
 				require(!timeStretch || item.audio == nullptr ||
 						std::none_of(items.begin(), items.end(), [&item](const Item& other)
 							{ return other.audioPart != nullptr && other.audioPart->id == item.audio->part; }),
 					"event " + std::to_string(item.id()) + " is stretched with its part: name only one of them");
-				time::Position to =
-					shifted(project, start ? item.position() : endOf(project, item), shift, false, !start);
+				time::Position to = edge.to.has_value()
+					? *edge.to
+					: shifted(project, atStart ? item.position() : endOf(project, item), shift, false, !atStart);
 				// The length stays within the longest project too: the other edge at most that far away (#1906).
 				const int64_t longest = longestPosition(project, to.base);
-				const time::Position other = rebased(project, start ? endOf(project, item) : item.position(), to.base);
+				const time::Position other =
+					rebased(project, atStart ? endOf(project, item) : item.position(), to.base);
 				to.value =
-					start ? std::max(to.value, other.value - longest) : std::min(to.value, other.value + longest);
-				if (zero && item.audio != nullptr)
+					atStart ? std::max(to.value, other.value - longest) : std::min(to.value, other.value + longest);
+				if (zero && item.audio != nullptr && !edge.to.has_value())
 					to = {time::TimeBase::Linear, zeroCrossing(project, *item.audio, samples(project, to))};
 				if (timeStretch)
-					setStretched(project, item, to, start, shift, stretches, context);
-				else if (start)
+					setStretched(project, item, to, atStart, shift, stretches, context);
+				else if (atStart)
 					setStart(project, item, to, moveContents);
 				else
 					setEnd(project, item, to, moveContents);
+			}
+			for (const auto& [before, after] : joined)
+			{
+				// Each side rounds to its clip's frames on its own: they meet at the frame where the first one ends, or
+				// the one before the last of the second.
+				const time::Samples last = after->offset + after->length;
+				const time::Samples frame = std::min(before->offset + before->length, last - 1);
+				before->length = frame - before->offset;
+				after->offset = frame;
+				after->length = last - frame;
 			}
 			applyStretches(project, std::move(stretches), context);
 			for (const Item& item : items)
@@ -1721,7 +1882,7 @@ namespace gnubase::engine
 		{
 			Project copy = project;
 			CommandContext inner(context.parameters());
-			edit(copy, inner);
+			const Json edited = edit(copy, inner);                // also takes that it wasn't given
 			syncSharedParts(sharedPartsOf(project), copy, inner); // as ProjectModel does after the edit
 			Json result = {{"audioEvents", Json::array()}, {"audioParts", Json::array()}, {"midiParts", Json::array()},
 				{"videoEvents", Json::array()}};
@@ -1734,8 +1895,9 @@ namespace gnubase::engine
 				json["rootKeyTranspose"] = rootKeyTranspose(copy, event);
 				return json;
 			};
-			for (const Item& item : itemsFrom(copy, context.parameters(), true))
+			for (const Json& id : edited.at("events"))
 			{
+				const Item item = findItem(copy, id.get<ObjectId>());
 				if (item.video != nullptr)
 				{
 					result["videoEvents"].push_back(toJson(*item.video));
@@ -1924,6 +2086,58 @@ namespace gnubase::engine
 			return true;
 		}
 
+		// Makes the first of audio events that continue each other (continuous), in order, play them all. The others
+		// stay.
+		void glueAudio(const Project& project, const std::vector<Item>& items)
+		{
+			const Item& first = items.front();
+			// The glued event plays at the loudest event's volume, and its volume curve is each event's own where
+			// it plays, lowered by its volume's difference to the loudest: no difference is above 0 dB, so none
+			// is cut at the curve's +6 dB.
+			const bool curves = std::any_of(items.begin(), items.end(), [&first](const Item& item)
+				{ return !item.audio->volumeCurve.empty() || item.audio->volume != first.audio->volume; });
+			double loudest = g_minEventVolume;
+			for (const Item& item : items)
+				loudest = std::max(loudest, item.audio->volume);
+			std::vector<VolumePoint> curve;
+			for (const Item& item : items)
+			{
+				const AudioEvent& each = *item.audio;
+				std::vector<VolumePoint> own = cutVolumeCurve(
+					each.volumeCurve.empty() ? std::vector<VolumePoint>{{0, 0.0, 0.0}} : each.volumeCurve, each.offset,
+					each.offset + each.length);
+				for (VolumePoint& point : own)
+					point.volume = std::clamp(point.volume + each.volume - loudest, g_minEventVolume, g_maxEventVolume);
+				curve.insert(curve.end(), own.begin(), own.end());
+			}
+			// Events that continue each other in a clip become one event, with the first one's root key and Global
+			// Transpose: refused for events that follow global transpose differently, as for MIDI parts (#1368).
+			for (size_t i = 1; i < items.size(); ++i)
+				require(items[i].audio->independent == first.audio->independent &&
+						rootKeyTranspose(project, *items[i].audio) == rootKeyTranspose(project, *first.audio),
+					"audio events that follow global transpose differently, by their root key or Global "
+					"Transpose, don't glue");
+			// Nor do events that transpose differently by their own Transpose (#1555).
+			for (size_t i = 1; i < items.size(); ++i)
+				require(items[i].audio->transpose == first.audio->transpose,
+					"audio events that transpose differently by their own Transpose don't glue");
+			// Nor do events of a different phase, which the glued event keeps from the first one: the pieces a
+			// range cut out of one event play with the wrong sign after a glue that mixed them (#2178).
+			for (size_t i = 1; i < items.size(); ++i)
+				require(items[i].audio->invertPhase == first.audio->invertPhase,
+					"audio events whose phase is inverted differently don't glue");
+			for (size_t i = 1; i < items.size(); ++i)
+			{
+				first.audio->length += items[i].audio->length;
+				first.audio->fadeOut = items[i].audio->fadeOut;
+			}
+			if (curves)
+			{
+				first.audio->volume = loudest;
+				first.audio->volumeCurve = std::move(curve);
+			}
+		}
+
 		Json glueEvents(Project& project, CommandContext& context)
 		{
 			std::vector<Item> items = itemsFrom(project, context.parameters(), true);
@@ -1943,52 +2157,7 @@ namespace gnubase::engine
 				return glueIntoPart(project, items, context); // reference manual p. 269
 			if (first.audio != nullptr)
 			{
-				// The glued event plays at the loudest event's volume, and its volume curve is each event's own where
-				// it plays, lowered by its volume's difference to the loudest: no difference is above 0 dB, so none
-				// is cut at the curve's +6 dB.
-				const bool curves = std::any_of(items.begin(), items.end(), [&first](const Item& item)
-					{ return !item.audio->volumeCurve.empty() || item.audio->volume != first.audio->volume; });
-				double loudest = g_minEventVolume;
-				for (const Item& item : items)
-					loudest = std::max(loudest, item.audio->volume);
-				std::vector<VolumePoint> curve;
-				for (const Item& item : items)
-				{
-					const AudioEvent& each = *item.audio;
-					std::vector<VolumePoint> own = cutVolumeCurve(
-						each.volumeCurve.empty() ? std::vector<VolumePoint>{{0, 0.0, 0.0}} : each.volumeCurve,
-						each.offset, each.offset + each.length);
-					for (VolumePoint& point : own)
-						point.volume =
-							std::clamp(point.volume + each.volume - loudest, g_minEventVolume, g_maxEventVolume);
-					curve.insert(curve.end(), own.begin(), own.end());
-				}
-				// Events that continue each other in a clip become one event, with the first one's root key and Global
-				// Transpose: refused for events that follow global transpose differently, as for MIDI parts (#1368).
-				for (size_t i = 1; i < items.size(); ++i)
-					require(items[i].audio->independent == first.audio->independent &&
-							rootKeyTranspose(project, *items[i].audio) == rootKeyTranspose(project, *first.audio),
-						"audio events that follow global transpose differently, by their root key or Global "
-						"Transpose, don't glue");
-				// Nor do events that transpose differently by their own Transpose (#1555).
-				for (size_t i = 1; i < items.size(); ++i)
-					require(items[i].audio->transpose == first.audio->transpose,
-						"audio events that transpose differently by their own Transpose don't glue");
-				// Nor do events of a different phase, which the glued event keeps from the first one: the pieces a
-				// range cut out of one event play with the wrong sign after a glue that mixed them (#2178).
-				for (size_t i = 1; i < items.size(); ++i)
-					require(items[i].audio->invertPhase == first.audio->invertPhase,
-						"audio events whose phase is inverted differently don't glue");
-				for (size_t i = 1; i < items.size(); ++i)
-				{
-					first.audio->length += items[i].audio->length;
-					first.audio->fadeOut = items[i].audio->fadeOut;
-				}
-				if (curves)
-				{
-					first.audio->volume = loudest;
-					first.audio->volumeCurve = std::move(curve);
-				}
+				glueAudio(project, items);
 			}
 			else
 			{
@@ -2576,32 +2745,6 @@ namespace gnubase::engine
 			takeTracks(project, parameters, range);
 			range.splitNotes = parameters.value("splitNotes", false);
 			return range;
-		}
-
-		bool contains(const std::vector<ObjectId>& tracks, ObjectId track)
-		{
-			return std::find(tracks.begin(), tracks.end(), track) != tracks.end();
-		}
-
-		// The events and parts on the tracks: the unlocked ones, or with locked all.
-		std::vector<Item> itemsOn(
-			Project& project, const std::vector<ObjectId>& tracks, bool locked, bool videos = true)
-		{
-			std::vector<Item> items;
-			for (auto& [id, event] : project.audioEvents)
-				if (contains(tracks, event.track) && (locked || !isLocked(project, event)) && event.part == 0)
-					items.push_back(audioItem(event));
-			for (auto& [id, part] : project.audioParts)
-				if (contains(tracks, part.track) && (locked || !isLocked(project, part)))
-					items.push_back(audioPartItem(part));
-			for (auto& [id, part] : project.midiParts)
-				if (contains(tracks, part.track) && (locked || !isLocked(project, part)))
-					items.push_back({nullptr, &part});
-			if (videos)
-				for (auto& [id, event] : project.videoEvents)
-					if (contains(tracks, event.track) && (locked || !isLocked(project, event)))
-						items.push_back(videoItem(event));
-			return items;
 		}
 
 		// event.locateNext and event.locatePrevious.
@@ -3937,9 +4080,72 @@ namespace gnubase::engine
 			return added;
 		}
 
+		// Whether an audio event goes on in the next one, continuous with it, as if they were one: without fades
+		// between them or anything else that a glue would lose.
+		bool goesOn(const Project& project, const AudioEvent& a, const AudioEvent& b)
+		{
+			const auto look = [&project](const AudioEvent& event)
+			{
+				return std::make_tuple(event.volume, event.mute, event.lock, event.invertPhase, event.snapPoint,
+					event.color, event.name, event.lane, event.group, event.independent, event.transpose, event.rootKey,
+					rootKeyTranspose(project, event));
+			};
+			const auto plain = [](const AudioEvent& event)
+			{
+				return event.volumeCurve.empty() && !event.quantizeOrigin && !event.sliceOrigin &&
+					event.slicedFrom == 0;
+			};
+			return look(a) == look(b) && plain(a) && plain(b) && a.fadeOut.length == 0 && b.fadeIn.length == 0 &&
+				b.crossfade.from == 0;
+		}
+
+		// Merges the audio takes on each lane that go on in the next one (reference manual p. 228), so that a comp
+		// glues the splits within its range. Locked ones stay. Returns what is left of items.
+		std::vector<Item> mergeTakes(Project& project, std::vector<Item> items, CommandContext& context)
+		{
+			std::sort(items.begin(), items.end(),
+				[&project](const Item& a, const Item& b)
+				{
+					return std::make_tuple(a.lane(), samples(project, a.position()), a.id()) <
+						std::make_tuple(b.lane(), samples(project, b.position()), b.id());
+				});
+			std::vector<Item> kept;
+			for (const Item& item : items)
+			{
+				if (!kept.empty() && item.audio != nullptr && !item.locked(project) &&
+					continuous(project, {kept.back(), item}) && goesOn(project, *kept.back().audio, *item.audio))
+				{
+					glueAudio(project, {kept.back(), item});
+					removeItem(project, item, kept.back().id(), context);
+					announce(project, context, kept.back(), "changed");
+					continue;
+				}
+				kept.push_back(item);
+			}
+			return kept;
+		}
+
+		// Whether the takes, none of them muted, leave nothing free from start to end. An audio part counts for
+		// nothing, as the other lanes play where it has no event.
+		bool cover(const Project& project, std::vector<Item> takes, time::Samples start, time::Samples end)
+		{
+			std::sort(takes.begin(), takes.end(), [&project](const Item& a, const Item& b)
+				{ return samples(project, a.position()) < samples(project, b.position()); });
+			for (const Item& take : takes)
+			{
+				if (take.audioPart != nullptr)
+					continue;
+				if (take.mute() || samples(project, take.position()) > start + g_cutRounding)
+					return false;
+				start = std::max(start, samples(project, endOf(project, take)));
+			}
+			return start + g_cutRounding >= end;
+		}
+
 		// The comp tool's drag on a lane (p. 228): every take on the track splits at the range's edges, and the takes
-		// of the lane within it come to the front. With part, only that audio part's events split and come to the
-		// front, and the part stays whole (the comp tool in the audio part editor).
+		// of the lane within it come to the front, merged where they go on in each other. So are the takes on the other
+		// lanes, if the lane's cover them, as then nothing else plays than before. With part, only that audio part's
+		// events split and come to the front, and the part stays whole (the comp tool in the audio part editor).
 		Json comp(Project& project, CommandContext& context)
 		{
 			const Json& parameters = context.parameters();
@@ -3952,6 +4158,7 @@ namespace gnubase::engine
 			require(start >= 0 && end > start, "the range is empty");
 			// The splits leave locked takes whole: those are taken only when they lie wholly in the range.
 			std::vector<Item> taken;
+			std::vector<Item> others; // on the other lanes, within the range too
 			if (parameters.contains("part"))
 			{
 				const auto part = parameters.at("part").get<ObjectId>();
@@ -3965,12 +4172,12 @@ namespace gnubase::engine
 				for (AudioEvent* event : eventsIn(project, part))
 				{
 					const Item item = audioItem(*event);
-					if (event->lane != lane || !after(project, item, start) || after(project, item, end) ||
+					if (!after(project, item, start) || after(project, item, end) ||
 						(isLocked(project, *event) &&
 							(samples(project, event->position) < start ||
 								samples(project, endOf(project, item)) > end)))
 						continue;
-					taken.push_back(item);
+					(event->lane == lane ? taken : others).push_back(item);
 				}
 			}
 			else
@@ -3978,15 +4185,16 @@ namespace gnubase::engine
 				for (const time::Samples at : {start, end})
 					splitTracks(project, {track}, at, false, false, context);
 				for (const Item& item : within(project, {track}, start, end, true))
-					if (item.lane() == lane &&
-						(!item.locked(project) ||
-							(samples(project, item.position()) >= start &&
-								samples(project, endOf(project, item)) <= end)))
-						taken.push_back(item);
+					if (!item.locked(project) ||
+						(samples(project, item.position()) >= start && samples(project, endOf(project, item)) <= end))
+						(item.lane() == lane ? taken : others).push_back(item);
 			}
 			require(!taken.empty(), "lane " + std::to_string(lane) + " has nothing from start to end");
+			taken = mergeTakes(project, std::move(taken), context);
 			for (const size_t index : stackOrder(project, taken))
 				toFront(project, taken[index], context);
+			if (cover(project, taken, start, end))
+				mergeTakes(project, std::move(others), context);
 			return {{"events", idsOf(taken)}};
 		}
 
@@ -5464,6 +5672,7 @@ namespace gnubase::engine
 		resizeParameters["edge"] = {{"type", "string"}, {"enum", {"start", "end"}}};
 		resizeParameters["mode"] = {{"type", "string"}, {"enum", {"normal", "moveContents", "timeStretch"}}};
 		resizeParameters["zeroCrossing"] = boolean();
+		resizeParameters["takes"] = boolean();
 		resizeParameters["wholeGroups"] = boolean();
 		addEdit(engine,
 			{"event.resize", 1,
@@ -5484,8 +5693,12 @@ namespace gnubase::engine
 				"MIDI part's notes, controllers and note expression move and stretch with it; pattern events size "
 				"normally. With zeroCrossing, normal sizing moves audio "
 				"events' edges to the nearest point within 50 ms where the audio crosses zero. Locked events don't "
-				"change." +
-					wholeGroups + " Returns the events.",
+				"change. With takes, as the comp tool sizes them (reference manual p. 229), the edge moves on every "
+				"unlocked event and part on the track that starts and ends with a named one, on any lane, and where "
+				"others lie right beside it, as after a split, their facing edges move too, all to the same place; it "
+				"stops at the next take, so that none come to overlap. takes sizes normally and leaves zeroCrossing "
+				"out." +
+					wholeGroups + " Returns the events, with takes all those sized.",
 				schema(resizeParameters, {"events", "edge"}), eventsResult(), false},
 			"Resize", resizeEvents);
 
@@ -5638,7 +5851,10 @@ namespace gnubase::engine
 			{"event.comp", 1,
 				"Comps a track's takes (the comp tool's drag on a lane): splits every unlocked audio event and part "
 				"and MIDI part on track at start and end (project samples), then brings what lies on lane between "
-				"them to the front, as event.toFront does. With part (an audio part on the track), only that part's "
+				"them to the front, as event.toFront does. Audio takes on the lane that go on in each other there, "
+				"without a gap, a fade or a difference between them, become one, and those on the other lanes too if "
+				"the lane's cover the whole range, so a comp glues the splits in it. With part (an audio part on the "
+				"track), only that part's "
 				"events split and come to the front, and the part stays whole (the comp tool in the audio part "
 				"editor). Returns the events brought to the front.",
 				schema({{"track", integer()}, {"lane", {{"type", "integer"}, {"minimum", 0}, {"maximum", 1000}}},

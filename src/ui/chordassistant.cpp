@@ -7,7 +7,9 @@
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Elements/ElementFormControl.h>
 #include <RmlUi/Core/Event.h>
+#include <RmlUi/Core/Input.h>
 #include <RmlUi/Core/StringUtilities.h>
 
 #include <algorithm>
@@ -33,8 +35,9 @@ namespace gnubase::ui
 				{"b9", "chordPads.tensionFlat9"}, {"#9", "chordPads.tensionSharp9"},
 				{"#11", "chordPads.tensionSharp11"}, {"b13", "chordPads.tensionFlat13"}}};
 
-		constexpr std::array<Rml::EventId, 3> g_events = {
-			Rml::EventId::Mousedown, Rml::EventId::Click, Rml::EventId::Change};
+		constexpr std::array<Rml::EventId, 4> g_events = {
+			Rml::EventId::Mousedown, Rml::EventId::Click, Rml::EventId::Change, Rml::EventId::Keydown};
+		constexpr const char* g_textField = "chord-editor-text";
 
 		constexpr const char* g_undefined = "X"; // an undefined chord's name
 
@@ -163,6 +166,22 @@ namespace gnubase::ui
 			return chord;
 		}
 
+		bool isBlackKey(int pitch)
+		{
+			constexpr std::array<bool, 12> black = {
+				false, true, false, true, false, false, true, false, true, false, true, false};
+			return black.at(static_cast<size_t>(((pitch % 12) + 12) % 12));
+		}
+
+		std::string keysRml(int low, int count)
+		{
+			std::string rml;
+			for (int pitch = low; pitch < low + count; ++pitch)
+				rml += std::string(R"(<div class="chord-pads-key )") + (isBlackKey(pitch) ? "black" : "white") +
+					R"(" pitch=")" + std::to_string(pitch) + R"("/>)";
+			return rml;
+		}
+
 		std::string suggestionRml(const Json& entry, const std::string& extraClass)
 		{
 			const std::string chord = entry.at("chord").get<std::string>();
@@ -253,12 +272,15 @@ namespace gnubase::ui
 			button("page", "proximity", "chordPads.pageProximity", "chordPads.pageProximity") +
 			button("page", "circle", "chordPads.pageCircle", "chordPads.pageCircle") +
 			button("page", "detected", "chordEditor.detectedTip", "chordEditor.detected") +
-			R"(<span id="chord-editor-audio-event" data-i18n-user=""/>)" +
+			button("setting", "midi", "chordEditor.midiTip", "chordEditor.midi") + R"(<input type="text" id=")" +
+			g_textField + R"(" class="chord-pads-field" title=")" + encode(m_strings.text("chordEditor.textTip")) +
+			R"("/>)" + R"(<span id="chord-editor-audio-event" data-i18n-user=""/>)" +
 			button("setting", "highlight", "chordEditor.highlightTip", "chordEditor.highlight") +
 			select("reference", "chordEditor.reference") + select("algorithm", "chordPads.algorithm") +
 			select("cadenceType", "chordPads.cadenceType") +
 			chordassistant::commonNotesRml(m_strings, "chord-editor-commonNotes") + select("mode", "chordPads.mode") +
-			R"(</div><div id="chord-editor-content" class="chord-pads-suggestions"/></div>)";
+			R"(</div><div id="chord-editor-content" class="chord-pads-suggestions"/>)" +
+			R"(<div id="chord-editor-keyboard" class="chord-pads-keyboard"/></div>)";
 		element.SetInnerRML(rml);
 		widgets::fill(*find("chord-editor-reference"),
 			{{"previous", m_strings.text("chordEditor.previousChord")},
@@ -288,6 +310,14 @@ namespace gnubase::ui
 					request();
 			}));
 		m_subscriptions.push_back(m_binding.on("project.reset", [this](const engine::Event&) { request(); }));
+		// Something else may listen instead, and a removed event ends it.
+		m_subscriptions.push_back(m_binding.on("chordPads.listening",
+			[this](const engine::Event& event)
+			{
+				const Json& listening = event.data.at("listening");
+				m_listening = listening.is_object() && listening.contains("chordEvent");
+				setFlag(find("chord-editor-midi"), "checked", m_listening);
+			}));
 		show();
 		request();
 	}
@@ -299,10 +329,12 @@ namespace gnubase::ui
 		{
 			if (m_auditioning)
 				m_binding.send("chord.audition", {{"on", false}});
+			if (m_listening)
+				m_binding.send("chordPads.listen");
 		}
 		catch (const std::exception& error)
 		{
-			logging::warning("The chord editor cannot end the chord it plays: {}", error.what());
+			logging::warning("The chord editor cannot end what it plays and listens for: {}", error.what());
 		}
 		if (m_root)
 			for (const Rml::EventId id : g_events)
@@ -327,10 +359,22 @@ namespace gnubase::ui
 	{
 		const GlobalEventLane* lane = m_lane ? m_lane() : nullptr;
 		const uint64_t event = lane == nullptr || lane->selection().empty() ? 0 : lane->selection().front();
+		// Hidden behind another tab or with its zone, it no longer takes what is played.
+		if (m_listening && (!m_root || !m_root->IsVisible(true)))
+			listen(false);
 		if (event == m_event)
 			return;
 		m_event = event;
+		if (m_listening)
+			listen(event != 0);
 		show();
+	}
+
+	void ChordEditorPanel::listen(bool on)
+	{
+		m_listening = on && m_event != 0;
+		setFlag(find("chord-editor-midi"), "checked", m_listening);
+		m_binding.send("chordPads.listen", m_listening ? Json{{"chordEvent", m_event}} : Json::object());
 	}
 
 	Rml::Element* ChordEditorPanel::find(const std::string& id) const
@@ -400,6 +444,17 @@ namespace gnubase::ui
 		setClass(find("chord-editor-highlight"), "hidden", page != "detected");
 		setFlag(find("chord-editor-highlight"), "checked", m_highlight);
 		setClass(find("chord-editor-audio-event"), "hidden", page != "detected");
+		setClass(find("chord-editor-midi"), "hidden", page != "editor");
+		setFlag(find("chord-editor-midi"), "disabled", selected < 0);
+		setClass(find("chord-editor-keyboard"), "hidden", page != "editor" || selected < 0);
+		setClass(find(g_textField), "shown", page == "editor" && selected >= 0);
+		// What is typed stays until the event's chord or the event changes.
+		if (const auto shown = std::make_pair(m_event, chord); shown != m_typed)
+			if (auto* field = dynamic_cast<Rml::ElementFormControl*>(find(g_textField)))
+			{
+				m_typed = shown;
+				field->SetValue(chord == g_undefined ? std::string() : chord);
+			}
 		if (selected < 0)
 		{
 			setContent(hint(m_strings.text("chordEditor.selectEvent")));
@@ -408,6 +463,7 @@ namespace gnubase::ui
 		if (page == "editor")
 		{
 			setContent(chordassistant::editorRml(m_strings, engine::midi::parseChord(chord).value_or(ChordSymbol())));
+			showKeyboard(event);
 			return;
 		}
 		if (page == "detected")
@@ -504,6 +560,48 @@ namespace gnubase::ui
 			context->RequestNextUpdate(0);
 	}
 
+	void ChordEditorPanel::showKeyboard(const Json& event)
+	{
+		Rml::Element* keys = find("chord-editor-keyboard");
+		if (keys == nullptr)
+			return;
+		// C0 to C6, and as many octaves more as the voicing needs.
+		const auto pitches = event.at("pitches").get<std::vector<int>>();
+		int low = 24;
+		int high = 96;
+		for (const int pitch : pitches)
+		{
+			low = std::min(low, pitch / 12 * 12);
+			high = std::max(high, std::min((pitch + 11) / 12 * 12, 127));
+		}
+		const int count = high - low + 1;
+		if (keys->GetNumChildren() != count || keys->GetChild(0)->GetAttribute<int>("pitch", -1) != low)
+			keys->SetInnerRML(chordassistant::keysRml(low, count));
+		for (int i = 0; i < keys->GetNumChildren(); ++i)
+			setClass(keys->GetChild(i), "played", std::find(pitches.begin(), pitches.end(), low + i) != pitches.end());
+	}
+
+	void ChordEditorPanel::assignTyped(bool next)
+	{
+		GlobalEventLane* lane = m_lane ? m_lane() : nullptr;
+		const auto* field = dynamic_cast<const Rml::ElementFormControl*>(find(g_textField));
+		const int selected = index();
+		if (lane == nullptr || field == nullptr || selected < 0)
+			return;
+		const Json events = m_chords.at("events");
+		const Json& event = events[static_cast<size_t>(selected)];
+		const std::string typed = field->GetValue();
+		const auto chord = engine::midi::parseChord(typed);
+		if (!chord || engine::midi::chordName(*chord) != event.at("chord"))
+			lane->define(m_event, typed); // which also says why it can't, if it isn't a chord
+		if (!next || !chord)
+			return;
+		if (static_cast<size_t>(selected) + 1 < events.size())
+			lane->select(events[static_cast<size_t>(selected) + 1].at("id").get<uint64_t>());
+		else
+			lane->addNext();
+	}
+
 	void ChordEditorPanel::assign(const std::string& chord)
 	{
 		m_binding.send("chord.set", {{"events", {{{"event", m_event}, {"chord", chord}}}}});
@@ -568,6 +666,20 @@ namespace gnubase::ui
 		{
 			press(*target, event.GetParameter<int>("button", 0));
 		}
+		else if (event == Rml::EventId::Keydown)
+		{
+			if (target->GetId() != g_textField ||
+				event.GetParameter<int>("key_identifier", Rml::Input::KI_UNKNOWN) != Rml::Input::KI_TAB ||
+				event.GetParameter<bool>("shift_key", false))
+				return;
+			event.StopPropagation(); // the document's Tab moves the focus
+			assignTyped(true);
+		}
+		else if (target->GetId() == g_textField)
+		{
+			if (event == Rml::EventId::Change && event.GetParameter<bool>("linebreak", false))
+				assignTyped(false);
+		}
 		else if (event == Rml::EventId::Change)
 		{
 			show(); // one of the lists chose something else
@@ -577,8 +689,13 @@ namespace gnubase::ui
 			m_page = page->GetAttribute<Rml::String>("page", "editor");
 			show();
 		}
-		else if (withAttribute(target, "setting") != nullptr)
+		else if (const Rml::Element* setting = withAttribute(target, "setting"))
 		{
+			if (setting->GetAttribute<Rml::String>("setting", "") == "midi")
+			{
+				listen(!m_listening);
+				return;
+			}
 			m_highlight = !m_highlight;
 			show();
 		}

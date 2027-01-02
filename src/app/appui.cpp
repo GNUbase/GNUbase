@@ -752,7 +752,7 @@ namespace gnubase::app
 
 		// The track version commands (docs/features/track-versions.md), their own key command category as in the
 		// reference (manual p. 231).
-		constexpr std::array<ProjectCommand, 6> g_trackVersionCommands{{
+		constexpr std::array<ProjectCommand, 8> g_trackVersionCommands{{
 			{"trackVersions.new", "Gives the selected tracks a new, empty version.", nullptr},
 			{"trackVersions.duplicate", "Gives the selected tracks a copy of their active version.", nullptr},
 			{"trackVersions.rename", "Names the active version of the selected tracks.", nullptr},
@@ -760,6 +760,9 @@ namespace gnubase::app
 			{"trackVersions.selectSameId",
 				"Selects the tracks with a version of the ID of the first selected track's active version.", nullptr},
 			{"trackVersions.assignCommonId", "Gives the active versions of the selected tracks a common ID.", nullptr},
+			{"trackVersions.toLanes", "Puts every version of the selected tracks on lanes of a new version.", nullptr},
+			{"trackVersions.fromLanes", "Makes a version of each lane of the selected tracks, or of each selected one.",
+				nullptr},
 		}};
 
 		void disable(std::vector<ui::SystemMenuItem>& items)
@@ -2177,6 +2180,16 @@ namespace gnubase::app
 					m_docking.open("chordPads");
 			}});
 		m_keys.bind({"Mod+Shift+C", "window.chordPads"});
+		m_keys.add({"window.musicalScales",
+			"Opens the Musical Scale Setup, which adds, changes and removes the user's own musical scales and chooses "
+			"the scales that the lists offer. It plays scales on the selected MIDI or instrument track.",
+			[this](ui::Window& window, Rml::Element* /*zone*/)
+			{
+				std::string tracks;
+				for (const uint64_t track : m_trackList ? m_trackList->selection() : std::vector<uint64_t>())
+					tracks += (tracks.empty() ? "" : ",") + std::to_string(track);
+				openDialog(window, "musical-scales.rml", {{"tracks", tracks}});
+			}});
 		m_keys.add({"window.chordEditor",
 			"Shows or hides the chord editor with the Chord Assistant, for the selected chord event, in the lower "
 			"zone.",
@@ -4470,6 +4483,10 @@ namespace gnubase::app
 		}
 		if (Rml::Element* tracks = document.GetElementById("track-list"))
 			m_trackList = std::make_unique<ui::TrackList>(*m_eventDisplay, m_binding, m_meters, m_strings, *tracks);
+		// The visibility agents that pick tracks by the selection take the track list's (reference manual p. 456).
+		if (m_trackVisibility)
+			m_trackVisibility->setSelection(
+				[this] { return m_trackList ? m_trackList->selection() : std::vector<uint64_t>(); });
 		if (m_trackList)
 			m_colorMenu = std::make_unique<ui::ColorMenu>([this] { return m_eventDisplay.get(); },
 				[this] { return m_trackList.get(); }, m_binding, m_strings, document);

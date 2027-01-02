@@ -68,8 +68,9 @@ namespace gnubase::engine
 	Clip playedClip(const Project& project, const AudioEvent& event, const ChordFollower& follower,
 		const std::vector<dsp::WarpPoint>& map);
 
-	// Whether the project has a chord track.
+	// Whether the project has a chord track, or a chord event with the id on it.
 	bool hasChordTrack(const Project& project);
+	bool hasChordEvent(const Project& project, ObjectId id);
 	// Sets a track to follow the chord track in Single Voice mode with the chord track's voicings, as Follow Directly
 	// does (#184, reference manual p. 1340): voice 0 soprano to 3 bass.
 	void followInSingleVoice(Project& project, ObjectId track, int voice);
