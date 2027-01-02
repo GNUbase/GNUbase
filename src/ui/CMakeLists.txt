@@ -163,6 +163,8 @@ add_library(gnubase-ui STATIC
 	partborders.h
 	patterneditor.cpp
 	patterneditor.h
+	performancemonitor.cpp
+	performancemonitor.h
 	pluginproblems.cpp
 	pluginproblems.h
 	poolpanel.cpp

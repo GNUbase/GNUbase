@@ -89,6 +89,13 @@
 	margin-right: 4dp;
 }
 
+/* Two lines in a narrow zone. */
+#instrument-rack .instrument-global-toggle
+{
+	height: auto;
+	min-height: 24dp;
+}
+
 #instrument-rack .instrument-global-control
 {
 	display: flex;
