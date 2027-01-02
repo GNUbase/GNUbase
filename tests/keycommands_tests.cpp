@@ -231,7 +231,9 @@ TEST_CASE("key commands take the UI's own commands, and bindings replace what th
 	CHECK_THROWS_WITH(keys.bind({"F5", "view.zoomIn", {{"factor", 2}}}), ContainsSubstring("view.zoomIn"));
 }
 
-TEST_CASE("Alt on its own can't be bound, since it opens the menu bar, but Alt with other keys can (#568)", "[unit]")
+TEST_CASE(
+	"a modifier on its own can't be bound, since it only modifies the next key, but with other keys it can (#568)",
+	"[unit]")
 {
 	engine::Engine engine;
 	ui::EngineBinding binding(engine);
@@ -239,16 +241,26 @@ TEST_CASE("Alt on its own can't be bound, since it opens the menu bar, but Alt w
 	{
 		ui::KeyCommands keys(engine, binding, platform);
 		keys.add({"view.zoomIn", "Zooms in.", {}});
+		// Alt pressed and released on its own opens the menu bar.
 		CHECK_THROWS_WITH(keys.bind({"Alt", "view.zoomIn"}), ContainsSubstring("Alt on its own"));
+		// Shift and Ctrl on their own are no keys either, only modifiers of the next key: a command bound to one of
+		// them would run at every press of it (#188).
+		CHECK_THROWS_WITH(keys.bind({"Shift", "view.zoomIn"}), ContainsSubstring("Shift on its own"));
+		CHECK_THROWS_WITH(keys.bind({"Ctrl", "view.zoomIn"}), ContainsSubstring("Ctrl on its own"));
 		CHECK(keys.keysFor("view.zoomIn").empty());
 		CHECK_NOTHROW(keys.bind({"Shift+Alt", "view.zoomIn"}));
 		CHECK_NOTHROW(keys.bind({"Alt+H", "view.zoomIn"}));
+		CHECK_NOTHROW(keys.bind({"Ctrl+H", "view.zoomIn"}));
 
-		// The user's settings leave out an entry with it, as they do one with keys they can't read.
+		// The user's settings leave out an entry with one, as they do one with keys they can't read.
 		const Strings before = keys.keysFor("view.zoomIn");
 		keys.customize(Json::parse(R"([{"command": "view.zoomIn", "keys": ["Alt"]}])"), Json::array());
 		CHECK(keys.keysFor("view.zoomIn") == before);
 		keys.customize(Json::parse(R"([{"command": "view.zoomIn", "keys": ["Alt+J", "Alt"]}])"), Json::array());
+		CHECK(keys.keysFor("view.zoomIn") == before);
+		keys.customize(Json::parse(R"([{"command": "view.zoomIn", "keys": ["Shift"]}])"), Json::array());
+		CHECK(keys.keysFor("view.zoomIn") == before);
+		keys.customize(Json::parse(R"([{"command": "view.zoomIn", "keys": ["Ctrl"]}])"), Json::array());
 		CHECK(keys.keysFor("view.zoomIn") == before);
 		keys.customize(Json::parse(R"([{"command": "view.zoomIn", "keys": ["Alt+J"]}])"), Json::array());
 		CHECK(keys.keysFor("view.zoomIn").size() == 1);
@@ -263,6 +275,12 @@ TEST_CASE("Alt on its own can't be bound, since it opens the menu bar, but Alt w
 	CHECK(ui::parseKeys("Alt").key == Rml::Input::KI_LMENU);
 	CHECK(ui::keyName(ui::parseKeys("Shift"), Platform::Windows) == "Shift");
 	CHECK(ui::keyName(ui::parseKeys("Ctrl"), Platform::Windows) == "Ctrl");
+	// A modifier on its own is no key; a key with a modifier after it is.
+	CHECK(ui::modifierAlone(ui::parseKeys("Shift")));
+	CHECK(ui::modifierAlone(ui::parseKeys("Ctrl")));
+	CHECK(ui::modifierAlone(ui::parseKeys("Alt")));
+	CHECK(!ui::modifierAlone(ui::parseKeys("Shift+K")));
+	CHECK(!ui::modifierAlone(ui::parseKeys("Shift+Alt")));
 }
 
 TEST_CASE("key commands check a command and its parameters, for keys and menu items (#446)", "[unit]")

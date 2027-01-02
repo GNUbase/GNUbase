@@ -201,6 +201,18 @@ namespace
 		press(app, keys);
 	}
 
+	// Presses a modifier down, the key it modifies, and the modifier up again into the dialog's key field, as a user
+	// does: Ctrl down, K, Ctrl up.
+	void assignHeld(test::UiApp& app, const std::string& modifier, const std::string& keys)
+	{
+		click(app, "#keycommands-assign");
+		app.ui().key(std::nullopt, modifier, ui::KeyAction::Down);
+		app.shell().step(std::chrono::milliseconds(0));
+		press(app, keys);
+		app.ui().key(std::nullopt, modifier, ui::KeyAction::Up);
+		app.shell().step(std::chrono::milliseconds(0));
+	}
+
 	void ok(test::UiApp& app)
 	{
 		click(app, "#keycommands-ok");
@@ -587,6 +599,44 @@ TEST_CASE("the key commands dialog finds, assigns, removes and resets keys", "[u
 	ok(app);
 	CHECK(app.call("settings.get", {{"key", "ui.keyCommands"}}).at("value") == Json::array());
 	CHECK(app.waitUntil([&app] { return app.keys().keysFor("history.redo") == Strings{shown("Mod+Shift+Z")}; }));
+}
+
+TEST_CASE("a modifier pressed into the key field on its own assigns no key, so Ctrl+F12 stays one key (#188)", "[ui]")
+{
+	test::UiApp app({1000, 760});
+	openDialog(app);
+
+	// F12 has no default key, so that the key after the modifier is the only one the two commands get.
+	// A user presses Ctrl down, F12 and Ctrl up in the key field: the two presses of Ctrl are no keys of their own, so
+	// the command takes Ctrl+F12 alone, and no command runs at every press of Ctrl afterwards.
+	select(app, "transport.stop");
+	CHECK(shownKeys(app) == Strings{"Num0"});
+	assignHeld(app, "Ctrl", "Ctrl+F12");
+	CHECK(shownKeys(app) == Strings{"Num0", shown("Ctrl+F12")});
+	// The same with Shift.
+	select(app, "transport.play");
+	CHECK(shownKeys(app) == Strings{"NumEnter"});
+	assignHeld(app, "Shift", "Shift+F12");
+	CHECK(shownKeys(app) == Strings{"NumEnter", shown("Shift+F12")});
+	ok(app);
+	REQUIRE(app.waitUntil([&app] { return app.keys().keysFor("transport.stop") == Strings{"Num0", "Ctrl+F12"}; }));
+	CHECK(app.keys().keysFor("transport.play") == Strings{"NumEnter", "Shift+F12"});
+
+	// The search by key waits for the key after the modifier in the same way: Ctrl on its own names no key, so the
+	// field keeps its prompt until the F12 comes.
+	openDialog(app);
+	click(app, "#keycommands-press-key");
+	click(app, "#keycommands-key-search");
+	const std::string prompt = text(app, "#keycommands-key-search");
+	app.ui().key(std::nullopt, "Ctrl", ui::KeyAction::Down);
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(text(app, "#keycommands-key-search") == prompt);
+	press(app, "Ctrl+F12");
+	CHECK(text(app, "#keycommands-key-search") == shown("Ctrl+F12"));
+	CHECK(shownCommands(app) == Strings{"transport.stop"});
+	app.ui().key(std::nullopt, "Ctrl", ui::KeyAction::Up);
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(text(app, "#keycommands-key-search") == shown("Ctrl+F12"));
 }
 
 TEST_CASE("the key commands dialog sets up macros", "[ui]")

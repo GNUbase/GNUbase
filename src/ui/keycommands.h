@@ -53,6 +53,11 @@ namespace gnubase::ui
 	// command key, modifiers first in the order Mod, Ctrl, Alt, Shift, Meta, e.g. "Mod+Shift+K"; parseKeys reads it.
 	std::string keySetting(const KeyPress& keys, Platform platform = buildPlatform());
 
+	// Whether the keys are a modifier key pressed on its own, such as Shift or Ctrl, which the OS sends as a key while
+	// it also modifies the next one. It is no key of its own: ui.keyName writes none for it, and no command can be
+	// bound to it (KeyCommands::bind refuses it), since the command would run at every press of the modifier.
+	bool modifierAlone(const KeyPress& keys);
+
 	// A command of the UI's own, such as zooming or opening a window. run gets the window the key went to and the
 	// focus zone (see KeyCommands::press), or null.
 	struct UiCommand

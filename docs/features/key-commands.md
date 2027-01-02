@@ -37,10 +37,13 @@ it up in `app::AppUi`.
   arrows Up, Down, Left, Right, Space), the punctuation keys `. , - +`, `Alt` on its own (with Alt held, as the
   keyboard sends it, so that MCP's `ui_key` can press it to open the menu bar, [main-menu.md](main-menu.md)), and the
   keypad's own keys Num0 to Num9, NumEnter, `Num*`, `Num/`, `Num+`, `Num-` and `Num.`, which the reference uses for
-  the transport. `Alt` on its own can be read but not bound (`KeyCommands::bind` throws, and the user's key commands
-  leave out an entry with it): Alt pressed and released alone opens the menu bar ([widgets.md](widgets.md)), so a
-  command on it would run with the key down and toggle the menu bar with the key up. Alt with another modifier or key
-  is fine; the Right Alt key is written Alt too. Letters and punctuation follow the keyboard layout (SDL's key codes);
+  the transport. A modifier on its own, `Alt`, `Shift` or `Ctrl`, can be read but not bound (`KeyCommands::bind`
+  throws, and the user's key commands leave out an entry with one), and `ui::keyName` writes no key for it, so the key
+  commands dialog assigns none when the user presses one before the key it modifies. Alt pressed and released alone
+  opens the menu bar ([widgets.md](widgets.md)), so a command on it would run with the key down and toggle the menu bar
+  with the key up; Shift and Ctrl are no keys either, only modifiers of the next key, so a command on one of them would
+  run at every press of the modifier. A modifier with another modifier or a key is fine; the Right Alt key is written
+  Alt too. Letters and punctuation follow the keyboard layout (SDL's key codes);
   digits are digits on French layouts too.
 - **Per platform.** `Mod` is the platform's command key: Cmd on macOS, Ctrl on Windows and Linux, the reference's
   "Ctrl/Cmd". `Ctrl` is the Control key everywhere, for the reference's few bindings with a real Ctrl on macOS; `Alt`

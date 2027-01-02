@@ -2701,26 +2701,41 @@ TEST_CASE("without Position Left/Right Channels Independently a front corner dra
 	};
 	const auto surround = [&](const char* key)
 	{ return channelJson(app, channel).at("surround").at(key).get<double>(); };
-	// In the window, a press at a front corner places the source there, and the drag moves the whole source to the
-	// middle of the front: the width stays as it is, and the sides stay in the corners around it.
+	// In the window, a press at a front corner places the source there, and the drag moves the whole source a quarter
+	// of the way in: the source ends at pan -0.5 with the width still 100, and its sides went with it, where a side
+	// alone would give pan 0.25 and width 75.
 	const ui::Point leftAt = centre(window, "#panner-top .panner-side.left");
 	const ui::Point rightAt = centre(window, "#panner-top .panner-side.right");
 	const int unit = rightAt.x - leftAt.x; // the sides are two room units apart here
 	REQUIRE(unit > 40);
-	app.ui().drag(window, {"", 0, leftAt}, {"", 0, ui::Point{leftAt.x + (unit / 2), leftAt.y}});
-	REQUIRE(app.waitUntil([&] { return channelJson(app, channel).at("pan").get<double>() > -0.1; }));
-	CHECK(channelJson(app, channel).at("pan").get<double>() == Approx(0.0).margin(0.05));
+	app.ui().drag(window, {"", 0, leftAt}, {"", 0, ui::Point{leftAt.x + (unit / 4), leftAt.y}});
+	REQUIRE(app.waitUntil([&] { return channelJson(app, channel).at("pan").get<double>() < -0.4; }));
+	CHECK(channelJson(app, channel).at("pan").get<double>() == Approx(-0.5).margin(0.05));
 	CHECK(surround("width") == Approx(100.0).margin(1.0));
 	CHECK(surround("front") == Approx(1.0).margin(0.05));
-	CHECK(centre(window, "#panner-top .panner-side.left").x == Approx(leftAt.x).margin(8));
-	// In the mixer's miniature, a press at the left front corner moves the source too, not its side alone.
+	// The handle went with the mouse, and the right side a room unit right of it, as the width 100 says.
+	CHECK(centre(window, "#panner-top .panner-handle").x == Approx(leftAt.x + (unit / 4)).margin(6));
+	CHECK(centre(window, "#panner-top .panner-side.right").x == Approx(leftAt.x + ((3 * unit) / 4)).margin(8));
+	// In the mixer's miniature, a press at the left front corner moves the source too, not its side alone. The source
+	// starts in the middle again, so that the miniature's sides are where its two front corners are.
+	app.call("channel.set", {{"channel", channel}, {"pan", 0.0}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json sides = elements(app, mixer, view + " .panner-side");
+			if (sides.size() != 2 || channelJson(app, channel).at("pan").get<double>() != 0.0)
+				return false;
+			const int span =
+				std::abs(sides.at(1).at("box").at("x").get<int>() - sides.at(0).at("box").at("x").get<int>());
+			return span > (element(app, mixer, view).at("box").at("width").get<int>() * 3 / 4);
+		}));
 	const ui::Point miniLeft = centre(mixer, view + " .panner-side.left");
 	const ui::Point miniRight = centre(mixer, view + " .panner-side.right");
 	const int miniUnit = miniRight.x - miniLeft.x;
 	REQUIRE(miniUnit > 20);
-	app.ui().drag(mixer, {"", 0, miniLeft}, {"", 0, ui::Point{miniLeft.x + (miniUnit / 2), miniLeft.y}});
-	REQUIRE(app.waitUntil([&] { return channelJson(app, channel).at("pan").get<double>() > -0.1; }));
-	CHECK(channelJson(app, channel).at("pan").get<double>() == Approx(0.0).margin(0.1));
+	app.ui().drag(mixer, {"", 0, miniLeft}, {"", 0, ui::Point{miniLeft.x + (miniUnit / 4), miniLeft.y}});
+	REQUIRE(app.waitUntil([&] { return channelJson(app, channel).at("pan").get<double>() < -0.4; }));
+	CHECK(channelJson(app, channel).at("pan").get<double>() == Approx(-0.5).margin(0.1));
 	CHECK(surround("width") == Approx(100.0).margin(1.0));
 	CHECK(surround("front") == Approx(1.0).margin(0.05));
 }

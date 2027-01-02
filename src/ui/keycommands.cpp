@@ -108,14 +108,40 @@ namespace gnubase::ui
 			return key == KI_LMENU || key == KI_RMENU;
 		}
 
-		// Throws std::invalid_argument for keys that can't be bound: Alt pressed and released on its own opens the menu
-		// bar (Popups in popupwidgets.cpp, docs/features/widgets.md), so a command bound to it would run with the key
-		// down and toggle the menu bar with the key up. Alt as a modifier of other keys, and with another modifier, is
-		// fine.
+		// The modifier that a modifier key sets while it is down; 0 for a key that is no modifier.
+		int modifierFlag(KeyIdentifier key)
+		{
+			switch (key)
+			{
+			case KI_LSHIFT:
+			case KI_RSHIFT:
+				return KM_SHIFT;
+			case KI_LCONTROL:
+			case KI_RCONTROL:
+				return KM_CTRL;
+			case KI_LMENU:
+			case KI_RMENU:
+				return KM_ALT;
+			case KI_LMETA:
+			case KI_RMETA:
+				return KM_META;
+			default:
+				return 0;
+			}
+		}
+
+		// Throws std::invalid_argument for keys that can't be bound, which are a modifier pressed and released on its
+		// own: Alt opens the menu bar (Popups in popupwidgets.cpp, docs/features/widgets.md), so a command bound to it
+		// would run with the key down and toggle the menu bar with the key up, and Shift and Ctrl are no keys either,
+		// only modifiers of the next key, so a command bound to one of them would run at every press of it. Modifiers
+		// of other keys, and with another modifier, are fine.
 		void checkBindable(const KeyPress& keys)
 		{
-			if (isAlt(keys.key) && (keys.modifiers & ~KM_ALT) == 0)
+			if (!modifierAlone(keys))
+				return;
+			if (isAlt(keys.key))
 				throw std::invalid_argument("Alt on its own opens the menu bar and can't be bound to a command");
+			throw std::invalid_argument(keyText(keys.key) + " on its own is no key and can't be bound to a command");
 		}
 	}
 
@@ -128,6 +154,12 @@ namespace gnubase::ui
 #else
 		return Platform::Linux;
 #endif
+	}
+
+	bool modifierAlone(const KeyPress& keys)
+	{
+		const int own = modifierFlag(keys.key);
+		return own != 0 && (keys.modifiers & ~own) == 0;
 	}
 
 	int parseModifier(const std::string& name, Platform platform)
