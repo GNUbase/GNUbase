@@ -874,7 +874,7 @@ namespace
 		for (const Json& each : listed.at("lanes"))
 			if (each.at("id") == lane)
 				return each.at("points");
-		return Json();
+		return {};
 	}
 }
 

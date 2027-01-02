@@ -2429,6 +2429,17 @@ namespace gnubase::engine
 		}
 	}
 
+	// The arranger plan the snapshot plays, which the previous one keeps when it is the same.
+	std::shared_ptr<const ArrangerPlan> compileArranger(const Project& project, const RenderSnapshot* previous)
+	{
+		ArrangerPlan plan = arrangerPlan(project);
+		if (previous != nullptr && *previous->arranger == plan)
+			return previous->arranger;
+		// A new plan gets the next generation, so the transport can publish which one its state walks (#885).
+		plan.generation = previous != nullptr ? previous->arranger->generation + 1 : 1;
+		return std::make_shared<const ArrangerPlan>(std::move(plan));
+	}
+
 	std::unique_ptr<const RenderSnapshot> compile(const Project& project, uint64_t revision,
 		const RenderSnapshot* previous, uint64_t opened, const std::set<ObjectId>& unsilenced,
 		const std::map<ObjectId, double>& liveFaders)
@@ -2441,17 +2452,7 @@ namespace gnubase::engine
 		snapshot->signatures = project.signatures;
 		snapshot->frameRate = project.setup.frameRate;
 		snapshot->startTime = project.setup.startTime;
-		ArrangerPlan plan = arrangerPlan(project);
-		if (previous != nullptr && *previous->arranger == plan)
-		{
-			snapshot->arranger = previous->arranger;
-		}
-		else
-		{
-			// A new plan gets the next generation, so the transport can publish which one its state walks (#885).
-			plan.generation = previous != nullptr ? previous->arranger->generation + 1 : 1;
-			snapshot->arranger = std::make_shared<const ArrangerPlan>(std::move(plan));
-		}
+		snapshot->arranger = compileArranger(project, previous);
 		snapshot->metronome = project.metronome;
 		std::vector<ObjectId>& outputs = snapshot->metronome.outputs;
 		outputs.erase(std::remove_if(outputs.begin(), outputs.end(),
