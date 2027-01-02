@@ -3440,9 +3440,10 @@ TEST_CASE("the articulation map setup adds custom articulations with their displ
 TEST_CASE("the custom articulation pane names its playback technique, its alias and its fallback", "[ui]")
 {
 	// #3381, pp. 1277-1278: the Advanced section of the custom articulation pane says what the articulation means
-	// musically (its playback technique), whose sound mapping applies to it as well (its alias) and the technique that
-	// plays it where no sound slot has it (its fallback). A technique the project has is chosen instead of typed, and
-	// the articulations of the map are the aliases to choose among.
+	// musically (its playback technique), another articulation of the map whose sound mapping applies to it as well
+	// (its alias) and the technique that plays it where the map has nothing for its own (its fallback). The
+	// techniques to choose from are the common ones the engine ships and those the project has, each with its
+	// readable name; the articulations of the map are the aliases to choose among.
 	Fixture f;
 	const Json map =
 		f.app
@@ -3458,8 +3459,6 @@ TEST_CASE("the custom articulation pane names its playback technique, its alias 
 	f.click("#articulation-custom-toggle");
 	REQUIRE(f.app.waitUntil([&f] { return f.shown("#custom-articulation"); }));
 
-	// The techniques to choose from are the project's: Arco's, and Pizzicato's, whose name is its technique since it
-	// has none of its own (p. 1277).
 	// A drop-down list's options aren't DOM children of it; the automation API lists them as its options.
 	const auto options = [&f](const std::string& list)
 	{
@@ -3469,13 +3468,22 @@ TEST_CASE("the custom articulation pane names its playback technique, its alias 
 			names.push_back(option.value("value", std::string()));
 		return names;
 	};
+	// The techniques the engine ships, in the order their readable names have, then none (p. 1277). The project's
+	// own technique, "Pizzicato", which its articulation's name stands for since it has none, is one of them.
+	const std::vector<std::string> techniques = {"", "accent", "arco", "colLegno", "downBow", "fermata",
+		"flutterTongue", "glissando", "harmonic", "legato", "lipTrill", "marcato", "mordent", "mute", "open",
+		"pizzicato", "portamento", "slap", "spiccato", "staccato", "staccatissimo", "stopped", "sulPonticello",
+		"sulTasto", "tenuto", "tremolo", "trill", "turn", "upBow", "vibrato"};
 	REQUIRE(f.app.waitUntil([&f] { return !f.elements("#custom-articulation-technique-choose").empty(); }));
-	REQUIRE(options("custom-articulation-technique-choose") == std::vector<std::string>{"", "Pizzicato", "arco"});
+	REQUIRE(options("custom-articulation-technique-choose") == techniques);
+	REQUIRE(options("custom-articulation-fallback-choose") == techniques);
 	REQUIRE(options("custom-articulation-alias-choose") == std::vector<std::string>{"", "Arco", "Pizzicato"});
-	REQUIRE(options("custom-articulation-fallback-choose") == std::vector<std::string>{"", "Pizzicato", "arco"});
+	// Each shows the name it is read as, not its id.
+	const Json listed = f.elements("#custom-articulation-technique-choose").at(0).value("options", Json::array());
+	CHECK(listed.at(1).value("text", std::string()) == "Accent");
+	CHECK(listed.at(15).value("text", std::string()) == "Pizzicato");
 
-	// A technique chosen from the project's is the pane's, an articulation of the map its alias, and a technique its
-	// fallback.
+	// A technique chosen there is the pane's, an articulation of the map its alias, and a technique its fallback.
 	const auto value = [&f](const std::string& selector)
 	{
 		const Json found = f.elements(selector);
@@ -3488,7 +3496,7 @@ TEST_CASE("the custom articulation pane names its playback technique, its alias 
 		f.click("#" + list);
 	};
 	choose("custom-articulation-technique-choose");
-	REQUIRE(f.app.waitUntil([&value] { return value("#custom-articulation-technique") == "Pizzicato"; }));
+	REQUIRE(f.app.waitUntil([&value] { return value("#custom-articulation-technique") == "accent"; }));
 	choose("custom-articulation-technique-choose");
 	REQUIRE(f.app.waitUntil([&value] { return value("#custom-articulation-technique") == "arco"; }));
 	choose("custom-articulation-alias-choose");
@@ -3500,7 +3508,7 @@ TEST_CASE("the custom articulation pane names its playback technique, its alias 
 	CHECK(added.at("name") == "Sul tasto");
 	CHECK(added.at("playbackTechnique") == "arco");
 	CHECK(added.at("alias") == "Arco");
-	CHECK(added.at("fallback") == "Pizzicato");
+	CHECK(added.at("fallback") == "accent");
 
 	// The pane has nothing of the articulation it added again.
 	REQUIRE(f.app.waitUntil([&value] { return value("#custom-articulation-technique").empty(); }));

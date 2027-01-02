@@ -1701,56 +1701,65 @@
 			end
 		end
 
-		-- The playback techniques the project's articulations have (p. 1277), which their names stand for where they
-		-- have none: a preset articulation's technique is its name, and a technique names what an articulation means,
+		-- The playback techniques to choose from (p. 1277): the common ones the engine ships, each with its readable
+		-- name, and those the project's articulations have beside them, which their names stand for where they have
+		-- none: a preset articulation's technique is its name, and a technique names what an articulation means,
 		-- whichever map it is in.
 		local function techniques()
-			local names, seen = {}, {}
+			local list, seen = {}, {}
+			for _, technique in ipairs(gnubase.ui.articulationTechniques().techniques) do
+				seen[string.lower(technique.id)] = true
+				list[#list + 1] = technique
+			end
+			local used = {}
 			for _, map in ipairs(maps) do
 				for _, articulation in ipairs(map.articulations) do
 					local technique = articulation.playbackTechnique
 					if technique == nil or technique == "" then
 						technique = articulation.name
 					end
-					if technique ~= "" and not seen[technique] then
-						seen[technique] = true
-						names[#names + 1] = technique
+					if technique ~= "" and not seen[string.lower(technique)] and not used[technique] then
+						used[technique] = true
+						list[#list + 1] = {id = technique, name = technique}
 					end
 				end
 			end
-			table.sort(names)
-			return names
+			table.sort(list, function(a, b) return a.name < b.name end)
+			return list
 		end
 
-		-- A drop-down list of names, whose first item is the text for none of them, and what a change of it calls
-		-- (onchange), if anything.
-		local function choices(id, names, none, onchange)
+		-- A drop-down list of choices, each its value and the text that shows it, whose first item is the text for
+		-- none of them, and what a change of it calls (onchange), if anything.
+		local function choices(id, list, none, onchange)
 			local items = {'<option value="">' .. escape(none) .. "</option>"}
-			for _, name in ipairs(names) do
-				items[#items + 1] = '<option value="' .. escape(name) .. '">' .. escape(name) .. "</option>"
+			for _, choice in ipairs(list) do
+				items[#items + 1] = '<option value="' .. escape(choice[1]) .. '">' .. escape(choice[2]) .. "</option>"
 			end
 			return '<select id="' .. id .. '"' .. (onchange ~= nil and (' onchange="' .. onchange .. '"') or "") .. ">" ..
 				table.concat(items) .. "</select>"
 		end
 
-		-- What the pane's Advanced section chooses from (pp. 1277-1278): a playback technique of the project's to
-		-- take as the new articulation's instead of typing one, the articulations of the map whose sound mapping
-		-- applies to it as well (its alias), and the techniques it falls back on.
+		-- What the pane's Advanced section chooses from (pp. 1277-1278): a playback technique to take as the new
+		-- articulation's instead of typing one, the articulations of the map whose sound mapping applies to it as
+		-- well (its alias), and the techniques it falls back on.
 		function dialog.showCustomChoices(document)
-			local names = {}
-			local map = current()
+			local alias, map = {}, current()
 			if map ~= nil then
 				for _, articulation in ipairs(map.articulations) do
-					names[#names + 1] = articulation.name
+					alias[#alias + 1] = {articulation.name, articulation.name}
 				end
 			end
+			local list = {}
+			for _, technique in ipairs(techniques()) do
+				list[#list + 1] = {technique.id, technique.name}
+			end
 			document:GetElementById("custom-articulation-techniques").inner_rml = choices(
-				"custom-articulation-technique-choose", techniques(),
+				"custom-articulation-technique-choose", list,
 				gnubase.ui.translate{id="articulationMaps.chooseTechnique"}, "ArticulationMaps.chooseTechnique(document)")
 			document:GetElementById("custom-articulation-alias").inner_rml = choices("custom-articulation-alias-choose",
-				names, gnubase.ui.translate{id="articulationMaps.noAlias"})
+				alias, gnubase.ui.translate{id="articulationMaps.noAlias"})
 			document:GetElementById("custom-articulation-fallback").inner_rml = choices(
-				"custom-articulation-fallback-choose", techniques(),
+				"custom-articulation-fallback-choose", list,
 				gnubase.ui.translate{id="articulationMaps.noFallback"})
 		end
 

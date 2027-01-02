@@ -24,12 +24,26 @@ undo step. A new project has none.
 | `name`, `type`, `group` | Its name, unique in the map, a `direction` (the default) or an `attribute`, and the index of its group | pp. 1262, 1279 |
 | `display`, `symbol` | `text` (the default) or `symbol`, and what it shows in place of its name: the text, or the id of a symbol `resources/icons` draws | pp. 1269, 1277 |
 | `category` | What the combinations list sorts it into, or empty for none | p. 1276 |
-| `playbackTechnique` | What it means musically, a name the maps of other instruments share, so that articulations that play the same thing match; empty for none | p. 1277 |
-| `alias` | A playback technique, or an articulation of the map, whose sound mapping applies to this articulation as well | p. 1277 |
-| `fallback` | A playback technique, or an articulation of the map, that plays where no sound slot has this articulation | p. 1278 |
+| `playbackTechnique` | What it means musically: one of the common techniques `midi::articulationTechniques` ships (`pizzicato`, `tremolo`, `staccato`, `sulTasto`, ...) or a name of the user's own, which the maps of other instruments share, so that articulations that play the same thing match; empty for none, where the articulation's name is its technique | p. 1277 |
+| `alias` | The name of another articulation of the same map, whose sound mapping applies to this articulation as well; empty for none | p. 1277 |
+| `fallback` | A playback technique, which plays where the map has nothing for this articulation's own; empty for none | p. 1278 |
 
-An articulation's `alias` and `fallback` name one by its playback technique, else by its name: the first articulation of
-the map whose `playbackTechnique` is the name, then the one with that name, else the engine refuses the change.
+An `alias` must name another articulation of the map, else the engine refuses the change. A `fallback` is a technique and
+is taken as one: an articulation of the map that has it plays, and one that doesn't leaves it without a match. A
+technique is found by `playbackTechnique`, else by the articulation's name, since a preset articulation's technique is
+its name.
+
+**The order a sound slot is looked up in** for a note's articulation (`midi::soundSlots`, p. 1277; the manual doesn't
+describe it): a slot with the articulation itself, then one with the articulation its `alias` names, then one with an
+articulation of the map of the articulation's own technique, then one with an articulation of its `fallback`'s technique
+and that one's `alias`; with none of them, what the closest match finds. Each articulation is looked up once, so that a
+loop of aliases ends. The candidates are resolved when the sequence is built, never on an audio thread, and each group's
+articulation is resolved before the slot is chosen by the groups' importance, as before.
+
+**A note's articulation keeps its technique** (`Note::articulationTechniques`, `midi::keepTechniques`): `note.add` and
+`note.set` record the technique the track's map gives each of the note's articulations, and the note saves it with the
+project. A map that doesn't know an articulation's name plays the articulation of that technique instead, so that a
+"pizz" of a new map plays what a "Pizzicato" of the old one played, and a note whose map is gone keeps its meaning.
 
 | Slot field | What it is | Reference |
 |---|---|---|
@@ -110,9 +124,9 @@ removed).
 - **Playback** (`src/engine/document/rendersnapshot.cpp`). Each note of a track with a map plays a sound slot
   (`midi::soundSlots`): of each group, its attribute or else the direction in effect at its start; the slot with
   exactly those articulations, else the slot that has those of the more important groups, then the fewest others,
-  then the first: with no match the default slot (pp. 1262, 1278). A slot that has the articulation an alias names
-  plays the note as well, and one that has the articulation a fallback names plays it where no slot has the
-  articulation itself (pp. 1277-1278). Where a note's slot differs from the last one its
+  then the first: with no match the default slot (pp. 1262, 1278). A slot with the note's articulation plays it before
+  one with the articulation its alias names, which plays it before one of the same technique, then one of its fallback's
+  technique (pp. 1277-1278, above). Where a note's slot differs from the last one its
   track sent, across the track's parts in the order the notes play in, earlier by their slots' Attack Compensation
   (and at the track's first note), the off events
   of that slot and the new slot's on events play (#1491): controller and program changes where the note starts, key
@@ -303,9 +317,10 @@ removed).
   separated by `OR` or `|`, with the headings of the categories it leaves without articulations hidden (the state class
   `searched-out`). Add Custom Articulation shows the pane below them (pp. 1276-1278, `#custom-articulation`): the name
   of the new articulation (none: the setup says `articulationMaps.articulationNameRequired`), its display and the text
-  or symbol it shows, its type, and under Advanced its category, its playback technique (which the pane also offers the
-  ones the project's articulations have for: an articulation without a technique of its own has its name as one, p.
-  1277), its alias (one of the map's articulations) and its fallback (a playback technique, p. 1278), which Add
+  or symbol it shows, its type, and under Advanced its category, its playback technique (which the pane offers the
+  common techniques the engine ships and the ones the project's articulations have for, each with its readable name: an
+  articulation without a technique of its own has its name as one, p. 1277), its alias (one of the map's articulations)
+  and its fallback (a playback technique, p. 1278), which Add
   Articulation sends with `articulationMap.set`; the articulation goes to the end of the map's articulations, in the
   first group, since the pane has no group, the pane hides and its fields are empty again. The MIDI modifiers have
   Attack Compensation, Separation and the pitch and velocity ranges too.
@@ -389,11 +404,24 @@ removed).
   command's parameters take a list, the Lua functions make it an empty list (`src/scripting/runtime.cpp`), so that the
   setup can take the last articulation of a slot away.
 
+## Our decisions
+
+- **A sound slot's Length doesn't shorten a note played in** (p. 1271): it is a percentage of a length that isn't known
+  while the key is held, and holding the note-off back would make the instrument feel wrong to play. A live note ends
+  when its key does, and a recording keeps the length it was played; playing the note back applies the slot's Length
+  once, as to every other note of the slot. Velocity, channel and transpose apply to live notes as they do in playback.
+- **A sound slot's color shows in its row** (p. 1269): the sound slots list starts each row with a swatch of the slot's
+  color, which a click picks that slot and opens the pane that changes the color, and a slot without a color of its own
+  has no swatch. OK in that pane without a color picked only closes it, so that the slot keeps the color it had, also
+  none, and no undo step is made for it.
+- **The order a slot is looked up in, and a note's technique that outlives its map** (pp. 1277-1278): the manual names
+  the alias and the fallback but not the order the sound slots are tried in, nor what a note keeps of an articulation
+  when another map plays it. Both are described under "In the engine" above.
+
 ## Not yet
 
-The length of the sound slots for the notes played into a track, whose end isn't known yet; importing the reference's
-own files and other applications' maps. MIDI 2.0 input attributes on Windows need the Windows MIDI Services backend
-switched on ([windows-midi-services.md](windows-midi-services.md)).
+Importing the reference's own files and other applications' maps. MIDI 2.0 input attributes on Windows need the Windows
+MIDI Services backend switched on ([windows-midi-services.md](windows-midi-services.md)).
 
 ## Checks
 
@@ -429,7 +457,10 @@ switched on ([windows-midi-services.md](windows-midi-services.md)).
   giving each map's slot the articulations it shows; another (#3381) drops them where the slots move, so that a slot
   that Remove Sound Slot, Move Up or Down, Duplicate or Paste brings to a place shows its own articulations.
   One more (#3381, p. 1269) gives the picked slot the color picked in its pane, which opens on the slot's own, Cancel
-  keeping it and Reset Color taking it away, in one undo step.
+  keeping it and Reset Color taking it away, in one undo step; another checks the swatch each row starts with: the two
+  slots' colors shown, a click on the second one's swatch opening the pane on that slot's color and picking the slot,
+  whose OK gives it the color picked, Reset Color leaving it without a swatch, and OK without a color picked only
+  closing the pane, without an undo step.
   A test of its own (#3381, pp. 1267, 1269, 1271, 1273-1274) adds a map in the Add Map dialog and checks its name,
   resets a slot's color and renames the slot in their dialogs, which keeps a name that is only spaces and says what is
   missing, and assigns a trigger from the MIDI keyboard: a note-on of a dummy loopback input becomes the picked slot's
@@ -454,8 +485,9 @@ switched on ([windows-midi-services.md](windows-midi-services.md)).
   (#3381, pp. 1276-1278) checks Add Custom Articulation: the pane its button shows and hides, what it says when the name
   is empty, and the articulation it adds with the name, the type Attribute, the category and the symbol typed, which the
   combinations then list under its category. One more (#3381, pp. 1277-1278) gives the pane's Advanced section the
-  playback technique to type or to choose from the ones the project has, the alias to choose among the map's
-  articulations and the fallback to choose among the techniques, and checks the articulation it adds with all three. One
+  playback technique to type or to choose from the common ones the engine ships and the ones the project has, each with
+  its readable name, the alias to choose among the map's articulations and the fallback to choose among the techniques,
+  and checks the articulation it adds with all three. One
   of them (#3381, pp. 1269, 1276) gives two of three articulations a symbol and checks that the Articulations lane's
   labels draw it where there is one and keep the name as the tooltip, and that the key editor's Articulations menu of
   the notes draws the attribute's symbol with its name as the tooltip. The ones after it (#1580):
@@ -479,8 +511,12 @@ switched on ([windows-midi-services.md](windows-midi-services.md)).
   without a track the option is hidden. `tests/scripting_tests.cpp` checks empty Lua tables as lists and `gnubase.off`.
 - `tests/articulationmaps_tests.cpp`: maps added, copied, changed and removed with their errors and undo, a track's map;
   directions and attributes; playback through the slots' output events and MIDI modifiers, the closest slot and resets;
-  a custom articulation's playback technique, alias and fallback, which resolve by technique or by name, play their
-  slot where the articulation has none of its own, and are refused when they name nothing (#3381, pp. 1277-1278);
+  a custom articulation's playback technique, alias and fallback, of which an alias must name another articulation of the
+  map and a fallback is a technique (#3381, pp. 1277-1278); the order a slot is looked up in, with the articulation
+  itself before its alias, before an articulation of its technique and before its fallback's, and a loop of aliases
+  ending; a note that keeps its articulation's technique when a map that names it differently plays it, saved after the
+  map that knew its name was removed; and a live note that the slot's Length doesn't shorten, ending where its key does,
+  which the recorded note keeps while playback applies the slot's Length once (#3381, p. 1271);
   export and import round trip with errors; maps, the tracks' maps and articulations saved and loaded; remote triggers
   in recordings, key switches with and without latch and program changes; renamed and removed articulations in the
   parts, shared copies on other tracks and other track versions; a key switch at the project's start before a lower

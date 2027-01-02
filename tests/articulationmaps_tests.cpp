@@ -405,15 +405,15 @@ TEST_CASE("an articulation shows a symbol in place of its name and is sorted int
 
 TEST_CASE("a custom articulation has a playback technique, an alias and a fallback", "[unit]")
 {
-	// #3381, pp. 1277-1278: an articulation names the playback technique that says what it means musically, the
-	// articulation whose sound mapping applies to it as well (its alias) and the technique that plays it where no
-	// sound slot has the articulation (its fallback). A map keeps all three, exports and imports them, saves them,
-	// and the notes follow the alias and the fallback.
+	// #3381, pp. 1277-1278: an articulation names the playback technique that says what it means musically, another
+	// articulation of its map whose sound mapping applies to it as well (its alias) and the technique that plays it
+	// where the map has nothing for its own (its fallback). A map keeps all three, exports and imports them, and
+	// saves them.
 	Fixture f;
 	const Json articulations = {{{"name", "Arco"}, {"type", "direction"}, {"group", 0}, {"playbackTechnique", "arco"}},
 		{{"name", "Pizzicato"}, {"type", "direction"}, {"group", 0}, {"playbackTechnique", "pizzicato"}},
-		{{"name", "Tremolo"}, {"type", "direction"}, {"group", 0}, {"alias", "pizzicato"}},
-		{{"name", "Spiccato"}, {"type", "direction"}, {"group", 0}, {"fallback", "Arco"}},
+		{{"name", "Tremolo"}, {"type", "direction"}, {"group", 0}, {"alias", "Pizzicato"}},
+		{{"name", "Spiccato"}, {"type", "direction"}, {"group", 0}, {"fallback", "arco"}},
 		{{"name", "Ricochet"}, {"type", "direction"}, {"group", 0}}};
 	const uint64_t id = f.call("articulationMap.add",
 							 {{"name", "Strings"}, {"groups", {"Technique"}}, {"articulations", articulations},
@@ -424,11 +424,59 @@ TEST_CASE("a custom articulation has a playback technique, an alias and a fallba
 							.at("id")
 							.get<uint64_t>();
 	CHECK(f.maps().at(0).at("articulations") == articulations);
-	f.call("track.set", {{"track", f.track}, {"articulationMap", id}});
 
-	// Tremolo's alias names the technique pizzicato, which Pizzicato has, so that slot's sound mapping applies to the
-	// note; Spiccato's fallback names Arco, whose slot plays where no slot has Spiccato; Ricochet has neither, and
-	// the default slot plays.
+	// An alias names another articulation of the map, whose sound mapping applies as well; a fallback is a
+	// technique, an articulation's own or one of the user's, which plays nothing until a map has it.
+	CHECK_THAT(
+		f.fails("articulationMap.set",
+			{{"map", id}, {"articulations", {{{"name", "Arco"}}, {{"name", "Tremolo"}, {"alias", "pizzicat"}}}}}),
+		ContainsSubstring("alias"));
+	CHECK_THAT(f.fails("articulationMap.set",
+				   {{"map", id}, {"articulations", {{{"name", "Arco"}}, {{"name", "Tremolo"}, {"alias", "Tremolo"}}}}}),
+		ContainsSubstring("alias"));
+	CHECK(f.call("articulationMap.set",
+			   {{"map", id}, {"articulations", {{{"name", "Arco"}}, {{"name", "Spiccato"}, {"fallback", "legato"}}}}})
+			  .at("map")
+			  .at("articulations")
+			  .at(1) == Json{{"name", "Spiccato"}, {"type", "direction"}, {"group", 0}, {"fallback", "legato"}});
+
+	// Exported, imported and saved, the three fields come along.
+	const test::TempDir dir;
+	const std::string file = (dir.path() / "techniques.articulationmap").u8string();
+	f.call("articulationMap.set", {{"map", id}, {"articulations", articulations}});
+	f.call("articulationMap.export", {{"map", id}, {"path", file}});
+	CHECK(f.call("articulationMap.import", {{"path", file}}).at("map").at("articulations") == articulations);
+	const std::string project = (dir.path() / "techniques.dawproject").u8string();
+	f.call("project.save", {{"path", project}});
+	f.call("project.new");
+	f.call("project.load", {{"path", project}});
+	CHECK(f.maps().at(0).at("articulations") == articulations);
+}
+
+TEST_CASE("a note's articulation plays its alias, then its technique, then its fallback's", "[unit]")
+{
+	// #3381, pp. 1277-1278: a sound slot is looked up for a note's articulation in this order: a slot with the
+	// articulation itself, one with its alias, one with an articulation of the map of its playback technique, then
+	// one with its fallback's technique and that one's alias. A loop of aliases ends.
+	Fixture f;
+	const uint64_t id =
+		f.call("articulationMap.add",
+			 {{"name", "Strings"}, {"groups", {"Technique"}},
+				 {"articulations",
+					 {{{"name", "Arco"}, {"type", "direction"}, {"group", 0}, {"playbackTechnique", "arco"}},
+						 {{"name", "Pizzicato"}, {"type", "direction"}, {"group", 0},
+							 {"playbackTechnique", "pizzicato"}},
+						 {{"name", "Tremolo"}, {"type", "direction"}, {"group", 0}, {"alias", "Pizzicato"}},
+						 {{"name", "Spiccato"}, {"type", "direction"}, {"group", 0}, {"playbackTechnique", "spiccato"},
+							 {"fallback", "arco"}},
+						 {{"name", "Ricochet"}, {"type", "direction"}, {"group", 0}}}},
+				 {"slots",
+					 {{{"name", "Plain"}}, {{"name", "Arco"}, {"articulations", {"Arco"}}},
+						 {{"name", "Pizzicato"}, {"articulations", {"Pizzicato"}}}}}})
+			.at("map")
+			.at("id")
+			.get<uint64_t>();
+	f.call("track.set", {{"track", f.track}, {"articulationMap", id}});
 	f.call("controller.add",
 		{{"part", f.part},
 			{"controllers",
@@ -447,48 +495,90 @@ TEST_CASE("a custom articulation has a playback technique, an alias and a fallba
 		return listed.at(static_cast<size_t>(note)).at("name").get<std::string>();
 	};
 	REQUIRE(added.at("notes").size() == 3);
-	CHECK(slotOf(0) == "Pizzicato");
-	CHECK(slotOf(1) == "Arco");
-	CHECK(slotOf(2) == "Plain");
+	CHECK(slotOf(0) == "Pizzicato"); // Tremolo's alias
+	CHECK(slotOf(1) == "Arco");      // Spiccato's fallback technique
+	CHECK(slotOf(2) == "Plain");     // neither: the default slot
 
-	// A slot that has Spiccato itself plays it, so its fallback plays nothing.
+	// The articulation itself wins over its alias, and a slot with its own technique wins over its fallback's.
 	f.call("articulationMap.set",
 		{{"map", id},
 			{"slots",
 				{{{"name", "Plain"}}, {{"name", "Arco"}, {"articulations", {"Arco"}}},
 					{{"name", "Pizzicato"}, {"articulations", {"Pizzicato"}}},
+					{{"name", "Tremolo"}, {"articulations", {"Tremolo"}}},
 					{{"name", "Spiccato"}, {"articulations", {"Spiccato"}}}}}});
+	CHECK(slotOf(0) == "Tremolo");
 	CHECK(slotOf(1) == "Spiccato");
 
-	// An alias or a fallback that names no articulation and no playback technique of the map is refused, and a map
-	// that has neither field, as one saved before this change does, has none.
-	const Json plain = {{{"name", "Plain"}}};
-	CHECK_THAT(f.fails("articulationMap.set",
-				   {{"map", id}, {"slots", plain},
-					   {"articulations", {{{"name", "Arco"}}, {{"name", "Tremolo"}, {"alias", "pizzicat"}}}}}),
-		ContainsSubstring("alias"));
-	CHECK_THAT(f.fails("articulationMap.set",
-				   {{"map", id}, {"slots", plain},
-					   {"articulations", {{{"name", "Arco"}}, {{"name", "Spiccato"}, {"fallback", "legato"}}}}}),
-		ContainsSubstring("fallback"));
-	CHECK(f.call("articulationMap.set",
-			   {{"map", id}, {"slots", plain},
-				   {"articulations", {{{"name", "Arco"}, {"playbackTechnique", "arco"}}, {{"name", "Tremolo"}}}}})
-			  .at("map")
-			  .at("articulations")
-			  .at(1) == Json{{"name", "Tremolo"}, {"type", "direction"}, {"group", 0}});
+	// A loop of aliases ends: Tremolo and Spiccato name each other, so each plays the other's slot.
+	f.call("articulationMap.set",
+		{{"map", id},
+			{"articulations",
+				{{{"name", "Arco"}, {"type", "direction"}, {"group", 0}},
+					{{"name", "Pizzicato"}, {"type", "direction"}, {"group", 0}},
+					{{"name", "Tremolo"}, {"type", "direction"}, {"group", 0}, {"alias", "Spiccato"}},
+					{{"name", "Spiccato"}, {"type", "direction"}, {"group", 0}, {"alias", "Tremolo"}},
+					{{"name", "Ricochet"}, {"type", "direction"}, {"group", 0}}}},
+			{"slots",
+				{{{"name", "Plain"}}, {{"name", "Tremolo"}, {"articulations", {"Tremolo"}}},
+					{{"name", "Spiccato"}, {"articulations", {"Spiccato"}}}}}});
+	CHECK(slotOf(0) == "Spiccato");
+}
 
-	// Exported, imported and saved, the three fields come along.
+TEST_CASE("a note's articulation keeps its playback technique when another map plays it", "[integration]")
+{
+	// #3381, pp. 1277-1278: two maps name the same technique differently, and the notes keep their articulations. A
+	// note's articulation that the map doesn't know plays the articulation of its technique, which is saved with
+	// the project, also after the map that knew its name is gone.
+	Fixture f;
+	const uint64_t strings =
+		f.call("articulationMap.add",
+			 {{"name", "Strings"}, {"groups", {"Articulation"}},
+				 {"articulations",
+					 {{{"name", "Pizzicato"}, {"type", "attribute"}, {"group", 0},
+						 {"playbackTechnique", "pizzicato"}}}},
+				 {"slots", {{{"name", "Plain"}}, {{"name", "Pizz"}, {"articulations", {"Pizzicato"}}}}}})
+			.at("map")
+			.at("id")
+			.get<uint64_t>();
+	f.call("track.set", {{"track", f.track}, {"articulationMap", strings}});
+	const uint64_t note = f.call("note.add",
+							   {{"part", f.part},
+								   {"notes",
+									   {{{"position", 0}, {"length", 60}, {"pitch", 60}, {"velocity", 0.5},
+										   {"articulations", {"Pizzicato"}}}}}})
+							  .at("notes")
+							  .at(0)
+							  .at("id")
+							  .get<uint64_t>();
+	const auto slot = [&f]
+	{
+		const Json listed = f.call("articulationMap.soundSlots", {{"part", f.part}}).at("notes");
+		return listed.at(0).at("name").get<std::string>();
+	};
+	REQUIRE(slot() == "Pizz");
+	CHECK(f.partJson().at("notes").at(0).at("articulationTechniques") == Json{{"Pizzicato", "pizzicato"}});
+
+	// The map that named the articulation is gone, and another one names that technique "pizz": the note keeps its
+	// articulation and plays that map's slot for the technique.
+	f.call("articulationMap.remove", {{"map", strings}});
+	f.call("articulationMap.add",
+		{{"name", "Keys"}, {"groups", {"Articulation"}},
+			{"articulations",
+				{{{"name", "pizz"}, {"type", "attribute"}, {"group", 0}, {"playbackTechnique", "pizzicato"}}}},
+			{"slots", {{{"name", "Plain"}}, {{"name", "Pizz"}, {"articulations", {"pizz"}}}}}});
+	f.call("track.set", {{"track", f.track}, {"articulationMap", f.maps().at(0).at("id").get<uint64_t>()}});
+	CHECK(f.partJson().at("notes").at(0).at("articulations") == Json::array({"Pizzicato"}));
+	REQUIRE(slot() == "Pizz");
+	CHECK(f.call("articulationMap.soundSlots", {{"part", f.part}}).at("notes").at(0).at("note") == note);
+
+	// Saved and loaded, the technique is still with the note, also with the map that knew its name gone.
 	const test::TempDir dir;
-	const std::string file = (dir.path() / "techniques.articulationmap").u8string();
-	f.call("articulationMap.set", {{"map", id}, {"articulations", articulations}});
-	f.call("articulationMap.export", {{"map", id}, {"path", file}});
-	CHECK(f.call("articulationMap.import", {{"path", file}}).at("map").at("articulations") == articulations);
-	const std::string project = (dir.path() / "techniques.dawproject").u8string();
+	const std::string project = (dir.path() / "switched.dawproject").u8string();
 	f.call("project.save", {{"path", project}});
 	f.call("project.new");
 	f.call("project.load", {{"path", project}});
-	CHECK(f.maps().at(0).at("articulations") == articulations);
+	REQUIRE(slot() == "Pizz");
 }
 
 TEST_CASE("articulation maps have MIDI 2.0 attribute outputs and old maps load unchanged", "[integration]")
@@ -789,6 +879,73 @@ TEST_CASE("live monitoring selects the sound slot whose attribute a note-on carr
 		std::vector<std::vector<int>>{{0x90, 62, 100}, {0x80, 62, 0}});
 	CHECK(play({{{"position", 0}, {"bytes", {0x90, 64, 100}}}, {{"position", 32}, {"bytes", {0x80, 64, 0}}}}) ==
 		std::vector<std::vector<int>>{{0x90, 64, 100}, {0x80, 64, 0}});
+}
+
+TEST_CASE("a live note ends when its key does, and a recorded one keeps the length it was played", "[integration]")
+{
+	// #3381, p. 1271: a sound slot's Length is a percentage of a length that isn't known while a key is held, so a
+	// note played in ends when its key does and keeps that length when it is recorded; playing it back applies the
+	// slot's Length once. Velocity, channel and transpose apply to live notes as they do in playback.
+	engine::Engine engine(audio::makeBackends(), {}, std::vector<std::unique_ptr<midi::Backend>>());
+	engine::Client client(engine);
+	auto run = [&client](const std::string& command, Json parameters = Json::object())
+	{
+		const engine::Result result = client.call(command, std::move(parameters));
+		INFO(command << " failed: " << result.error);
+		REQUIRE(result.ok());
+		return result.value;
+	};
+	run("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	const Json added = run("track.add", {{"type", "instrument"}});
+	const auto track = added.at("track").at("id");
+	const auto channel = added.at("channel").at("id");
+	run("channel.set", {{"channel", channel}, {"instrument", "noteProbe"}, {"monitor", true}});
+	const Json map = run("articulationMap.add",
+		{{"name", "Orchestral"}, {"groups", {"Articulation"}},
+			{"articulations",
+				{{{"name", "Arco"}, {"type", "attribute"}, {"group", 0}},
+					{{"name", "Staccato"}, {"type", "attribute"}, {"group", 0}}}},
+			{"slots",
+				{{{"name", "Arco"}, {"articulations", {"Arco"}},
+					 {"outputs", {{{"status", "attribute"}, {"data1", 0x10}, {"data2", 0}}}}, {"length", 50}},
+					{{"name", "Staccato"}, {"articulations", {"Staccato"}}, {"length", 50}, {"transpose", -12},
+						{"velocity", 50}, {"channel", 3},
+						{"outputs", {{{"status", "attribute"}, {"data1", 0x11}, {"data2", 0}}}}}}}})
+						 .at("map")
+						 .at("id");
+	run("track.set", {{"track", track}, {"articulationMap", map}});
+	run("audio.render", {{"frames", 64}}); // the new graph
+	run("midi.capture", {{"start", true}});
+	run("midi.inject",
+		{{"channel", channel},
+			{"messages",
+				{{{"position", 0}, {"bytes", {0x90, 60, 100}}, {"attribute", {{"type", 17}, {"data", 0}}}},
+					{{"position", 32}, {"bytes", {0x80, 60, 0}}}}}});
+	run("audio.render", {{"frames", 64}});
+	std::vector<std::pair<int, std::vector<int>>> played;
+	for (const Json& captured : run("midi.capture").at("captured"))
+		played.push_back({captured.at("position").get<int>(), captured.at("bytes").get<std::vector<int>>()});
+	// Its slot's transpose, velocity and channel apply, but not its length: the note ends where the key does.
+	REQUIRE(played.size() == 2);
+	CHECK(played.at(0).second == std::vector<int>{0x93, 48, 50});
+	CHECK(played.at(0).first == 0);
+	CHECK(played.at(1).second == std::vector<int>{0x83, 48, 0});
+	CHECK(played.at(1).first == 32);
+
+	// Played back, the recorded note keeps the length it was played and its slot shortens it once.
+	Fixture f;
+	const uint64_t id = f.strings();
+	const Json note = f.call("note.add",
+						   {{"part", f.part},
+							   {"notes",
+								   {{{"position", 0}, {"length", 2 * g_quarter}, {"pitch", 61}, {"velocity", 0.5},
+									   {"articulations", {"Staccato"}}}}}})
+						  .at("notes")
+						  .at(0);
+	REQUIRE(id != 0);
+	const engine::RenderNote& staccato = notePlaying(f.rendered(), 61);
+	CHECK((staccato.end - staccato.start) * 2 == f.rendered().notes.front().end - f.rendered().notes.front().start);
+	CHECK(f.partJson().at("notes").at(0).at("length") == note.at("length"));
 }
 
 TEST_CASE("directions are articulation controller events and attributes are the notes' articulations", "[unit]")

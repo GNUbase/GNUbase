@@ -371,6 +371,17 @@ namespace gnubase::app
 			});
 		// What an articulation shows in place of its name (#3381, pp. 1269, 1277), which the setup draws as the
 		// editors' lanes and menus do: its own text, one of the artwork's symbols or its name (ui::shownArticulation).
+		// The playback techniques an articulation can name as what it means (#3381, p. 1277), which the setup
+		// offers where one is chosen: the engine's ids, each with the readable name of its string id.
+		m_lua.addFunction("ui.articulationTechniques",
+			[this](const Json& /*parameters*/)
+			{
+				Json techniques = Json::array();
+				for (const std::string& id : engine::midi::articulationTechniques())
+					techniques.push_back(
+						{{"id", id}, {"name", m_strings.text(std::string("articulationMaps.technique.") + id)}});
+				return Json{{"techniques", std::move(techniques)}};
+			});
 		m_lua.addFunction("ui.articulationShown", [](const Json& parameters)
 			{ return Json{{"shown", ui::shownArticulation(parameters.at("articulation"))}}; });
 		m_lua.addFunction("ui.importArticulationMap",

@@ -84,8 +84,8 @@ namespace gnubase::engine::midi
 			return found != map.articulations.end() ? &*found : nullptr;
 		}
 
-		// The articulation a playback technique names: the one that has the technique, else the one with the name, or
-		// none (#3381, pp. 1277-1278). A map that has neither plays nothing for it.
+		// The articulation a playback technique names: the first one whose playback technique it is, else the one
+		// with that name, since a preset articulation's technique is its name (#3381, pp. 1277-1278).
 		const Articulation* techniqueTarget(const ArticulationMap& map, const std::string& technique)
 		{
 			if (technique.empty())
@@ -99,29 +99,59 @@ namespace gnubase::engine::midi
 			return nullptr;
 		}
 
-		// What a note's articulation of a group plays with (#3381, pp. 1277-1278): the articulation itself, the one
-		// its alias names, whose sound mapping applies to it as well, and the one its fallback names, which plays
-		// where no sound slot has the articulation.
+		// What a note's articulation of a group plays with (#3381, pp. 1277-1278), in the order a sound slot is
+		// looked up for it: the articulation itself, the one its alias names, an articulation of the map with the
+		// same playback technique, then one with the technique its fallback names and that one's own alias. An
+		// articulation comes at most once, so that a loop of aliases ends.
 		struct Played
 		{
-			const Articulation* articulation = nullptr;
-			const Articulation* alias = nullptr;
-			const Articulation* fallback = nullptr;
+			std::vector<const Articulation*> candidates; // best first
 
-			bool matches(const Articulation* other) const noexcept
+			// The articulation's place among them, from 1, or 0 for one that plays nothing for it.
+			size_t place(const Articulation* other) const noexcept
 			{
-				return other != nullptr && (other == articulation || other == alias || other == fallback);
+				const auto found = std::find(candidates.begin(), candidates.end(), other);
+				return found == candidates.end() ? 0 : static_cast<size_t>(found - candidates.begin()) + 1;
 			}
+
+			bool matches(const Articulation* other) const noexcept { return place(other) != 0; }
 		};
 
-		// Of each group, the articulation in effect, or none.
+		// The articulation in effect of each group, or a Played that plays nothing.
 		using Active = std::vector<Played>;
 
-		// Whether a slot is better for what is active than another: it has the active articulations of more
-		// important groups, then fewer that aren't active.
-		std::pair<std::vector<bool>, int> score(const ArticulationMap& map, const SoundSlot& slot, const Active& active)
+		// What an articulation of the map plays with, and what an articulation the map doesn't have plays with, by
+		// the technique it means: its alias applies its sound mapping as well, its fallback plays where the map has
+		// nothing for its own technique (pp. 1277-1278).
+		Played playedWith(const ArticulationMap& map, const Articulation* articulation, const std::string& technique)
 		{
-			std::vector<bool> matches(active.size());
+			Played what;
+			const auto add = [&what](const Articulation* candidate)
+			{
+				if (candidate != nullptr && !what.matches(candidate))
+					what.candidates.push_back(candidate);
+			};
+			add(articulation);
+			// The aliases, and the alias of an alias: each applies its sound mapping as well.
+			for (const Articulation* alias = articulation != nullptr ? findArticulation(map, articulation->alias)
+																	 : nullptr;
+				alias != nullptr && !what.matches(alias); alias = findArticulation(map, alias->alias))
+				what.candidates.push_back(alias);
+			add(techniqueTarget(map, technique));
+			const Articulation* fallback =
+				articulation != nullptr ? techniqueTarget(map, articulation->fallback) : nullptr;
+			add(fallback);
+			if (fallback != nullptr)
+				add(findArticulation(map, fallback->alias));
+			return what;
+		}
+
+		// Whether a slot is better for what is active than another: a slot with the active articulation of a group,
+		// in the order above, beats one with its alias and that one beats one with a later candidate, and a more
+		// important group decides first; then a slot with fewer articulations that aren't active.
+		std::pair<std::vector<int>, int> score(const ArticulationMap& map, const SoundSlot& slot, const Active& active)
+		{
+			std::vector<int> places(active.size(), std::numeric_limits<int>::min());
 			int extra = 0;
 			for (const std::string& name : slot.articulations)
 			{
@@ -129,12 +159,13 @@ namespace gnubase::engine::midi
 				if (articulation == nullptr)
 					continue;
 				const auto group = static_cast<size_t>(articulation->group);
-				if (group < active.size() && active[group].matches(articulation))
-					matches[group] = true;
+				const size_t place = group < active.size() ? active[group].place(articulation) : 0;
+				if (place > 0)
+					places[group] = std::max(places[group], -static_cast<int>(place));
 				else
 					++extra;
 			}
-			return {matches, -extra};
+			return {places, -extra};
 		}
 
 		size_t bestSlot(const ArticulationMap& map, const Active& active)
@@ -233,14 +264,12 @@ namespace gnubase::engine::midi
 					name + ".group must be one of the map's groups");
 				check(findArticulation(map, articulation.name) == &articulation,
 					"the map has the articulation " + articulation.name + " twice");
-				// An alias and a fallback name an articulation of the map, by its playback technique or by its name
-				// (#3381, pp. 1277-1278).
+				// An alias names another articulation of the map, whose sound mapping applies to it as well; a
+				// fallback is a playback technique, an articulation's own or one of the user's (#3381, pp. 1277-1278).
 				if (!articulation.alias.empty())
-					check(techniqueTarget(map, articulation.alias) != nullptr,
-						name + ".alias must name a playback technique or an articulation of the map");
-				if (!articulation.fallback.empty())
-					check(techniqueTarget(map, articulation.fallback) != nullptr,
-						name + ".fallback must name a playback technique or an articulation of the map");
+					check(
+						findArticulation(map, articulation.alias) != nullptr && articulation.alias != articulation.name,
+						name + ".alias must name another articulation of the map");
 			}
 			for (size_t i = 0; i < map.slots.size(); ++i)
 			{
@@ -711,26 +740,6 @@ namespace gnubase::engine::midi
 		// for it: its attribute, else the direction in effect where it starts. Muted ones are none (#1684, p. 1289).
 		template <typename Each> void forEachNote(const ArticulationMap& map, const MidiPart& part, Each each)
 		{
-			// The articulations the sound slots play: one that no slot has plays its fallback (#3381).
-			std::set<std::string> inSlots;
-			for (const SoundSlot& slot : map.slots)
-				inSlots.insert(slot.articulations.begin(), slot.articulations.end());
-			// What an articulation in effect plays with: its alias's sound mapping as well, and its fallback where no
-			// slot has the articulation (pp. 1277-1278).
-			const auto played = [&map, &inSlots](const Articulation* articulation)
-			{
-				Played what;
-				what.articulation = articulation;
-				if (articulation == nullptr)
-					return what;
-				if (const Articulation* alias = techniqueTarget(map, articulation->alias); alias != articulation)
-					what.alias = alias;
-				if (inSlots.count(articulation->name) == 0)
-					if (const Articulation* fallback = techniqueTarget(map, articulation->fallback);
-						fallback != articulation)
-						what.fallback = fallback;
-				return what;
-			};
 			std::vector<const Controller*> directions;
 			for (const auto& [id, controller] : part.controllers)
 				if (controller.type == ControllerType::Articulation && !controller.muted)
@@ -754,15 +763,29 @@ namespace gnubase::engine::midi
 					if (articulation == nullptr || articulation->type != ArticulationType::Direction)
 						continue; // not the map's: it doesn't play (p. 1291)
 					directed.at(static_cast<size_t>(articulation->group)) =
-						(*next)->value != 0 ? Played() : played(articulation);
+						(*next)->value != 0 ? Played() : playedWith(map, articulation, techniqueOf(*articulation));
 				}
 				Active active = directed;
 				for (const std::string& name : note->articulations)
-					if (const Articulation* articulation = findArticulation(map, name); articulation != nullptr &&
-						articulation->type == ArticulationType::Attribute &&
-						std::find(note->mutedArticulations.begin(), note->mutedArticulations.end(), name) ==
-							note->mutedArticulations.end())
-						active.at(static_cast<size_t>(articulation->group)) = played(articulation);
+				{
+					if (std::find(note->mutedArticulations.begin(), note->mutedArticulations.end(), name) !=
+						note->mutedArticulations.end())
+						continue;
+					if (const Articulation* articulation = findArticulation(map, name);
+						articulation != nullptr && articulation->type == ArticulationType::Attribute)
+					{
+						active.at(static_cast<size_t>(articulation->group)) =
+							playedWith(map, articulation, techniqueOf(*articulation));
+						continue;
+					}
+					// The map doesn't have the attribute: what it means musically plays, by the technique the note
+					// kept with it (#3381, p. 1277), also where the map that named it is gone.
+					const auto technique = note->articulationTechniques.find(name);
+					if (technique == note->articulationTechniques.end())
+						continue;
+					if (const Articulation* found = techniqueTarget(map, technique->second); found != nullptr)
+						active.at(static_cast<size_t>(found->group)) = playedWith(map, nullptr, technique->second);
+				}
 				each(*note, active);
 			}
 		}
@@ -809,6 +832,7 @@ namespace gnubase::engine::midi
 			note.position = json.at("position").get<time::Ticks>();
 			note.articulations = json.value("articulations", std::vector<std::string>());
 			note.mutedArticulations = json.value("mutedArticulations", std::vector<std::string>());
+			note.articulationTechniques = json.value("articulationTechniques", std::map<std::string, std::string>());
 			parsed.notes[note.id] = std::move(note);
 		}
 		for (const Json& json : part.value("controllers", Json::array()))
@@ -1114,6 +1138,40 @@ namespace gnubase::engine::midi
 		return symbols;
 	}
 
+	// The common musical techniques an articulation can name as what it means (#3381, p. 1277): the ones the
+	// symbols stand for, and the bowings, the string techniques and the wind and percussion ones beside them.
+	const std::vector<std::string>& articulationTechniques()
+	{
+		static const std::vector<std::string> techniques = {"accent", "arco", "colLegno", "downBow", "fermata",
+			"flutterTongue", "glissando", "harmonic", "legato", "lipTrill", "marcato", "mordent", "mute", "open",
+			"pizzicato", "portamento", "slap", "spiccato", "staccato", "staccatissimo", "stopped", "sulPonticello",
+			"sulTasto", "tenuto", "tremolo", "trill", "turn", "upBow", "vibrato"};
+		return techniques;
+	}
+
+	std::string techniqueOf(const Articulation& articulation)
+	{
+		return articulation.playbackTechnique.empty() ? articulation.name : articulation.playbackTechnique;
+	}
+
+	void keepTechniques(Note& note, const ArticulationMap* map)
+	{
+		std::map<std::string, std::string> kept;
+		for (const std::string& name : note.articulations)
+		{
+			if (map != nullptr)
+				if (const Articulation* articulation = findArticulation(*map, name); articulation != nullptr)
+				{
+					kept[name] = techniqueOf(*articulation);
+					continue;
+				}
+			const auto remembered = note.articulationTechniques.find(name);
+			if (remembered != note.articulationTechniques.end())
+				kept[name] = remembered->second;
+		}
+		note.articulationTechniques = std::move(kept);
+	}
+
 	void registerArticulationMapCommands(ProjectModel& model, Engine& engine)
 	{
 		const Json idSchema = {{"type", "integer"}};
@@ -1159,11 +1217,13 @@ namespace gnubase::engine::midi
 			"articulations), its group's index, display (text, the default, or symbol, which says that symbol names "
 			"one of the symbols resources/icons draws, staccato and the like, p. 1277), symbol (what it shows in "
 			"place of its name, empty for its name, text or a symbol's id by display, pp. 1269, 1277), and "
-			"the category it is sorted into, empty for none (p. 1276), playbackTechnique (what it means musically, a "
-			"name another map may share, p. 1277), alias (a playback technique or articulation of the map whose "
-			"sound mapping applies to it as well) and fallback (the technique that plays it where no sound slot has "
-			"the articulation, neither for none; an alias and a fallback name an articulation of the map by its "
-			"playback technique or by its name, pp. 1277-1278); slots, the sound slots, the first the default: "
+			"the category it is sorted into, empty for none (p. 1276), playbackTechnique (what it means musically, "
+			"one of the common techniques the list names or one of the user's own, a name another map may share, "
+			"p. 1277), alias (another articulation of the map, whose sound mapping applies to it as well) and "
+			"fallback (a playback technique that plays it where the map has nothing for its own, pp. 1277-1278); a "
+			"sound slot is looked up for a note's articulation in that order: the articulation itself, the one its "
+			"alias names, an articulation of the map with its technique, then one with its fallback's technique and "
+			"that one's alias, each articulation once; slots, the sound slots, the first the default: "
 			"{name, color (#rrggbb or empty), "
 			"articulations (by name, at most one of each group), trigger (the remote trigger, a key or a program "
 			"0-127, or null), outputs (the output mapping: {status note, controller, program or attribute, data1 the "

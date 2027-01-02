@@ -1550,6 +1550,9 @@ namespace gnubase::engine
 			json["articulations"] = note.articulations;
 		if (!note.mutedArticulations.empty())
 			json["mutedArticulations"] = note.mutedArticulations;
+		// What its articulations mean musically, which a map that doesn't know their names plays by (#3381).
+		if (!note.articulationTechniques.empty())
+			json["articulationTechniques"] = note.articulationTechniques;
 		if (!note.lyric.empty())
 			json["lyric"] = toJson(note.lyric);
 		if (!note.expressions.empty())
@@ -3976,6 +3979,8 @@ namespace gnubase::engine
 			note.voice = static_cast<int8_t>(std::clamp(n.value("voice", -1), -1, 3));
 			note.mute = n.value("mute", false);
 			note.articulations = n.value("articulations", std::vector<std::string>()); // before #175 none
+			// What they mean musically, which projects from before #3381 don't have (#3381, pp. 1277-1278).
+			note.articulationTechniques = n.value("articulationTechniques", std::map<std::string, std::string>());
 			// Only the note's own attributes, each once, as note.add and note.set take them (#1684, #1762).
 			note.mutedArticulations = n.value("mutedArticulations", std::vector<std::string>());
 			note.mutedArticulations = mutedArticulationsFrom(Json::object(), note, noteName);

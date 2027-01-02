@@ -1470,6 +1470,10 @@ namespace gnubase::engine
 		std::vector<std::string> articulations;
 		// Those of its attributes that are muted (#1684, reference manual p. 1289): they select no sound slot.
 		std::vector<std::string> mutedArticulations;
+		// What each of its articulations means musically, by the articulation's name (#3381, pp. 1277-1278): the
+		// map's playback technique for it, which stays with the note when another map, which doesn't know its name,
+		// plays it. Saved with the project, so that a map that is gone keeps its meaning.
+		std::map<std::string, std::string> articulationTechniques;
 		std::vector<ExpressionPoint> expressions; // its per-note expression (#176), sorted by position
 		// Its release phase (#1515, reference manual p. 1313): for so long after its end its expression still plays.
 		time::Ticks releaseLength = 0;
@@ -2471,11 +2475,11 @@ namespace gnubase::engine
 		ArticulationDisplay display = ArticulationDisplay::Text;
 		std::string symbol;   // what it shows in place of its name, empty for its name (#3381, pp. 1269, 1277)
 		std::string category; // what it is sorted into, as the combinations list shows it, empty for none
-		// What it means musically, its alias's sound mapping that applies to it as well and the technique that plays
-		// it where no sound slot has it, each empty for none (#3381, pp. 1277-1278).
+		// What it means musically, the articulation of the same map whose sound mapping applies to it as well and the
+		// technique that plays it where the map has nothing for its own, each empty for none (#3381, pp. 1277-1278).
 		std::string playbackTechnique;
-		std::string alias;
-		std::string fallback;
+		std::string alias;    // the name of another articulation of its map
+		std::string fallback; // a playback technique, its own or one no articulation of the map has
 	};
 
 	inline bool operator==(const Articulation& a, const Articulation& b)
@@ -3805,10 +3809,10 @@ namespace gnubase::engine
 	{
 		return std::tie(a.id, a.position, a.length, a.pitch, a.velocity, a.channel, a.releaseVelocity, a.origin,
 				   a.probability, a.velocityVariance, a.voice, a.mute, a.articulations, a.mutedArticulations,
-				   a.expressions, a.releaseLength, a.lyric) ==
+				   a.articulationTechniques, a.expressions, a.releaseLength, a.lyric) ==
 			std::tie(b.id, b.position, b.length, b.pitch, b.velocity, b.channel, b.releaseVelocity, b.origin,
 				b.probability, b.velocityVariance, b.voice, b.mute, b.articulations, b.mutedArticulations,
-				b.expressions, b.releaseLength, b.lyric);
+				b.articulationTechniques, b.expressions, b.releaseLength, b.lyric);
 	}
 
 	inline bool operator==(const Controller& a, const Controller& b)

@@ -123,6 +123,10 @@ namespace gnubase::engine
 				note.mute = item.value("mute", note.mute);
 				note.articulations = item.value("articulations", note.articulations);
 				note.mutedArticulations = mutedArticulationsFrom(item, note, name);
+				// What its articulations mean musically stays with the note, also for a map that knows none of them
+				// (#3381, pp. 1277-1278).
+				note.articulationTechniques = item.value("articulationTechniques", note.articulationTechniques);
+				midi::keepTechniques(note, midi::articulationMapOf(project, part.track));
 				if (item.contains("lyric"))
 					note.lyric = lyricFromJson(item.at("lyric"), name + ".lyric");
 				if (item.contains("expressions"))

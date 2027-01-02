@@ -23,7 +23,9 @@ namespace gnubase::engine::midi
 
 	// The sound slot each of a part's notes plays, by note id, for the notes that have one: the slot whose
 	// articulations are those of the note (its attributes and the directions in effect at its start), else the
-	// closest match, the slot that matches the most important groups, else the first one, the default slot.
+	// closest match, the slot that matches the most important groups, else the first one, the default slot. A slot
+	// is looked up for an articulation in the order the map says (#3381, p. 1277): the articulation itself, the
+	// one its alias names, one with its playback technique, then one with its fallback's technique.
 	std::map<ObjectId, size_t> soundSlots(const ArticulationMap& map, const MidiPart& part);
 	// The same for a map and a part as project.get lists them, which the sound slots lane shows (#1112, p. 1287).
 	std::map<ObjectId, size_t> soundSlots(const Json& map, const Json& part);
@@ -67,6 +69,19 @@ namespace gnubase::engine::midi
 	// The symbols an articulation may show in place of its name (#3381, p. 1277), by id: the UI draws the one a
 	// map names, resources/icons/articulation-<id>.svg.
 	const std::vector<std::string>& articulationSymbols();
+
+	// The playback techniques a project can name (#3381, p. 1277), by id: what an articulation means musically,
+	// whichever map it is in, which the UI offers where one is chosen. An articulation names one of them or its own.
+	const std::vector<std::string>& articulationTechniques();
+
+	// What an articulation means musically: its playback technique, else its name, since a preset articulation's
+	// technique is its name (#3381, p. 1277).
+	std::string techniqueOf(const Articulation& articulation);
+
+	// Keeps with the note what its articulations mean (Note::articulationTechniques), which map is the track's: a
+	// map that doesn't know an articulation's name later plays the articulation of that technique instead, also
+	// after the map that knew it is gone (#3381, pp. 1277-1278).
+	void keepTechniques(Note& note, const ArticulationMap* map);
 
 	// Registers articulationMap.add, articulationMap.set, articulationMap.remove, articulationMap.export,
 	// articulationMap.import, articulationMap.soundSlots, articulationMap.remoteTriggers and
