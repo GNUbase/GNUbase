@@ -370,8 +370,7 @@ namespace gnubase::app
 			});
 		// What an articulation shows in place of its name (#3381, pp. 1269, 1277), which the setup draws as the
 		// editors' lanes and menus do: its own text, one of the artwork's symbols or its name (ui::shownArticulation).
-		m_lua.addFunction("ui.articulationShown",
-			[](const Json& parameters)
+		m_lua.addFunction("ui.articulationShown", [](const Json& parameters)
 			{ return Json{{"shown", ui::shownArticulation(parameters.at("articulation"))}}; });
 		m_lua.addFunction("ui.importArticulationMap",
 			[this](const Json& /*parameters*/)

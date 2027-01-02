@@ -297,8 +297,8 @@ namespace gnubase::engine::midi
 			{
 				require(each.key >= 0 && each.key <= 127, "key switch " + each.name + " has no key 0-127");
 				if (findArticulation(map, each.name) == nullptr)
-					map.articulations.push_back({each.name, ArticulationType::Direction, 0,
-						ArticulationDisplay::Text, std::string(), std::string()});
+					map.articulations.push_back({each.name, ArticulationType::Direction, 0, ArticulationDisplay::Text,
+						std::string(), std::string()});
 				SoundSlot slot;
 				slot.name = each.name;
 				slot.articulations = {each.name};

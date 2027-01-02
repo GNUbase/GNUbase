@@ -1548,10 +1548,7 @@ TEST_CASE("the Articulations lane and the editors' menus draw what an articulati
 			{"articulations",
 				{{{"name", "Arco"}, {"type", "direction"}, {"group", 0}},
 					{{"name", "Pizzicato"}, {"type", "direction"}, {"group", 0}, {"symbol", "."}},
-					{{"name", "Staccato"},
-						{"type", "attribute"},
-						{"group", 1},
-						{"display", "symbol"},
+					{{"name", "Staccato"}, {"type", "attribute"}, {"group", 1}, {"display", "symbol"},
 						{"symbol", "staccato"}}}}});
 	// The lane's labels: the name where the articulation shows nothing else, the text it shows, or the symbol's
 	// artwork, with its name as the tooltip.

@@ -876,9 +876,6 @@ TEST_CASE("a floating info line opens its Articulations menu, which it makes in 
 			const Json found = stripElements("#strip button.articulation-menu");
 			return !found.empty() && found.at(0).at("visible") == true;
 		}));
-	INFO("button " << stripElements("#strip button.articulation-menu").at(0).at("box").dump()
-				   << " in a window of " << window.app.shell().bounds(floating).width << " x "
-				   << window.app.shell().bounds(floating).height);
 	select(); // a selection again, which the floating info line follows
 	REQUIRE(window.app.waitUntil(
 		[&]
@@ -909,7 +906,8 @@ TEST_CASE("a floating info line opens its Articulations menu, which it makes in 
 	// Docked again, the info line's window takes its menu away, and the docked one has a menu of its own.
 	docking.setStripPlace("project", "infoLine", "top");
 	REQUIRE(window.app.waitUntil([&docking] { return docking.stripWindow("infoLine") == nullptr; }));
-	REQUIRE(window.app.waitUntil([&] { return window.shows("#info-line textdisplay[field=articulations]", "Spiccato"); }));
+	REQUIRE(
+		window.app.waitUntil([&] { return window.shows("#info-line textdisplay[field=articulations]", "Spiccato"); }));
 	window.click("#info-line button.articulation-menu");
 	REQUIRE(window.app.waitUntil(
 		[&]
