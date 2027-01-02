@@ -4806,8 +4806,10 @@ namespace gnubase::engine
 				!routingLoops(project, output.channel, id))
 				channel.instrumentOutput = output;
 		}
-		dropUnplayableHeadLock(project);
+		// The side-chain sources go first: one that is about to go still makes a loop, and that loop would cost
+		// the head-locked feed a source that plays.
 		cleanSideChainSources(project, warnings);
+		dropUnplayableHeadLock(project);
 		for (const Json& item : json.at("media"))
 		{
 			const auto id = item.at("id").get<ObjectId>();
