@@ -3687,13 +3687,22 @@ namespace gnubase::ui
 				std::to_string(divider));
 		if (!sends && m_dividerTo < 0)
 			showDivider(divider);
-		// The active effects (reference manual p. 574), and in a slot that has a deactivated one that one too.
+		// The active effects (reference manual p. 574), and in a slot that has a deactivated one that one too. The
+		// slot's effect is always among them, by its id while its name isn't known, as in a new inspector before
+		// midiEffect.list answers: a select without its value takes the first option in its next update and sends that
+		// as the user's choice, which would remove the effect from the slot.
 		const auto effectsFor = [this](const std::string& loaded)
 		{
 			Options effects = {{"", m_strings.text("inserts.noEffect")}};
+			bool known = loaded.empty();
 			for (const Json& effect : m_midiEffects)
 				if (effect.at("active") == true || effect.at("id") == loaded)
+				{
 					effects.emplace_back(effect.at("id").get<std::string>(), effect.at("name").get<std::string>());
+					known = known || effect.at("id") == loaded;
+				}
+			if (!known)
+				effects.emplace_back(loaded, loaded);
 			return effects;
 		};
 		// A send plays to the track's own output or to another instrument track (p. 1106).
