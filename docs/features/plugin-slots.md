@@ -451,12 +451,12 @@ its editor through the `Gui` extension; the proxy forwards each call over the co
 host process. `floating` asks for a floating window and `scale` is the UI scale, the user setting `ui.scale` by
 default; the editor gets it multiplied by the plug-in's own factor, which `plugin.setEditorScale` sets
 ([plugin-editor-windows.md](plugin-editor-windows.md#scaling)). On success the job's
-result and a `plugin.editorOpened` event carry the slot, `floating`, `width`, `height`, `canResize` and `shown` (false
-while the plugin hid its editor). The engine tracks the open editor of each slot: opening a slot whose editor is
-already open is a no-op that calls neither create nor emits `plugin.editorOpened`, and its job's result is the current
-editor. `plugin.closeEditor` hides and destroys the editor the same way, its job's result has the slot, and it
-announces `plugin.editorClosed` with the slot; closing a slot with no editor open is a no-op without an event. Both
-commands take effect, and announce their events, in the order they are sent, also when a client sends them without
+result and a `plugin.editorOpened` event carry the slot, the plugin's `name`, `floating`, `width`, `height`, `canResize`
+and `shown` (false while the plugin hid its editor). The engine tracks the open editor of each slot: opening a slot
+whose editor is already open is a no-op that calls neither create nor emits `plugin.editorOpened`, and its job's result
+is the current editor. `plugin.closeEditor` hides and destroys the editor the same way, its job's result has the slot,
+and it announces `plugin.editorClosed` with the slot; closing a slot with no editor open is a no-op without an event.
+Both commands take effect, and announce their events, in the order they are sent, also when a client sends them without
 waiting between: a slot's editor jobs finish one after the other. When a slot's plugin goes away (removal,
 replacement, a host crash or a reload), the engine closes its editor and announces `plugin.editorClosed` once. Both
 commands require the same plugin instance that made the request, as their internal completion commands check by plugin
@@ -472,8 +472,8 @@ size. The job's result and a `plugin.editorResized` event carry the slot and the
 editor already has is a no-op without an event, and the job's result has the slot and `shown`. When the state changes
 it announces `plugin.editorShown` or `plugin.editorHidden` with the slot, and it fails when the slot has no plugin, its
 plugin failed, its editor isn't open, the plugin has no editor or refuses to show or hide it.
-`plugin.setEditorScale` scales the editors of a slot's plug-in by a factor (`scale`, 0.5 to 4) on top of the UI scale,
-for every slot with that plug-in; `plugin.editorResized` announces the new size of the open ones, but an open LV2 editor
+`plugin.setEditorScale` scales the editors of a slot's plug-in, or of the one with the id `plugin`, by a factor (`scale`,
+0.5 to 4) on top of the UI scale, for every slot with that plug-in; `plugin.editorResized` announces the new size of the open ones, but an open LV2 editor
 takes the scale the next time it opens
 ([plugin-editor-windows.md](plugin-editor-windows.md#scaling)). Hide Plug-in Windows
 shows and hides the open editors with it, and Close All Plug-in Windows closes them with `plugin.closeEditor`
@@ -611,14 +611,14 @@ built-in effects of `processor.list` and the third-party effects of `plugins.get
 hidden and are in the active effect collection (not the instruments) — with a search field and favorites (the user
 setting `ui.effectFavorites`), and sends the chosen one with `plugin.insert` at the end of the packed slot list when the
 row is empty past the last plugin, while a loaded slot's selector replaces its effect in one undo step (`plugin.remove`
-and `plugin.insert` in one `history.transaction`) and offers No Effect to remove it; a loaded slot's name opens its
-control panel, whose parameter controls send `parameter.set`, and so does its edit button for a built-in effect or an
-external one, whose panel has the hardware's delay and gains ([external-hardware.md](external-hardware.md)). For a
-hosted plugin the edit button opens and closes the plugin's own editor window ([#69](plugin-editor-windows.md)), or the
-control panel if the plugin can't open one. Bypass and Activate per slot send
-`plugin.set`, and a slot's context menu selects an effect for the slot or removes it. Its labels, tooltips and selector
-text come from the string table (`inserts.*`), with plugin, parameter and track names as user data
-([localization.md](localization.md)).
+and `plugin.insert` in one `history.transaction`) and offers No Effect to remove it. The name and the edit button of a
+slot with a built-in effect or an external one open its control panel, whose parameter controls send `parameter.set`; an
+external effect's has the hardware's delay and gains ([external-hardware.md](external-hardware.md)). For a hosted plugin
+the name opens the plugin's own editor window ([#69](plugin-editor-windows.md)) and the edit button opens and closes it;
+if the plugin can't open one, they open the control panel, as Switch to Generic Editor in the slot's menu does. Bypass
+and Activate per slot send `plugin.set`, and a slot's context menu selects an effect for the slot or removes it. Its
+labels, tooltips and selector text come from the string table (`inserts.*`), with plugin, parameter and track names as
+user data ([localization.md](localization.md)).
 
 The effect selector lists the active effect collection in its order, with its folders as headers and its separators
 (`src/ui/collectionmenu.h`, which the instrument selector uses too). A folder without an effect to show has no header, a
@@ -692,7 +692,8 @@ a switch keeps the focus. Add Side-Chain Source offers the audio channels that c
 (`gnubase.ui.sideChainSources`, from `ui::routesTo`) and aren't sources of the selected input already, and adds one at
 0 dB after its fader; a channel that plays into the input and is also a source has a row for each, and both connections
 play: at 0 dB their sum is twice the signal's amplitude. The panel follows the project's changes, reading the project
-again only when tracks, channels or routes change, and closes when its plugin goes.
+again only when tracks, channels or routes change, and closes when its plugin goes. The same panel sets up the
+side-chains of a channel strip's dynamics, opened from the strip's menu ([channel-strip.md](channel-strip.md)).
 
 ## Checks
 
@@ -978,9 +979,8 @@ again only when tracks, channels or routes change, and closes when its plugin go
 
 - Recalling a mixer snapshot makes a hosted plugin again whenever its state differs from the saved one, also if only an
   automation lane moved its parameters since.
-- Editor windows on Linux, editor headers, the host process's key forwarding, `IPlugView::onKeyDown` and
-  `IComponentHandler2::requestOpenEditor` are still #69's ([plugin-editor-windows.md](plugin-editor-windows.md),
-  [plugin-editor-keys.md](plugin-editor-keys.md)).
+- A plug-in can't open its own editor: `IComponentHandler2::requestOpenEditor` is refused. What else is left for the
+  editors' windows is in [plugin-editor-windows.md](plugin-editor-windows.md#not-yet).
 - An instrument slot hosts a plugin instrument already (#73), with its parameters, state, presets, automation
   and further outputs wired; its A/B settings are not in this slice.
 - Built-in instruments take no side-chain input, as the reference manual has them: its chapters on the sampler track

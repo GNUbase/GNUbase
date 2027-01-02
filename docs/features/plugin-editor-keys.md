@@ -41,7 +41,7 @@ keys that are selected through the X Input Extension.
 The scancode comes from the X server's keycode, which is Linux' own (evdev) plus 8, and the character is the first one
 on the key in the active layout, for Latin-1 and the keys whose symbol names a Unicode character. A key that repeats
 sends only presses. When the focus leaves the frame and its view, the keys that are down are released, as on Windows.
-Keys of floating editors stay in the plug-in.
+Keys of floating editors stay in the plug-in: their windows select their keys.
 
 ## Finding them on macOS
 
@@ -51,8 +51,9 @@ none takes it, so a view that reads its keys in `keyDown:` only keeps those with
 a key's release while Command is down: the host process's event loop passes it to the window itself. The scancode comes
 from the key's virtual key code, which is its place on the keyboard, except that an ISO keyboard has the codes of the
 key under Escape and the one next to the left Shift swapped, which is undone as SDL does it. The character is the one
-on the key in the active layout; keys such as Return, the arrows and F1 have none. When another window gets the keys, those that are down are released, as on Windows. Keys of floating editors
-stay in the plug-in.
+on the key in the active layout; keys such as Return, the arrows and F1 have none. When another window gets the keys, those that are down are released, as on Windows. For the windows of a
+floating editor the host process puts a responder of its own at the end of their chain, where a key arrives that
+neither their views nor the window itself use.
 
 ## Across processes
 
@@ -87,7 +88,8 @@ GNUbase's window had the focus. MCP clients and scripts still see the events.
 - `tests/au_adapter_tests.mm` (`the keys an editor doesn't use reach the engine on macOS`): keys to a view that uses
   two of them, one with Command as a key equivalent and one in `keyDown:` only, with repeats, modifiers, releases, also
   while Command is down, and the release when another window gets the keys. (`the keys a CLAP or VST3 editor doesn't use
-  reach the engine on macOS`): a key that the view of a CLAP and of a VST3 plug-in in their frame leaves.
+  reach the engine on macOS`): a key that the view of a CLAP and of a VST3 plug-in in their frame leaves. (`a floating
+  editor's windows on macOS pass on their keys and hide while Kuhbeat is minimized`): one that a floating editor's leaves.
 - `tests/pluginhost_tests.cpp` (`a key code on macOS is the key's place on ANSI and ISO keyboards`): the two codes that
   an ISO keyboard swaps, and others that it doesn't.
 - `tests/pluginhost_tests.cpp` (`a key the editor didn't handle keeps every field through the notification's two

@@ -1162,6 +1162,24 @@ TEST_CASE("render points skip the latency of their path", "[integration]")
 			with(range, {{"channels", {a.channel}}, {"point", point}}), (std::string("point-") + point).c_str());
 		checkSame(actual, expected);
 	}
+
+	// A channel without inserts whose strip has a late side-chain source: the channel's own node waits for that, its
+	// source doesn't. The compressor leaves the audio as it is.
+	const RenderSession::Track b = project.addTrack("B");
+	run(project.client, "channel.set",
+		{{"channel", b.channel},
+			{"strip",
+				{{"compressor", {{"on", true}, {"threshold", 0.0}, {"ratio", 1.0}, {"sideChain", true}}},
+					{"limiter", {{"on", true}, {"threshold", 0.0}}}}}});
+	run(project.client, "channel.setSideChain",
+		{{"channel", b.channel}, {"sideChain", {{{"input", 1}, {"channel", a.channel}, {"level", 0.0}}}}});
+	for (const char* point : {"source", "inserts", "strip", "fader", "panner", "output"})
+	{
+		CAPTURE(point);
+		const std::vector<float> actual = project.exported(
+			with(range, {{"channels", {b.channel}}, {"point", point}}), (std::string("strip-") + point).c_str());
+		checkSame(actual, expected);
+	}
 }
 
 TEST_CASE("render in place lines up with the source when plugins report latency", "[integration]")

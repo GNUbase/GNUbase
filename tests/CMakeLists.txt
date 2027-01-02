@@ -262,6 +262,7 @@ add_executable(gnubase-tests
 	pluginslots_tests.cpp
 	peaks_tests.cpp
 	performance_tests.cpp
+	performancemonitor_ui_tests.cpp
 	pitchsegments_tests.cpp
 	pitchsegments_ui_tests.cpp
 	playback_tests.cpp
@@ -457,7 +458,9 @@ if(GNUBASE_TEST_PLUGINS)
 	add_executable(gnubase-testpluginhost pluginhost/main.cpp)
 	target_link_libraries(gnubase-testpluginhost PRIVATE gnubase-testformat)
 	gnubase_target_defaults(gnubase-testpluginhost)
-	target_sources(gnubase-tests PRIVATE pluginhost_tests.cpp)
+	target_sources(gnubase-tests PRIVATE
+		pluginhost_tests.cpp
+		testutils/editorframe.cpp testutils/editorframe.h)
 	target_sources(gnubase-tests PRIVATE pluginhostcounts_tests.cpp)
 	# The bridges (cmake/bridges.cmake), with the shipped plugin host, next to which they are, and their test plugins.
 	target_sources(gnubase-tests PRIVATE pluginbridge_tests.cpp)

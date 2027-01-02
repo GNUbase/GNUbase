@@ -161,9 +161,10 @@ namespace gnubase::engine::graph
 			entry[i] = channelNode;
 			outputNode[i] = channelNode;
 			// An instrument whose further outputs play on returns has a source node too: their path branches off
-			// after the instrument, before the latency of the channel's own strip.
-			if (channel.slots.empty() && (!channel.instrumentSlot || channel.instrumentSlot->outputs.empty()) &&
-				sources.count(channel.id) == 0)
+			// after the instrument, before the latency of the channel's own strip. So has a channel whose strip has
+			// side-chain sources: they meet the audio behind the source and its latency.
+			if (channel.stripSideChain.empty() && channel.slots.empty() &&
+				(!channel.instrumentSlot || channel.instrumentSlot->outputs.empty()) && sources.count(channel.id) == 0)
 				continue;
 			const auto addSlot = [&](const RenderSlot& slot, int& previous, bool& splitBefore, bool postFader)
 			{
@@ -451,6 +452,7 @@ namespace gnubase::engine::graph
 				// the ports of the modulators' places, past the instrument's 0.
 				for (const RenderModulator& modulator : destination.modulators)
 					addSideChain(modulator.sideChain, entry[d]);
+				addSideChain(destination.stripSideChain, firstChannel + static_cast<int>(d));
 			}
 			for (const RenderBus& destination : snapshot.busses)
 				for (const RenderSlot& slot : destination.slots)

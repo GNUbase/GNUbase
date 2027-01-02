@@ -296,16 +296,19 @@
 			end
 		end
 
+		-- The Favorites menu of the page that shows (pp. 50-51): the external effects' or the instruments'.
 		local function showFavorites()
 			local items, removes = {}, {}
-			for number, favorite in ipairs(dialog.external.favorites) do
+			local instruments = dialog.direction == "instruments"
+			for number, favorite in ipairs((instruments and dialog.instruments or dialog.external).favorites) do
 				local name = ' data-i18n-user="" onclick="AudioConnections.%s(' .. number .. ')">' ..
 					escape(favorite.name):gsub("%%", "%%%%") .. '</menuitem>'
 				items[number] = '<menuitem class="external-favorite"' .. name:format("applyFavorite")
 				removes[number] = '<menuitem class="external-favorite-remove"' .. name:format("removeFavorite")
 			end
 			local html = '<menuitem id="external-favorite-add" onclick="AudioConnections.saveFavorites()">' ..
-				escape(gnubase.ui.translate{id="audioConnections.addFavorite"}) .. '</menuitem>' .. table.concat(items)
+				escape(instruments and gnubase.ui.translate{id="audioConnections.addInstrumentFavorite"} or
+					gnubase.ui.translate{id="audioConnections.addFavorite"}) .. '</menuitem>' .. table.concat(items)
 			if #removes > 0 then
 				html = html .. '<menuitem id="external-favorites-remove" submenu="remove">' ..
 					escape(gnubase.ui.translate{id="audioConnections.removeFavorite"}) .. '<menu>' ..
@@ -353,12 +356,17 @@
 					'" onchange="AudioConnections.instrumentValue(' .. number .. ", '" .. value[1] .. "', event)\"/>"
 			end
 			local speakers = {}
-			for index, port in ipairs(instrument.returnPorts) do
-				speakers[#speakers + 1] = '<div class="bus-speaker"><span>' ..
-					escape(gnubase.ui.translate{id="audioConnections.returnChannel", arguments={index=tostring(index)}}) ..
-					'</span><select class="bus-port" side="returnPorts" speaker="' .. index ..
-					'" onchange="AudioConnections.instrumentPort(' .. number .. ', ' .. index .. ', element)">' ..
-					portOptions(port, dialog.inputs) .. '</select></div>'
+			for at = 0, #instrument.furtherReturns do
+				for index, port in ipairs(at == 0 and instrument.returnPorts or instrument.furtherReturns[at]) do
+					local label = #instrument.furtherReturns == 0 and
+						gnubase.ui.translate{id="audioConnections.returnChannel", arguments={index=tostring(index)}} or
+						gnubase.ui.translate{id="audioConnections.channelOfReturn",
+							arguments={number=tostring(at + 1), index=tostring(index)}}
+					speakers[#speakers + 1] = '<div class="bus-speaker"><span>' .. escape(label) ..
+						'</span><select class="bus-port" side="returnPorts" return="' .. at .. '" speaker="' .. index ..
+						'" onchange="AudioConnections.instrumentPort(' .. number .. ', ' .. at .. ', ' .. index ..
+						', element)">' .. portOptions(port, dialog.inputs) .. '</select></div>'
+				end
 			end
 			return '<listitem class="connection-bus connection-instrument' .. (collapsed and ' collapsed' or '') ..
 				'" instrument="' .. escape(instrument.name) .. '" value="instrument' .. number ..
@@ -411,7 +419,8 @@
 			end
 		end
 
-		-- The External Instruments page's own part, without reading the project: the instruments and their values.
+		-- The External Instruments page's own part, without reading the project: the instruments, their values and
+		-- favorites.
 		local function showInstruments()
 			dialog.instruments = gnubase.externalInstrument.list()
 			if not dialog.devices then loadDevices() end
@@ -421,6 +430,7 @@
 				dialog.rowsHtml = html
 			end
 			showInstrumentValues()
+			showFavorites()
 		end
 
 		-- Where a channel plays, as ui.connectionOutputs' values: "id", or "id:input" for another side-chain input of a
@@ -920,15 +930,20 @@
 			dialog.queueRefresh(true)
 		end
 
-		function dialog.instrumentPort(number, channel, element)
+		-- at: 0 for the main return, or the number of a further one.
+		function dialog.instrumentPort(number, at, channel, element)
 			if dialog.updating then return end
-			local instrument, ports = dialog.instruments.instruments[number], {}
-			for index, port in ipairs(instrument.returnPorts) do ports[index] = port end
+			local instrument, returns = dialog.instruments.instruments[number], {}
+			for index = 0, #instrument.furtherReturns do
+				returns[index] = {table.unpack(index == 0 and instrument.returnPorts or instrument.furtherReturns[index])}
+			end
 			local port = tostring(element:GetAttribute("value") or "")
-			if ports[channel] == port then return end
-			ports[channel] = port
-			if call(gnubase.externalInstrument.set, {name = instrument.name, returnPorts = ports}) then
-				instrument.returnPorts = ports
+			if returns[at][channel] == port then return end
+			returns[at][channel] = port
+			local field = at == 0 and "returnPorts" or "furtherReturns"
+			local value = at == 0 and returns[0] or {table.unpack(returns)}
+			if call(gnubase.externalInstrument.set, {name = instrument.name, [field] = value}) then
+				instrument[field] = value
 			end
 		end
 
@@ -987,21 +1002,33 @@
 			dialog.document:GetElementById("connections-message").inner_rml = job.state == "failed" and escape(job.error) or ""
 		end
 
+		-- The commands and the favorites of the page that shows.
+		local function hardware()
+			if dialog.direction == "instruments" then
+				return gnubase.externalInstrument, dialog.instruments.favorites
+			end
+			return gnubase.externalEffect, dialog.external.favorites
+		end
+
 		function dialog.saveFavorites()
-			local names = dialog.selectedEffects()
+			local instruments = dialog.direction == "instruments"
+			local names = instruments and dialog.selectedInstruments() or dialog.selectedEffects()
 			if #names == 0 then
 				dialog.document:GetElementById("connections-message").inner_rml =
-					escape(gnubase.ui.translate{id="audioConnections.selectEffect"})
+					escape(instruments and gnubase.ui.translate{id="audioConnections.selectInstrument"} or
+						gnubase.ui.translate{id="audioConnections.selectEffect"})
 			end
-			for _, name in ipairs(names) do call(gnubase.externalEffect.saveFavorite, {name = name}) end
+			for _, name in ipairs(names) do call(hardware().saveFavorite, {name = name}) end
 		end
 
 		function dialog.applyFavorite(number)
-			call(gnubase.externalEffect.applyFavorite, {name = dialog.external.favorites[number].name})
+			local commands, favorites = hardware()
+			call(commands.applyFavorite, {name = favorites[number].name})
 		end
 
 		function dialog.removeFavorite(number)
-			call(gnubase.externalEffect.removeFavorite, {name = dialog.external.favorites[number].name})
+			local commands, favorites = hardware()
+			call(commands.removeFavorite, {name = favorites[number].name})
 		end
 
 		function dialog.main(id)
@@ -1154,7 +1181,7 @@
 							values["audio.externalEffectFavorites"] ~= nil or devices ~= nil) then
 							dialog.queueRefresh(true)
 						elseif dialog.direction == "instruments" and (values["audio.externalInstruments"] ~= nil or
-							devices ~= nil) then
+							values["audio.externalInstrumentFavorites"] ~= nil or devices ~= nil) then
 							dialog.queueRefresh(true)
 						end
 						return
@@ -1209,7 +1236,7 @@
 				data-i18n="audioConnections.addCue"/>
 			<button class="external-only" id="connections-add-external" onclick="gnubase.ui.addExternalEffect{}"
 				data-i18n="audioConnections.addExternalEffect"/>
-			<button class="external-only" id="connections-favorites" menu="connections-favorites-menu"
+			<button class="external-only instrument-only" id="connections-favorites" menu="connections-favorites-menu"
 				data-i18n="audioConnections.favorites"/>
 			<button class="instrument-only" id="connections-add-instrument"
 				onclick="gnubase.ui.addExternalInstrument{}" data-i18n="audioConnections.addExternalInstrument"/>

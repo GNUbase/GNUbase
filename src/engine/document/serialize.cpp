@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/document/serialize.h"
 
+#include "engine/audio/externalinstruments.h"
 #include "engine/audio/fades.h"
 #include "engine/document/admstructure.h"
 #include "engine/document/chordpads.h"
@@ -1001,6 +1002,16 @@ namespace gnubase::engine
 		return json;
 	}
 
+	std::vector<int> soloLanesFromJson(const Json& json)
+	{
+		std::set<int> lanes;
+		if (json.is_array())
+			for (const Json& lane : json)
+				if (lane.is_number_integer() && lane.get<int64_t>() >= 0 && lane.get<int64_t>() <= 1000)
+					lanes.insert(lane.get<int>());
+		return {lanes.begin(), lanes.end()};
+	}
+
 	Json toJson(const Track& track)
 	{
 		Json json = {{"id", track.id}, {"type", trackTypeName(track.type)}, {"name", track.name},
@@ -1041,6 +1052,8 @@ namespace gnubase::engine
 			json["timeOffset"] = track.timeOffset;
 			json["timeOffsetOn"] = track.timeOffsetOn;
 		}
+		if (hasLanes(track.type))
+			json["soloLanes"] = track.soloLanes;
 		if (hasVersions(track.type))
 		{
 			// The versions without their events and parts, which toJson(const Project&) has.
@@ -1109,8 +1122,9 @@ namespace gnubase::engine
 			{"channels", channelCount(channel.format)}, {"input", channel.input},
 			{"inputChannel", channel.inputChannel ? Json(*channel.inputChannel) : Json(nullptr)},
 			{"output", channel.output}, {"instrument", channel.instrument},
-			{"instrumentActive", channel.instrumentActive}, {"instrumentParameters", std::move(parameters)},
-			{"sample", channel.sample}, {"settingsB", channel.settingsB},
+			{"instrumentActive", channel.instrumentActive}, {"instrumentBypass", channel.instrumentBypass},
+			{"instrumentParameters", std::move(parameters)}, {"sample", channel.sample},
+			{"settingsB", channel.settingsB},
 			{"otherParameters", channel.otherParameters ? list(*channel.otherParameters) : Json(nullptr)},
 			{"volume", channel.volume}, {"pan", channel.pan},
 			{"panner", channel.panner == StereoPanner::Combined ? "combined" : "balance"},
@@ -1165,19 +1179,16 @@ namespace gnubase::engine
 		json["pads"] = std::move(pads);
 		if (channel.instrumentSideChainEnabled.has_value())
 			json["instrumentSideChainEnabled"] = *channel.instrumentSideChainEnabled;
-		if (!channel.instrumentSideChain.empty())
-		{
-			Json sideChain = Json::array();
-			for (const SideChainSource& source : channel.instrumentSideChain)
+		for (const auto& [key, sources] : {std::pair{"instrumentSideChain", &channel.instrumentSideChain},
+				 {"stripSideChain", &channel.stripSideChain}})
+			for (const SideChainSource& source : *sources)
 			{
 				Json item = {{"input", source.input}, {"channel", source.channel}, {"level", source.level},
 					{"preFader", source.preFader}};
 				if (!source.enabled)
 					item["enabled"] = false;
-				sideChain.push_back(std::move(item));
+				json[key].push_back(std::move(item));
 			}
-			json["instrumentSideChain"] = std::move(sideChain);
-		}
 		if (channel.instrumentOutput.channel != 0)
 			json["instrumentOutput"] = {
 				{"channel", channel.instrumentOutput.channel}, {"output", channel.instrumentOutput.output}};
@@ -2018,7 +2029,7 @@ namespace gnubase::engine
 		for (const VisibilityConfiguration& configuration : visibility.configurations)
 			configurations.push_back({{"name", configuration.name}, {"hidden", configuration.hidden}});
 		return {{"hidden", visibility.hidden}, {"sync", visibility.sync}, {"configurations", configurations},
-			{"configuration", visibility.configuration}};
+			{"configuration", visibility.configuration}, {"hiddenTypes", visibility.hiddenTypes}};
 	}
 
 	TrackVisibility trackVisibilityFromJson(const Json& json)
@@ -2049,15 +2060,33 @@ namespace gnubase::engine
 		if (const auto configuration = json.find("configuration");
 			configuration != json.end() && configuration->is_string())
 			visibility.configuration = configuration->get<std::string>();
+		if (const auto types = json.find("hiddenTypes"); types != json.end() && types->is_array())
+			for (const Json& type : *types)
+				if (type.is_string())
+					visibility.hiddenTypes.push_back(type.get<std::string>());
 		return visibility;
 	}
 
-	Json toJson(const TrackLayout& layout)
+	Json toJson(const TrackLayout& layout, const Project& project)
 	{
 		Json heights = Json::array();
 		for (const auto& [track, height] : layout.heights)
 			heights.push_back({{"track", track}, {"height", height}});
-		return {{"heights", heights}, {"folded", layout.folded}};
+		Json json = {{"heights", std::move(heights)}, {"folded", layout.folded}};
+		for (const auto& [id, lanes] : layout.laneHeights)
+			if (const auto track = project.trackById.find(id); track != project.trackById.end())
+			{
+				std::map<int, double> byLane;
+				const std::vector<int>& order = track->second.laneOrder;
+				for (const auto& [key, height] : lanes)
+				{
+					const auto at = std::find(order.begin(), order.end(), key);
+					byLane[at == order.end() ? key : static_cast<int>(at - order.begin())] = height;
+				}
+				for (const auto& [lane, height] : byLane)
+					json["laneHeights"].push_back({{"track", id}, {"lane", lane}, {"height", height}});
+			}
+		return json;
 	}
 
 	TrackLayout trackLayoutFromJson(const Json& json)
@@ -2068,6 +2097,14 @@ namespace gnubase::engine
 				if (item.is_object() && item.value("track", Json()).is_number_unsigned() &&
 					item.value("height", Json()).is_number() && std::isfinite(item.at("height").get<double>()))
 					layout.heights[item.at("track").get<ObjectId>()] =
+						std::clamp(item.at("height").get<double>(), g_minTrackHeight, g_maxTrackHeight);
+		if (const auto heights = json.find("laneHeights"); heights != json.end() && heights->is_array())
+			for (const Json& item : *heights)
+				if (item.is_object() && item.value("track", Json()).is_number_unsigned() &&
+					item.value("lane", Json()).is_number_integer() && item.at("lane").get<int64_t>() >= 0 &&
+					item.at("lane").get<int64_t>() <= g_lastLane && item.value("height", Json()).is_number() &&
+					std::isfinite(item.at("height").get<double>()))
+					layout.laneHeights[item.at("track").get<ObjectId>()][item.at("lane").get<int>()] =
 						std::clamp(item.at("height").get<double>(), g_minTrackHeight, g_maxTrackHeight);
 		if (const auto folded = json.find("folded"); folded != json.end() && folded->is_array())
 			for (const Json& id : *folded)
@@ -2242,7 +2279,7 @@ namespace gnubase::engine
 			{"activeMarkerTrack", project.activeMarkerTrack}, {"snap", toJson(project.snap)},
 			{"nudge", toJson(project.nudge)}, {"mixers", mixersJson(project.mixers)},
 			{"mixerSnapshots", mixerSnapshotsJson(project.mixerSnapshots)},
-			{"trackVisibility", toJson(project.trackVisibility)}, {"trackLayout", toJson(project.trackLayout)},
+			{"trackVisibility", toJson(project.trackVisibility)}, {"trackLayout", toJson(project.trackLayout, project)},
 			{"metronome", metronome::toJson(project.metronome)}, {"workspaces", toJson(project.workspaces)},
 			{"exportQueue", exportQueueJson(project.exportQueue)}};
 		json.update(toJson(project.setup));
@@ -2935,15 +2972,22 @@ namespace gnubase::engine
 			if (field.choices.front() != nullptr)
 			{
 				const Json& given = json.at(field.key);
-				if (given == field.choices[0])
-					value = 0.0;
-				else if (given == field.choices[1])
-					value = 1.0;
-				else
-					throw std::invalid_argument(
-						module + "." + field.key + " must be " + field.choices[0] + " or " + field.choices[1]);
+				const size_t count = choiceCount(field);
+				std::string names;
+				for (size_t i = 0; i < count; ++i)
+				{
+					if (given == field.choices.at(i))
+					{
+						value = static_cast<double>(i);
+						return;
+					}
+					if (i > 0)
+						names += i + 1 == count ? " or " : ", ";
+					names += field.choices.at(i);
+				}
+				throw std::invalid_argument(module + "." + field.key + " must be " + names);
 			}
-			else if (info->stepped)
+			if (info->stepped)
 			{
 				bool on = value >= 0.5;
 				read(json, field.key, on, module);
@@ -3176,7 +3220,7 @@ namespace gnubase::engine
 			const processors::ParameterInfo* info = findStripParameter(field.id);
 			Json& given = json["strip"][field.module][field.key];
 			if (field.choices.front() != nullptr)
-				given = field.choices.at(value >= 0.5 ? 1 : 0);
+				given = field.choices.at(static_cast<size_t>(std::lround(value)));
 			else if (info != nullptr && info->stepped)
 				given = value >= 0.5;
 			else
@@ -3759,6 +3803,34 @@ namespace gnubase::engine
 
 	namespace
 	{
+		// The track list's layout, of files from before #491 none.
+		void readTrackLayout(Project& project, const Json& json)
+		{
+			project.trackLayout = trackLayoutFromJson(json.value("trackLayout", Json::object()));
+			// Only the project's tracks and busses have heights, only lanes of tracks with lanes, and only folders
+			// fold: a hand-edited file's others are left out (#991).
+			std::map<ObjectId, double>& heights = project.trackLayout.heights;
+			for (auto height = heights.begin(); height != heights.end();)
+				height = project.trackById.count(height->first) != 0 || isBus(project, height->first)
+					? std::next(height)
+					: heights.erase(height);
+			auto& laneHeights = project.trackLayout.laneHeights;
+			for (auto lanes = laneHeights.begin(); lanes != laneHeights.end();)
+				if (const auto track = project.trackById.find(lanes->first);
+					track != project.trackById.end() && hasLanes(track->second.type))
+					++lanes;
+				else
+					lanes = laneHeights.erase(lanes);
+			std::vector<ObjectId>& folded = project.trackLayout.folded;
+			folded.erase(std::remove_if(folded.begin(), folded.end(),
+							 [&project](ObjectId id)
+							 {
+								 const auto track = project.trackById.find(id);
+								 return track == project.trackById.end() || track->second.type != TrackType::Folder;
+							 }),
+				folded.end());
+		}
+
 		void readSavedConfigurations(Project& project, const Json& json)
 		{
 			project.workspaces = workspacesFromJson(json.value("workspaces", Json::object()));   // before #163: none
@@ -3768,6 +3840,39 @@ namespace gnubase::engine
 			project.mixerSnapshots = mixerSnapshotsFromJson(json.value("mixerSnapshots", Json::array()));
 			layeredFromJson(project, json.value("layered", Json::array())); // before #1854: none, after the tracks
 			modulatorsFromJson(project, json.value("modulators", Json::array())); // before #187: none, after them too
+		}
+
+		// Drops the side-chain sources of hosted instruments and channel strips that are gone, have no audio or would
+		// make a loop. A built-in instrument or an empty slot has none, and neither has the strip of a channel without
+		// audio.
+		void cleanSideChainSources(Project& project, std::vector<std::string>* warnings)
+		{
+			for (auto& [id, channel] : project.channels)
+			{
+				if (channel.instrument.empty() || processors::findBuiltin(channel.instrument) != nullptr ||
+					!isPluginId(channel.instrument))
+					channel.clearInstrumentSideChain();
+				if (channel.format == ChannelFormat::None)
+					channel.stripSideChain.clear();
+				const ObjectId channelId = id;
+				const auto clean = [&](std::vector<SideChainSource>& sources, uint32_t inputs)
+				{
+					sources.erase(std::remove_if(sources.begin(), sources.end(),
+									  [&project, channelId, inputs](const SideChainSource& source)
+									  {
+										  const auto found = project.channels.find(source.channel);
+										  return source.input >= inputs || found == project.channels.end() ||
+											  found->second.format == ChannelFormat::None ||
+											  routingLoops(project, source.channel, channelId);
+									  }),
+						sources.end());
+					for (SideChainSource& source : sources)
+						source.level = levelFromJson(source.level, project.maxVolume,
+							"channel " + std::to_string(channelId) + " side-chain level", warnings);
+				};
+				clean(channel.instrumentSideChain, g_maxSideChainInputs);
+				clean(channel.stripSideChain, static_cast<uint32_t>(g_stripSideChains.size()));
+			}
 		}
 
 		// Only a route to a plugin's side-chain input has one (#74); a hand-edited one of another route is left out.
@@ -3942,6 +4047,8 @@ namespace gnubase::engine
 			if (const Json extension = item.value("extension", Json(nullptr));
 				track.type == TrackType::Audio && extension.is_object())
 				track.extension = {extension.value("plugin", std::string()), extension.value("name", std::string())};
+			if (hasLanes(track.type)) // files from before #3371 solo none
+				track.soloLanes = soloLanesFromJson(item.value("soloLanes", Json::array()));
 			if (track.type == TrackType::Audio) // files from before #3373 have none
 				track.recordFolder = item.value("recordFolder", std::string());
 			// Files from before #195 have no quick controls.
@@ -4435,6 +4542,8 @@ namespace gnubase::engine
 			if (item.contains("instrumentSideChain"))
 				channel.instrumentSideChain =
 					sideChainFromJson(item.at("instrumentSideChain"), name, "instrumentSideChain");
+			if (item.contains("stripSideChain"))
+				channel.stripSideChain = sideChainFromJson(item.at("stripSideChain"), name, "stripSideChain");
 			if (const Json output = item.value("instrumentOutput", Json()); output.is_object())
 				channel.instrumentOutput = {output.value("channel", ObjectId{0}), output.value("output", 0U)};
 			channel.instrumentState = instrumentStateFromJson(item, channel.instrument, name, "instrumentState");
@@ -4443,6 +4552,8 @@ namespace gnubase::engine
 			channel.sample = channel.instrument == "sampler" ? item.value("sample", ObjectId{0}) : 0;
 			// Files from before activation and A/B settings have an active instrument and A alone.
 			channel.instrumentActive = item.value("instrumentActive", true);
+			channel.instrumentBypass =
+				item.value("instrumentBypass", false) && externalInstrumentName(channel.instrument).has_value();
 			channel.settingsB = !channel.instrument.empty() && item.value("settingsB", false);
 			channel.otherParameters.reset();
 			if (const Json other = item.value("otherParameters", Json());
@@ -4693,30 +4804,7 @@ namespace gnubase::engine
 				!routingLoops(project, output.channel, id))
 				channel.instrumentOutput = output;
 		}
-		// The same for a hosted instrument's side-chain sources; a built-in instrument or an empty slot has none.
-		for (auto& [id, channel] : project.channels)
-		{
-			if (channel.instrument.empty() || processors::findBuiltin(channel.instrument) != nullptr ||
-				!isPluginId(channel.instrument))
-			{
-				channel.clearInstrumentSideChain();
-				continue;
-			}
-			const ObjectId channelId = id;
-			std::vector<SideChainSource>& sources = channel.instrumentSideChain;
-			sources.erase(std::remove_if(sources.begin(), sources.end(),
-							  [&project, channelId](const SideChainSource& source)
-							  {
-								  const auto found = project.channels.find(source.channel);
-								  return found == project.channels.end() ||
-									  found->second.format == ChannelFormat::None ||
-									  routingLoops(project, source.channel, channelId);
-							  }),
-				sources.end());
-			for (SideChainSource& source : sources)
-				source.level = levelFromJson(
-					source.level, project.maxVolume, "channel " + std::to_string(id) + " side-chain level", warnings);
-		}
+		cleanSideChainSources(project, warnings);
 		for (const Json& item : json.at("media"))
 		{
 			const auto id = item.at("id").get<ObjectId>();
@@ -5152,25 +5240,8 @@ namespace gnubase::engine
 				name != "lower" && view.value("linked", false)}; // before #542: none; the lower zone is never linked
 		// Files from before #166 have none.
 		project.trackVisibility = trackVisibilityFromJson(json.value("trackVisibility", Json::object()));
-		project.trackLayout = trackLayoutFromJson(json.value("trackLayout", Json::object())); // before #491: none
+		readTrackLayout(project, json);
 		readSavedConfigurations(project, json);
-		{
-			// Only the project's tracks and busses have heights and only folders fold: a hand-edited file's others are
-			// left out (#991).
-			std::map<ObjectId, double>& heights = project.trackLayout.heights;
-			for (auto height = heights.begin(); height != heights.end();)
-				height = project.trackById.count(height->first) != 0 || isBus(project, height->first)
-					? std::next(height)
-					: heights.erase(height);
-			std::vector<ObjectId>& folded = project.trackLayout.folded;
-			folded.erase(std::remove_if(folded.begin(), folded.end(),
-							 [&project](ObjectId id)
-							 {
-								 const auto track = project.trackById.find(id);
-								 return track == project.trackById.end() || track->second.type != TrackType::Folder;
-							 }),
-				folded.end());
-		}
 		// A file's track visibility is checked as trackVisibility.set checks it, and hidden folders hide
 		// the tracks inside them (#906).
 		sanitizeTrackVisibility(project);

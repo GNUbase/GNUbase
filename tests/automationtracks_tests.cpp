@@ -231,9 +231,9 @@ TEST_CASE("automation tracks show and hide below their track, and the parameter 
 	f.app.ui().click(std::nullopt, {".automation-parameter", 1, std::nullopt}, ui::MouseButton::Left, 1, {});
 	f.app.shell().step(std::chrono::milliseconds(0));
 	REQUIRE(hasClass(elements(f.app, "#automation-parameter-menu").at(0), "open"));
-	// The fader's five, the 68 of the channel strip's sections, three controls per audio send and the eight
+	// The fader's five, the 109 of the channel strip's sections, three controls per audio send and the eight
 	// direct routing switches.
-	CHECK(elements(f.app, "#automation-parameter-menu menuitem.automation-target").size() == 5 + 68 + (3 * 16) + 8);
+	CHECK(elements(f.app, "#automation-parameter-menu menuitem.automation-target").size() == 5 + 109 + (3 * 16) + 8);
 	CHECK(elements(f.app, "#automation-parameter-menu menuitem.checked").at(0).value("text", "") == "Pan");
 	// The selector is taller than the window and opens at its top, where it stays while the search narrows it and
 	// when the search text goes again (#1665): it doesn't jump under its button.
@@ -252,7 +252,7 @@ TEST_CASE("automation tracks show and hide below their track, and the parameter 
 		f.app.ui().key(std::nullopt, "Backspace");
 	CHECK(top() == opened);
 	CHECK(elements(f.app, "#automation-parameter-menu menuitem.automation-target:not(.hidden)").size() ==
-		5 + 68 + (3 * 16) + 8);
+		5 + 109 + (3 * 16) + 8);
 	f.app.ui().text(std::nullopt, "LEFT");
 	CHECK(top() == opened);
 	CHECK(elements(f.app, "#automation-parameter-menu menuitem.automation-target:not(.hidden)").size() == 1);
@@ -1439,8 +1439,9 @@ TEST_CASE("a track's lanes come between its own lane and its automation tracks, 
 	f.app.shell().step(std::chrono::milliseconds(0));
 	const Json trackRow = elements(f.app, row(f.track)).at(0).at("box");
 	CHECK(trackRow.at("height").get<int>() == static_cast<int>(4 * ui::g_trackHeight));
-	CHECK(elements(f.app, ".automation-row").size() == 1);
-	CHECK(elements(f.app, ".automation-row").at(0).at("box").at("y") == f.box(volume).at("y"));
+	// The lanes' headers are rows without an automation lane.
+	CHECK(elements(f.app, ".automation-row[lane]").size() == 1);
+	CHECK(elements(f.app, ".automation-row[lane]").at(0).at("box").at("y") == f.box(volume).at("y"));
 	// The command again hides them.
 	f.app.keys().run("track.toggleLanesSelected", Json::object(), f.app.main(), nullptr);
 	REQUIRE(f.app.waitUntil([&] { return f.display.laneTakes() == std::vector<int>{-1, -1}; }));

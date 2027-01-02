@@ -86,9 +86,10 @@ the project (#491).
 - **Track heights and folded folders** (pp. 217, 225, #491): `trackLayout.get` and `trackLayout.set`
   (`src/engine/document/trackvisibility.cpp`) keep `Project::trackLayout`: `heights`, each track's height in dp before
   vertical zoom (20 to 400), by track, and by bus for the rows of busses ([automation-tracks.md](automation-tracks.md)),
-  and `folded`, the folded folder tracks. `heights` sets the given tracks' and leaves the others; `folded` replaces the
-  folded folders among the tracks that are there and keeps the fold states of removed tracks, and refuses tracks that
-  aren't folders. Like the track visibility they are settings, not undo steps, and saved with the project in GNUbase's
+  `laneHeights`, those that lanes have of their own, by track and lane (p. 227, #3371, [comping.md](comping.md)), left
+  out while there are none, and `folded`, the folded folder tracks. `heights` and `laneHeights` set the given tracks'
+  and lanes' and leave the others; `folded` replaces the folded folders among the tracks that are there and keeps the
+  fold states of removed tracks, and refuses tracks that aren't folders. Like the track visibility they are settings, not undo steps, and saved with the project in GNUbase's
   extra entry (`trackLayout` in `project.get`), empty for files from before; tracks that are gone are left out of what
   `trackLayout.get` returns, though the project keeps their heights and fold states for undo, which a set of heights and
   a set of folded folders both keep, so undo and redo emit `trackLayout.changed` too when a track with a height or a
@@ -111,7 +112,9 @@ sends engine commands, so whatever another client changes shows at once.
 
 ```
 #track-list                       the element the document gives it, with the context menu #track-list-menu
-  .track-list-header              the global track controls: #add-track, #track-controls-settings (document)
+  .track-list-header              the global track controls: #add-track, #track-controls-settings (document),
+                                  #track-type-filter and #track-visibility-agents (icon-only, with their tooltips;
+                                  track-visibility.md) and #visible-track-count, the tracks the list shows
   .track-rows                     clips the rows, under the overview line and ruler's height
     listview.tracks[multiple]     the list view (widgets.md), scrolled with the event display
       listitem[value=<id>][level][type]   a tree row per track; .selected, .disabled, .renaming, .versions,
@@ -229,12 +232,13 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   ([ruler-tracks.md](ruler-tracks.md)), video tracks `mute`, `lock`, `showThumbnails` (Show Thumbnails) and
   `showFrameNumbers` (Show Frame Numbers, p. 166, [video.md](video.md)), and marker tracks `addPositionMarker`,
   `addCycleMarker`, `activateMarkerTrack`, `markerLocate`, `markerCycle` and `markerZoom` ([markers.md](markers.md)).
-  The defaults: mute, solo, record, monitor, read and write on audio tracks; the same and latency compensation on
-  instrument and MIDI tracks, with Edit Instrument on instrument tracks; mute, solo, read and write on group and effect
-  tracks; mute, solo, read and group editing on folder tracks (one with a group channel can add write and trim); all
-  but the visible tempo limits on the tempo track; all four on ruler tracks; all six on marker tracks; mute, lock,
-  showThumbnails and showFrameNumbers on video tracks. A track a freeze locks has Record Enable and Monitor disabled,
-  also a MIDI track that plays into a frozen instrument track (p. 220, [render-in-place.md](render-in-place.md)).
+  The defaults: mute, solo, record, monitor, read, write and Show Lanes on audio tracks; the same and latency
+  compensation on instrument and MIDI tracks, with Edit Instrument on instrument tracks; mute, solo, read and write on
+  group and effect tracks; mute, solo, read and group editing on folder tracks (one with a group channel can add write
+  and trim); all but the visible tempo limits on the tempo track; all four on ruler tracks; all six on marker
+  tracks; mute, lock, showThumbnails and showFrameNumbers on video tracks. A track a freeze locks has Record Enable and
+  Monitor disabled, also a MIDI track that plays into a frozen instrument track (p. 220,
+  [render-in-place.md](render-in-place.md)).
 - **Lock** (pp. 171-180, 192). `lock` protects the events of audio, instrument and MIDI tracks from editing, and shows on
   group and effect tracks too: a click sends `track.set` `lock`, `.checked` while on. The track controls settings dialog
   offers it; it isn't a default ([track-lock.md](track-lock.md)).
@@ -242,6 +246,8 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   instrument tracks (`channel.set`'s `latencyCompensation`, `.checked` while on, `disabled` on tracks where it does not
   apply): a click sends `channel.set` as the other switches do, and the track controls settings dialog offers it for
   MIDI and instrument tracks, where it is among their default controls ([midi-recording.md](midi-recording.md)).
+- **Show Lanes** (p. 226). `showLanes` shows the lanes of an audio, instrument or MIDI track below it, with their headers
+  and Solo buttons, `.checked` while they show: view state, as in the context menu ([comping.md](comping.md)).
 - **Volume and Pan** (pp. 192–193). `volume` and `pan` are track controls of tracks with a channel: audio, instrument,
   group, effect and folder tracks with a group channel use `channel.set` `volume` (dB, from silence at the slider's left
   end to the project's `maxVolume` on the right on the volume scale of [widgets.md](widgets.md), 0.1 dB steps) and `pan` (-1 to 1, 0.01 steps); MIDI tracks use
@@ -307,7 +313,8 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   engine's heights, also those that came during the drag. A drag whose release never reached the list's document ends
   when the list learns that the button is up (RmlUi clears `:active`): on the next move, also over the event display, it
   sends the heights it changed, and a press on the list still ends one whose button up wasn't heard. `project.reset`
-  ends it without sending anything. Heights are the project's, saved with it, but not in its undo history.
+  ends it without sending anything. Heights are the project's, saved with it, but not in its undo history. Lanes are
+  sized the same way by their headers ([comping.md](comping.md)).
 - **Folding** (p. 225): a folder's toggle, or Right and Left on the selected folder, folds and unfolds it; the tracks
   inside a folded folder leave the list and the event display (`EventDisplay::setHiddenTracks`) and still play.
   Project > Track Folding: Toggle Selected Track, Fold Tracks, Unfold Tracks and Flip Fold States
@@ -426,12 +433,11 @@ pseudo mode.
 
 ## Not yet
 
-The Show Lanes control and the lanes' headers ([comping.md](comping.md)), dividing the track list, track visibility
-agents and the track type filter, track presets, track pictures, edit channel settings, the programs
-and presets of instrument plugins for Programs (#73, #72), the track height presets menu, snap track heights, the
-preferences dialog's page for `ui.removeTracksWarning` and `ui.upDownSelectsTracksOnly` (#162). Folders' group
-channels, data blocks and Move Selected Tracks to New Folder are in [folder-tracks.md](folder-tracks.md). The mixer's
-R and W are in [mixer-window.md](mixer-window.md).
+Dividing the track list, track presets, track pictures, edit channel settings, the programs and presets of instrument
+plugins for Programs (#73, #72), the track height presets menu, snap track heights, the preferences dialog's page
+for `ui.removeTracksWarning` and `ui.upDownSelectsTracksOnly` (#162). Folders' group channels, data blocks and Move
+Selected Tracks to New Folder are in [folder-tracks.md](folder-tracks.md). The mixer's R and W are in
+[mixer-window.md](mixer-window.md).
 
 The optional MIDI Output Routing control uses cached port names and the shared project state. An unavailable selected
 port or missing device remains listed. A device choice updates Programs to its patches; Not Connected clears the direct

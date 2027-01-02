@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <string>
 #include <variant>
 #include <vector>
@@ -750,4 +751,147 @@ TEST_CASE("an inactive version's shared audio copies stay alike on a new time ba
 	CHECK(contents(playing.back()) == alike);
 	CHECK(contents(stashed.front()) == alike);
 	CHECK(contents(stashed.back()) == alike);
+}
+
+TEST_CASE("Create Lanes from Versions puts a copy of every version on lanes of a new one (#3371)", "[integration]")
+{
+	Fixture f;
+	f.call("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 1}});
+	const int64_t clip = f.clip();
+	const int64_t audio = f.track("audio");
+	const int64_t midi = f.track("midi", "musical");
+	const int64_t single = f.track("audio");
+	const int64_t first = f.event(audio, clip, 0, 0, 1000);
+	f.midiPart(midi, 0);
+	CHECK_THAT(f.fails("trackVersion.toLanes", {{"tracks", {audio, midi}}}), ContainsSubstring("only one version"));
+	f.call("trackVersion.add", {{"tracks", {audio, midi}}});
+	for (const int lane : {0, 2})
+	{
+		const int64_t event = f.event(audio, clip, 0, 2000 + (lane * 500), 1000);
+		f.call("event.set", {{"events", {event}}, {"lane", lane}});
+	}
+	f.midiPart(midi, 0);
+	f.call("trackVersion.add", {{"tracks", {audio}}}); // empty: no lane
+	f.call("trackVersion.activate", {{"tracks", {audio}}, {"version", 1}});
+	const std::vector<float> before = f.render(1000);
+
+	const Json made = f.call("trackVersion.toLanes", {{"tracks", {audio, midi, single}}}).at("tracks");
+	CHECK(made.size() == 2);
+	CHECK(f.names(audio) == std::vector<std::string>{"v1", "v2", "v3", "Lanes from Version"});
+	CHECK(f.active(audio) == f.active(midi));
+	CHECK(f.names(single) == std::vector<std::string>{"v1"});
+	// The first version's take on the first lane, in front as it played before; the second's on the two lanes it used
+	// and the one between them.
+	std::map<int, int64_t> offsets;
+	const Json project = f.call("project.get");
+	for (const Json& event : project.at("audioEvents"))
+	{
+		offsets[event.at("lane").get<int>()] = event.at("offset").get<int64_t>();
+		CHECK(event.at("id") != first);
+	}
+	CHECK(offsets == std::map<int, int64_t>{{0, 0}, {1, 2000}, {3, 3000}});
+	CHECK(f.render(1000) == before);
+	REQUIRE(project.at("midiParts").size() == 2);
+	for (const Json& part : project.at("midiParts"))
+		CHECK(part.at("mute") == true);
+	CHECK(f.call("history.get").at("steps").back().at("action") == "Create Lanes from Versions");
+
+	// The original versions are kept.
+	f.call("trackVersion.activate", {{"tracks", {audio}}, {"version", 1}});
+	CHECK(f.on("audioEvents", audio) == std::vector<int64_t>{first});
+	f.call("history.undo");
+	f.call("history.undo");
+	CHECK(f.names(audio) == std::vector<std::string>{"v1", "v2", "v3"});
+	CHECK(f.on("audioEvents", audio) == std::vector<int64_t>{first});
+}
+
+TEST_CASE("Create Lanes from Versions moves the soloed lanes along with the active version's (#3371)", "[integration]")
+{
+	Fixture f;
+	f.call("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 1}});
+	const int64_t clip = f.clip();
+	const int64_t audio = f.track("audio");
+	f.event(audio, clip, 0, 0, 1000);
+	f.call("trackVersion.add", {{"tracks", {audio}}});
+	const int second = f.active(audio);
+	for (const int lane : {0, 2})
+	{
+		const int64_t event = f.event(audio, clip, 0, 2000 + (lane * 500), 1000);
+		f.call("event.set", {{"events", {event}}, {"lane", lane}});
+	}
+	f.call("trackVersion.add", {{"tracks", {audio}}});
+	f.event(audio, clip, 0, 4000, 1000);
+	f.call("trackVersion.activate", {{"tracks", {audio}}, {"version", second}});
+	// The second version's last lane is 2, so a Solo on lane 3 doesn't count, nor does it on the third version's lane.
+	f.call("track.set", {{"track", audio}, {"soloLanes", {0, 3}}});
+	const std::vector<float> before = f.render(1000);
+	CHECK(before.at(10) == ramp(2010));
+
+	f.call("trackVersion.toLanes", {{"tracks", {audio}}});
+	CHECK(f.trackJson(audio).at("soloLanes") == Json{1});
+	CHECK(f.render(1000) == before);
+	f.call("history.undo");
+	CHECK(f.trackJson(audio).at("soloLanes") == Json{0, 3});
+	CHECK(f.render(1000) == before);
+}
+
+TEST_CASE("Create Versions from Lanes adds a version for each lane and keeps the lanes (#3371)", "[unit]")
+{
+	Fixture f;
+	const int64_t clip = f.clip();
+	const int64_t audio = f.track("audio");
+	const int64_t midi = f.track("midi", "musical");
+	const int64_t back = f.event(audio, clip, 0, 0, 1000);
+	const int64_t front = f.event(audio, clip, 900, 2000, 1000);
+	f.call("event.set", {{"events", {front}}, {"lane", 2}});
+	f.call("crossfade.set", {{"from", back}, {"to", front}});
+	const int64_t muted = f.midiPart(midi, 0);
+	const int64_t played = f.midiPart(midi, 0);
+	f.call("event.set", {{"events", {played}}, {"lane", 1}});
+	f.call("event.set", {{"events", {muted}}, {"mute", true}});
+	const auto contents = [&f](int64_t track, int version, const char* kind)
+	{
+		const Json project = f.call("project.get");
+		for (const Json& each : project.at("versionContents"))
+			if (each.at("track") == track && each.at("version") == version)
+				return each.at(kind);
+		return Json::array();
+	};
+
+	f.call("trackVersion.fromLanes", {{"tracks", {audio, midi}}});
+	CHECK(f.names(audio) == std::vector<std::string>{"v1", "v2", "v3"});
+	CHECK(f.names(midi) == std::vector<std::string>{"v1", "v2", "v3"});
+	// The active version stays with its lanes, and the new ones share their IDs across the tracks.
+	CHECK(f.active(audio) == 1);
+	CHECK(f.on("audioEvents", audio) == std::vector<int64_t>{back, front});
+	const auto id = [&f](int64_t track, size_t version)
+	{ return f.trackJson(track).at("versions").at(version).at("id").get<int>(); };
+	CHECK(id(audio, 1) == id(midi, 1));
+	CHECK(id(audio, 2) == id(midi, 2));
+	const Json second = contents(audio, id(audio, 2), "audioEvents");
+	REQUIRE(second.size() == 1);
+	CHECK(second.at(0).at("offset") == 2000);
+	CHECK(second.at(0).at("lane") == 0);
+	CHECK(second.at(0).at("id") != front);
+	CHECK(second.at(0).at("crossfade") == nullptr);
+	// The take that only another's muted plays in its version.
+	const Json lap = contents(midi, id(midi, 1), "midiParts");
+	REQUIRE(lap.size() == 1);
+	CHECK(lap.at(0).at("mute") == false);
+	CHECK(lap.at(0).at("notes").size() == 1);
+	CHECK(f.part(muted).at("mute") == true);
+	CHECK(f.call("history.get").at("steps").back().at("action") == "Create Versions from Lanes");
+	f.call("history.undo");
+	CHECK(f.names(audio) == std::vector<std::string>{"v1"});
+
+	// Only some lanes of a track; a track with one lane gets none.
+	const int64_t single = f.track("audio");
+	f.event(single, clip, 0, 0, 100);
+	f.call("trackVersion.fromLanes", {{"tracks", {audio, single}}, {"lanes", {{{"track", audio}, {"lane", 2}}}}});
+	CHECK(f.names(audio) == std::vector<std::string>{"v1", "v2"});
+	CHECK(contents(audio, id(audio, 1), "audioEvents").at(0).at("offset") == 2000);
+	CHECK(f.names(single) == std::vector<std::string>{"v1"});
+	CHECK_THAT(f.fails("trackVersion.fromLanes", {{"tracks", {single}}}), ContainsSubstring("one lane at most"));
+	CHECK_THAT(f.fails("trackVersion.fromLanes", {{"tracks", {audio}}, {"lanes", {{{"track", audio}, {"lane", 1}}}}}),
+		ContainsSubstring("is empty"));
 }

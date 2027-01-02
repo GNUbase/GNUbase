@@ -129,7 +129,7 @@
 	width: 110dp;
 }
 
-#add-bus select, #add-bus input.text
+#add-bus select, #add-bus input.text, #add-bus valuefield
 {
 	width: 230dp;
 }

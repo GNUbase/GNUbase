@@ -303,6 +303,18 @@ namespace gnubase::app
 		return m_shell.covered(window.id(), area) ? std::nullopt : std::optional(area);
 	}
 
+	// A click into the editor docked in the panel, which looks like a part of GNUbase's window, while another
+	// application is the active one: macOS activates neither the host process, which has the editor, nor GNUbase, and
+	// only GNUbase can activate itself. The host process gives the editor the keys back.
+	void AppUi::raiseExtension()
+	{
+		const std::shared_ptr<ui::ExtensionPanel> panel = m_extensionPanel.lock();
+		if (!panel || !panel->docked() || ui::SdlWindowSystem::activeWithDockedEditor())
+			return;
+		const ui::Window* own = m_docking.windowOf(g_panel);
+		m_shell.raise(own != nullptr ? own->id() : m_main.id());
+	}
+
 	ui::SelectedExtension AppUi::selectedExtension(const std::vector<uint64_t>& events) const
 	{
 		const Json& project = m_eventDisplay->project();

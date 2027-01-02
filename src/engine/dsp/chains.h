@@ -38,9 +38,10 @@ namespace gnubase::engine::dsp
 		void prepare(double sampleRate, uint32_t maxFrames);
 		void reset() noexcept;
 		void setParameter(uint32_t id, double value) noexcept;
-		// measureFrom: as the dynamics processors', for which it has no use.
-		void process(
-			float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t measureFrom = 0) noexcept;
+		// As the dynamics processors': it has no use for measureFrom, and with a side-chain input, that one's starts
+		// and ends are what it goes by.
+		void process(float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t measureFrom = 0,
+			const float* const* sideChain = nullptr, int sideChainChannels = 0) noexcept;
 
 	private:
 		double m_sampleRate = 48000.0;

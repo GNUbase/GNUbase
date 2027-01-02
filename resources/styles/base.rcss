@@ -279,8 +279,10 @@ button.toggle
 /* A toggle labeled with a word takes the width of its label plus side padding, unlike the 20 dp icon toggles. */
 button.toggle.text
 {
+	flex-shrink: 0;
 	width: auto;
 	padding: 2dp 6dp;
+	white-space: nowrap;
 }
 
 /* Text fields, with the text I-beam pointer */
@@ -314,6 +316,13 @@ input.checkbox, input.radio
 	height: 18dp;
 	vertical-align: -4dp;
 	nav: auto;
+}
+
+/* Room between a radio button and the text of its label. */
+label input.radio
+{
+	flex-shrink: 0;
+	margin-right: 6dp;
 }
 
 /* Drop-down lists */
@@ -3262,6 +3271,17 @@ splitter.column .splitter-grip-horizontal
 .docking [zone] tabset tab
 {
 	drag: drag-drop;
+	flex-shrink: 0;
+	white-space: nowrap;
+}
+
+/* Tabs that a narrow zone has no room for go onto another line, rather than over each other (#3365). */
+.docking [zone] tabset tabs
+{
+	flex-shrink: 0;
+	flex-wrap: wrap;
+	height: auto;
+	min-height: 28dp;
 }
 
 /* A dragged tab or setup section button where its drop does nothing (docs/features/pointers.md). */
@@ -3286,16 +3306,22 @@ splitter.column .splitter-grip-horizontal
 
 .docking [tabbar=bottom] > tabset > tabs
 {
+	flex-wrap: nowrap;
 	height: 24dp;
 	min-height: 24dp;
 	padding: 1dp 6dp 1dp 36dp;
 }
 
-/* A little lower than tabs elsewhere: the editors above them need the height in a low window. */
-.docking [tabbar=bottom] > tabset > tabs tab
+/* The lower zone is low: its tabs are a little lower than elsewhere, which leaves its editors the height, stay on one
+   line and shorten their names. */
+.docking [tabbar=bottom] > tabset > tabs > tab
 {
+	flex-shrink: 1;
+	min-width: 0;
 	height: 22dp;
 	padding-top: 3dp;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 
 .docking [tabbar=bottom] > .zone-close
@@ -3729,8 +3755,11 @@ splitter.column .splitter-grip-horizontal
 {
 	flex: 1 1 0;
 	min-width: 0;
+	padding-left: 6dp;
+	padding-right: 4dp;
 	overflow: hidden;
 	white-space: nowrap;
+	text-overflow: ellipsis;
 	text-align: left;
 	drag: drag; /* a loaded slot's effect, to another slot */
 }
@@ -3745,7 +3774,8 @@ splitter.column .splitter-grip-horizontal
 	flex-shrink: 0;
 	min-width: 0;
 	width: 22dp;
-	padding: 0;
+	padding-left: 0;
+	padding-right: 0;
 	text-align: center;
 }
 
