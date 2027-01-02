@@ -84,7 +84,9 @@ its modulators is what is saved, also for a hosted plugin, whose state holds whe
 kept in the parameter's range, with a signal of 0 to 1, or -1 to 1 with `bipolar`; connections to one parameter add up.
 The fader's parameters, the sends' levels and the pre gain glide from step to step, the others jump, as with automation:
 a plugin that interpolates between parameter changes (`PlayedLane::interpolates`) gets a hold point before each jump.
-The volume's and the pre gain's range is that of the linear gain. The modulators run in their order; a connection to an
+The volume's and the pre gain's range is that of the linear gain, from silence for the fader and a send and from the
+pre gain's bottom for the pre gain (`automationgain.h` has the rule that automation, the snapshot and the range a
+connection shows use). The modulators run in their order; a connection to an
 earlier one takes effect a step later, so loops between them are harmless. Random values come from the modulator's id
 and its cycle, and nothing depends on another thread, so renders are bit-identical for any number of processing threads.
 
@@ -216,9 +218,13 @@ A connection shows, in its row,
   or the control panel for what has none, a built-in effect's in the channel settings window;
 - the destination's own value before modulation, which is read with `parameter.get` after each undo step and set with
   `parameter.set` or, for a modulator's parameter, `modulator.set`;
-- the range that the connection can move that value over (p. 1067): the lowest and the highest value, which only show,
-  from the own value, the destination's range and the connection's depth and polarity — a unipolar connection only
-  adds, a bipolar one moves the value either way, and both ends stay in the destination's range;
+- the range that the connection can move that value over (p. 1067): the lowest and the highest value, which only show
+  and which `modulator.list` gives as the connection's `lowest` and `highest`, from the own value, the destination's
+  range and the connection's depth and polarity — a unipolar connection only adds, a bipolar one moves the value
+  either way, and both ends stay in the destination's range. For the fader's volume, a send's level and the strip's
+  pre gain the depth moves the linear gain and not the decibels, as it plays (below), so both ends come back in
+  decibels: -6 dB with a depth of 0.25 plays up to 0 dB, and -6 dB with a bipolar depth of 0.25 down to about -52.2 dB.
+  The engine works that out, so the fields follow its answer, not a formula of the panel's;
 - the depth, polarity, bypass and removal.
 
 Add Connection opens the same list with learn mode on already (p. 1066): the first parameter of the track that is moved,
@@ -285,7 +291,10 @@ side-chained sample & hold, the project sync from any position, hold, retrigger 
 modulators of modulators, depth, polarity and ranges around an automated value, plugins that interpolate; renders of a
 modulated fader, which match for 1, 2 and 8 processing threads, send, drum pad, plugin parameter and pan, and behind
 latency; trigger tracks that are frozen, soloed out and muted, and freezes; every command with undo and redo, the A/B
-settings' switches, apply, saving and loading; saving, loading, duplicating and importing; and track presets carrying
+settings' switches, apply, saving and loading; and the range a connection says its depth and polarity move a
+destination over, in fixed decibels for the fader, a send and the pre gain, where the gain is what moves, and in the
+destination's own values for the pan and another modulator's parameter; saving, loading, duplicating and importing; and
+track presets carrying
 the modulators with their connections, trigger tracks and side-chain sources remapped, and leaving out a side-chain
 source that would close a routing loop. `tests/pluginstates_tests.cpp` saves and loads a hosted plugin while a modulator
 moves it, and loads presets, turns its knob, switches its A/B settings and crashes its host meanwhile;

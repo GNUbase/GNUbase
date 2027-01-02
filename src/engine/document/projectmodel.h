@@ -304,6 +304,20 @@ namespace gnubase::engine
 	// the channel doesn't have.
 	AutomationTarget channelTarget(const Project& project, const Channel& channel, const Json& json);
 
+	// A channel's parameter as a modulator's connection to it shows it (#187, reference manual p. 1067): its range and
+	// the value it has without the modulators (automation.values plays another).
+	struct ConnectionParameter
+	{
+		double value = 0.0;
+		double minimum = 0.0;
+		double maximum = 1.0;
+	};
+
+	// The parameter a connection moves, as its channel has it; false for one the channel lacks, which a connection to
+	// a plugin that went leaves behind.
+	bool connectionParameter(
+		const Project& project, const Channel& channel, const AutomationTarget& target, ConnectionParameter& parameter);
+
 	// For the descriptions of the remote controls' input commands (ProjectModel::remoteMovement).
 	constexpr const char* g_remoteMovementText =
 		"One movement is one undo step, also of several controls at once and of the track and global quick controls' "

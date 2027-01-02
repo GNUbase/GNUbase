@@ -6,6 +6,7 @@
 
 #include "engine/audio/modulation.h"
 
+#include "engine/document/automationgain.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/document/stripparameters.h"
@@ -297,11 +298,84 @@ namespace gnubase::engine
 			return json;
 		}
 
+		// The lowest and the highest value a connection can move its destination to (#187, reference manual p. 1067):
+		// its own value with the connection's depth and polarity, kept in the destination's range. A destination that
+		// plays as a linear gain (automationgain.h: the fader's volume, a send's level and the strip's pre gain) has
+		// the depth move the gain, and both ends come back in decibels, as the engine plays it; none for a parameter
+		// that went, as a plugin's does.
+		std::optional<std::pair<double, double>> movedRange(
+			const Project& project, const Modulator& modulator, const ModulatorConnection& connection)
+		{
+			ConnectionParameter parameter;
+			bool gain = false;
+			if (connection.modulator != 0)
+			{
+				// Another modulator's parameter, in that modulator's own range.
+				const auto other = std::find_if(project.modulators.begin(), project.modulators.end(),
+					[&connection](const Modulator& each) { return each.id == connection.modulator; });
+				if (other == project.modulators.end())
+					return std::nullopt;
+				const processors::ParameterInfo* found = nullptr;
+				for (const processors::ParameterInfo& each : infoOf(*other).parameters)
+					if (each.id == connection.target.parameter)
+						found = &each;
+				if (found == nullptr)
+					return std::nullopt;
+				const auto set = other->parameters.find(found->id);
+				parameter = {
+					set == other->parameters.end() ? found->defaultValue : set->second, found->minimum, found->maximum};
+			}
+			else
+			{
+				const Track& track = project.trackById.at(modulator.track);
+				if (!connectionParameter(project, project.channels.at(track.channel), connection.target, parameter))
+					return std::nullopt;
+				gain = playsAsGain(connection.target);
+			}
+			double own = parameter.value;
+			double minimum = parameter.minimum;
+			double maximum = parameter.maximum;
+			if (gain)
+			{
+				own = playedValue(connection.target, own);
+				const std::pair<double, double> played = playedRange(connection.target, minimum, maximum);
+				minimum = played.first;
+				maximum = played.second;
+			}
+			const double added = connection.depth * (maximum - minimum);
+			// A unipolar connection only adds, a bipolar one moves the value either way.
+			const double lowest =
+				std::clamp(own + (connection.bipolar ? -std::abs(added) : std::min(0.0, added)), minimum, maximum);
+			const double highest =
+				std::clamp(own + (connection.bipolar ? std::abs(added) : std::max(0.0, added)), minimum, maximum);
+			if (!gain)
+				return std::pair{lowest, highest};
+			return std::pair{storedValue(connection.target, lowest), storedValue(connection.target, highest)};
+		}
+
+		// A connection with the range it can move its destination over: what modulator.list and the commands that
+		// connect and change one describe of it.
+		Json describedConnection(
+			const Project& project, const Modulator& modulator, const ModulatorConnection& connection)
+		{
+			Json json = toJson(project, connection);
+			if (const std::optional<std::pair<double, double>> range = movedRange(project, modulator, connection))
+			{
+				json["lowest"] = range->first;
+				json["highest"] = range->second;
+			}
+			return json;
+		}
+
 		// toJson with what the modulator plays over one cycle of its speed, which the waveform displays draw (pp.
 		// 1053-1054). Only the commands that describe a modulator have it, not the project file and the events.
 		Json describedJson(const Project& project, const Modulator& modulator)
 		{
 			Json json = toJson(project, modulator);
+			Json connections = Json::array();
+			for (const ModulatorConnection& each : modulator.connections)
+				connections.push_back(describedConnection(project, modulator, each));
+			json["connections"] = std::move(connections);
 			const std::vector<double> waveform = modulatorWaveform(modulator);
 			if (!waveform.empty())
 				json["waveform"] = waveform;
@@ -822,8 +896,21 @@ namespace gnubase::engine
 		const Json nodes = {{"type", "array"},
 			{"items", schema({{"position", number}, {"value", number}, {"curve", number}}, {"position", "value"})}};
 		const Json modulatorResult = schema({{"modulator", object}}, {"modulator"});
-		const Json connectionResult = schema({{"connection", object}}, {"connection"});
 		const Json depth = {{"type", "number"}, {"minimum", -1}, {"maximum", 1}};
+		// A connection as modulator.list describes it: lowest and highest are the range its depth and polarity move
+		// its destination over, which a parameter that went has none of.
+		const Json connectionJson = schema({{"id", integer}, {"target", object}, {"depth", depth}, {"bipolar", boolean},
+											   {"bypass", boolean}, {"lowest", number}, {"highest", number}},
+			{"id", "target", "depth", "bipolar", "bypass"});
+		const Json connectionResult = schema({{"connection", connectionJson}}, {"connection"});
+		const Json modulatorJson =
+			schema({{"id", integer}, {"track", integer}, {"type", text}, {"name", text}, {"bypass", boolean},
+					   {"parameters", object}, {"trigger", integer}, {"sideChain", {{"type", "array"}}},
+					   {"connections", {{"type", "array"}, {"items", connectionJson}}}, {"settingsB", boolean},
+					   {"nodes", nodes}, {"otherParameters", object}, {"otherNodes", nodes},
+					   {"waveform", {{"type", "array"}}}},
+				{"id", "track", "type", "name", "bypass", "parameters", "trigger", "sideChain", "connections",
+					"settingsB"});
 		const std::string targets =
 			"target is a parameter of the modulator's track, as parameter.list has it, of the types volume, pan, "
 			"panLeft, panRight, sendLevel, strip (but its switches, slopes and band types), instrument and plugin, or "
@@ -1091,12 +1178,17 @@ namespace gnubase::engine
 				"The modulators of a track in the order they run, or of all tracks: each with its id, track, type, "
 				"name, "
 				"bypass, parameters by key, trigger, a shaper's nodes, its connections with id, target, depth, "
-				"bipolar and bypass, and settingsB (true while setting B is active); once it has two A/B settings, "
+				"bipolar and bypass, and settingsB (true while setting B is active); each connection also has "
+				"lowest and highest, the range its depth and polarity can move its destination over in the "
+				"destination's unit, where a destination that plays as a linear gain (the fader's volume, a send's "
+				"level and the strip's pre gain) has the depth move the gain and the two ends in decibels, silence "
+				"at -144 dB, and neither key where the parameter went; once it has two A/B settings, "
 				"otherParameters and, for a shaper, otherNodes hold the other bank. waveform is what it plays over "
 				"one cycle of its speed, 64 values from 0 to 1 for the waveform displays (reference manual pp. "
 				"1053-1054): a Step Modulator's whole sequence, four cycles of Random's speed, and none for an "
 				"Envelope Follower, whose output the audio it hears decides.",
-				schema({{"track", integer}}), schema({{"modulators", {{"type", "array"}}}}, {"modulators"}), true},
+				schema({{"track", integer}}),
+				schema({{"modulators", {{"type", "array"}, {"items", modulatorJson}}}}, {"modulators"}), true},
 			"List modulators",
 			[](Project& project, CommandContext& context)
 			{
@@ -1310,9 +1402,10 @@ namespace gnubase::engine
 			[](Project& project, CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
-				const ModulatorConnection& connection =
-					connect(project, parameters.at("modulator").get<ObjectId>(), parameters);
-				return announce(project, context, {{"connection", toJson(project, connection)}});
+				const ObjectId id = parameters.at("modulator").get<ObjectId>();
+				const ModulatorConnection& connection = connect(project, id, parameters);
+				return announce(project, context,
+					{{"connection", describedConnection(project, modulatorOf(project, id), connection)}});
 			});
 
 		model.addEdit(engine,
@@ -1331,7 +1424,8 @@ namespace gnubase::engine
 				if (parameters.contains("target"))
 					setTarget(project, *modulator, *connection, parameters.at("target"));
 				change(*connection, parameters);
-				return announce(project, context, {{"connection", toJson(project, *connection)}});
+				return announce(
+					project, context, {{"connection", describedConnection(project, *modulator, *connection)}});
 			});
 
 		model.addEdit(engine,

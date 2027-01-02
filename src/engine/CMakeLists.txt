@@ -352,6 +352,7 @@ add_library(gnubase-engine STATIC
 	document/audiofilecommands.cpp
 	document/audiofunctions.cpp document/audiofunctions.h
 	document/audioquantize.cpp document/audioquantize.h
+	document/automationgain.cpp document/automationgain.h
 	document/automationtrim.cpp document/automationtrim.h
 	document/automationvalues.cpp
 	document/automationwrite.cpp document/automationwrite.h

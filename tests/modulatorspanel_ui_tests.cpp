@@ -549,7 +549,10 @@ TEST_CASE("a connection shows its destination's own value, and takes another des
 	CHECK(window.wait([&] { return volume() == -6.0; }));
 
 	// The range that the connection can move the value over (p. 1067): its own value with the connection's depth
-	// and polarity, kept in the destination's own range.
+	// and polarity, kept in the destination's own range, from the engine, which has it in modulator.list. For the
+	// fader's volume the depth moves the linear gain and not the decibels, so these are fixed numbers and not the
+	// panel's own arithmetic on them: with the project's top at 6 dB, a quarter of the range that plays from -6 dB
+	// reaches 0 dB, where a quarter of the decibels would reach 6 dB.
 	const std::string low = "#modulators-slots .modulator-connection valuefield[action=rangeLow]";
 	const std::string high = "#modulators-slots .modulator-connection valuefield[action=rangeHigh]";
 	const auto shownValue = [&](const std::string& selector)
@@ -560,28 +563,43 @@ TEST_CASE("a connection shows its destination's own value, and takes another des
 		const std::string shown = found[0].at("attributes").value("value", std::string());
 		return shown.empty() ? std::nan("") : std::stod(shown);
 	};
-	const auto bounds = [&]
-	{ return window.call("parameter.get", {{"channel", channel}, {"target", {{"type", "volume"}}}}).at("parameter"); };
-	const auto own = [&] { return bounds().at("value").get<double>(); };
-	const auto kept = [&](double moved)
-	{ return std::clamp(moved, bounds().at("minimum").get<double>(), bounds().at("maximum").get<double>()); };
-	const auto span = [&] { return bounds().at("maximum").get<double>() - bounds().at("minimum").get<double>(); };
-	// Depth 1 is the whole range: a unipolar connection only adds, so the own value is the bottom of the range and
-	// its top is as far as the whole range reaches.
-	REQUIRE(window.wait([&] { return std::abs(shownValue(low) - own()) < 1e-9; }));
-	CHECK(window.wait([&] { return std::abs(shownValue(high) - kept(own() + span())) < 1e-9; }));
-	// A smaller depth narrows it, and the range follows the depth typed into its field.
+	// Depth 1 unipolar adds the whole range: from -6 dB up to the top the fader has, 6 dB.
+	REQUIRE(window.wait([&] { return std::abs(shownValue(low) - -6.0) < 1e-2; }));
+	CHECK(window.wait([&] { return std::abs(shownValue(high) - 6.0) < 1e-2; }));
+	// A quarter of it reaches 0 dB, and follows the depth typed into its field.
 	const std::string depth = "#modulators-slots .modulator-connection valuefield[action=depth]";
 	window.click(depth, 2);
 	window.type("0.25");
 	window.key("Enter");
 	REQUIRE(window.wait([&] { return std::abs(connections(0).at(0).at("depth").get<double>() - 0.25) < 1e-9; }));
-	CHECK(window.wait([&] { return std::abs(shownValue(high) - kept(own() + (span() / 4.0))) < 1e-9; }));
-	// A bipolar connection moves the value either way, so the range has a bottom below the own value too.
+	CHECK(window.wait([&] { return std::abs(shownValue(high)) < 1e-2; }));
+	// Bipolar, the same quarter takes the gain down as far: about -52.5 dB, and not -43.5 dB.
 	window.click("#modulators-slots .modulator-connection button[action=polarity]");
 	REQUIRE(window.wait([&] { return connections(0).at(0).at("bipolar") == true; }));
-	CHECK(window.wait([&] { return std::abs(shownValue(low) - kept(own() - (span() / 4.0))) < 1e-9; }));
-	CHECK(std::abs(shownValue(high) - kept(own() + (span() / 4.0))) < 1e-9);
+	CHECK(window.wait([&] { return std::abs(shownValue(low) - -52.5) < 0.05; }));
+	CHECK(std::abs(shownValue(high)) < 1e-2);
+	// -12 dB with a tenth of the range reaches about -6.9 dB, not 3 dB.
+	window.click("#modulators-slots .modulator-connection button[action=polarity]");
+	REQUIRE(window.wait([&] { return connections(0).at(0).at("bipolar") == false; }));
+	window.click(depth, 2);
+	window.type("0.1");
+	window.key("Enter");
+	REQUIRE(window.wait([&] { return std::abs(connections(0).at(0).at("depth").get<double>() - 0.1) < 1e-9; }));
+	window.call("channel.set", {{"channel", channel}, {"volume", -12.0}});
+	REQUIRE(window.wait([&] { return std::abs(shownValue(low) - -12.0) < 1e-2; }));
+	CHECK(window.wait([&] { return std::abs(shownValue(high) - -6.92) < 0.01; }));
+	// A destination that isn't a gain has the depth move its value as it is: the pan's range is -1 to 1, so a tenth
+	// of it moves -0.5 up to -0.3 and, bipolar, back down to -0.7.
+	window.call("channel.set", {{"channel", channel}, {"pan", -0.5}});
+	window.call(
+		"modulator.setConnection", {{"connection", connections(0).at(0).at("id")}, {"target", {{"type", "pan"}}}});
+	REQUIRE(window.wait([&] { return connections(0).at(0).at("target") == Json{{"type", "pan"}}; }));
+	REQUIRE(window.wait([&] { return std::abs(shownValue(low) - -0.5) < 1e-2; }));
+	CHECK(window.wait([&] { return std::abs(shownValue(high) - -0.3) < 1e-2; }));
+	window.click("#modulators-slots .modulator-connection button[action=polarity]");
+	REQUIRE(window.wait([&] { return connections(0).at(0).at("bipolar") == true; }));
+	CHECK(window.wait([&] { return std::abs(shownValue(low) - -0.7) < 1e-2; }));
+	CHECK(std::abs(shownValue(high) - -0.3) < 1e-2);
 
 	// A click on its name lists the destinations, with the other modulators' parameters but not its own (p. 1072).
 	const std::string target = "#modulators-slots .modulator-connection .connection-target";

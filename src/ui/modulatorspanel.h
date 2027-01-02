@@ -199,6 +199,7 @@ namespace gnubase::ui
 		std::map<uint64_t, engine::Json> m_values; // parameter.get of the connections' destinations
 		size_t m_valuesOut = 0;
 		bool m_valuesAgain = false;
+		bool m_valuesMoved = false; // a destination's value changed, so that the engine's ranges are read again
 		bool m_gone = false;
 		std::optional<MidiActivityLights> m_lights; // a control panel's event received indicator (p. 1069)
 		ModulationLearn m_learn;

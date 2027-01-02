@@ -1631,6 +1631,23 @@ namespace gnubase::engine
 		return laneTarget(project, channel, findParameter(project, channel, target(json)).target);
 	}
 
+	bool connectionParameter(
+		const Project& project, const Channel& channel, const AutomationTarget& target, ConnectionParameter& parameter)
+	{
+		try
+		{
+			const ChannelParameter found = findParameter(project, channel, target);
+			parameter.value = value(project, channel, found);
+			parameter.minimum = found.info.minimum;
+			parameter.maximum = found.info.maximum;
+			return true;
+		}
+		catch (const CommandError&)
+		{
+			return false; // the parameter went, as a plugin's does
+		}
+	}
+
 	bool assignDefaultQuickControls(const ProjectModel& model, const Project& project, Track& track)
 	{
 		const Channel* played = instrumentChannelOf(project, track);

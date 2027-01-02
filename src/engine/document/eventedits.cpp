@@ -7,6 +7,7 @@
 #include "engine/audio/automation.h"
 #include "engine/audio/fades.h"
 #include "engine/dawproject/dawproject.h"
+#include "engine/document/automationgain.h"
 #include "engine/document/automationtrim.h"
 #include "engine/document/document.h"
 #include "engine/document/projectmodel.h"
@@ -15,7 +16,6 @@
 #include "engine/document/stripparameters.h"
 #include "engine/document/trackvisibility.h"
 #include "engine/document/warp.h"
-#include "engine/dsp/dsp.h"
 #include "engine/engine.h"
 #include "engine/media/backup.h"
 #include "engine/midi/controllerlanes.h"
@@ -2851,36 +2851,8 @@ namespace gnubase::engine
 			return owners;
 		}
 
-		// Whether a lane's values are decibels that play as a linear gain: the fader's volume, a send's level and the
-		// strip's pre gain (playedPoints plays all three as gains, and so does automationvalues.cpp).
-		bool playsAsGain(const AutomationTarget& target)
-		{
-			return target.type == AutomationTargetType::Volume || target.type == AutomationTargetType::SendLevel ||
-				(target.type == AutomationTargetType::Strip && target.parameter == StripParameter::PreGain);
-		}
-
-		// A lane point's value as it plays: a gain lane's decibels as the linear gain.
-		double playedValue(const AutomationTarget& target, double value)
-		{
-			if (target.type == AutomationTargetType::Volume || target.type == AutomationTargetType::SendLevel)
-				return volumeGain(value);
-			if (target.type == AutomationTargetType::Strip && target.parameter == StripParameter::PreGain)
-				return dsp::dbToGain(value);
-			return value;
-		}
-
-		// The decibels a gain lane's played value stands for, as its points keep them.
-		double storedValue(const AutomationTarget& target, double played)
-		{
-			if (target.type == AutomationTargetType::Strip && target.parameter == StripParameter::PreGain)
-			{
-				const processors::ParameterInfo* info = findStripParameter(StripParameter::PreGain);
-				return std::clamp(dsp::gainToDb(played), info->minimum, info->maximum);
-			}
-			return played <= 0.0 ? g_minChannelVolume : std::max(g_minChannelVolume, 20.0 * std::log10(played));
-		}
-
-		// A lane's curve as it plays (engine/audio/automation.h): sorted by position, gain lanes as gains.
+		// A lane's curve as it plays (engine/audio/automation.h): sorted by position, a gain lane's values as gains
+		// (automationgain.h).
 		std::vector<RenderAutomationPoint> curveOf(const AutomationLane& lane)
 		{
 			std::vector<RenderAutomationPoint> points;

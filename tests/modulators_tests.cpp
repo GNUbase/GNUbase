@@ -1263,6 +1263,67 @@ TEST_CASE("modulators are added, changed, moved, connected and removed, each in 
 	CHECK(announced == 3 * (static_cast<int>(states.size()) - 1));
 }
 
+TEST_CASE("a connection says the range its depth and polarity move its destination over", "[unit]")
+{
+	Modulated track("lfo");
+	// The project's top is 6 dB, so the fader's gain is 1 at that point: a quarter of its range is 0.4988 of gain.
+	// The engine adds the depth to the linear gain, not to the decibels, which would show 6 dB here.
+	run(track.client, "channel.set", {{"channel", track.channel}, {"volume", -6.0}});
+	const ObjectId volume = track.connect({{"type", "volume"}}, 0.25);
+	const auto connection = [&](ObjectId id)
+	{
+		for (const Json& modulator : track.list())
+			for (const Json& each : modulator.at("connections"))
+				if (each.at("id") == id)
+					return each;
+		return Json::object();
+	};
+	const auto lowest = [&](ObjectId id) { return connection(id).at("lowest").get<double>(); };
+	const auto highest = [&](ObjectId id) { return connection(id).at("highest").get<double>(); };
+	CHECK(lowest(volume) == Approx(-6.0));
+	CHECK(highest(volume) == Approx(0.0).margin(1e-3));
+	// Bipolar, the same depth takes it down by the same gain: about -52.5 dB, not -43.5 dB, which the decibels would
+	// give, and the panel showed.
+	run(track.client, "modulator.setConnection", {{"connection", volume}, {"bipolar", true}});
+	CHECK(lowest(volume) == Approx(-52.5).margin(0.01));
+	CHECK(highest(volume) == Approx(0.0).margin(1e-3));
+	// -12 dB with a depth of 0.1 reaches about -6.9 dB, not 3 dB.
+	run(track.client, "modulator.setConnection", {{"connection", volume}, {"bipolar", false}, {"depth", 0.1}});
+	run(track.client, "channel.set", {{"channel", track.channel}, {"volume", -12.0}});
+	CHECK(lowest(volume) == Approx(-12.0));
+	CHECK(highest(volume) == Approx(-6.92).margin(0.01));
+	// A send's level is one of the three: from silence, as the fader.
+	const ObjectId effect =
+		run(track.client, "track.add", {{"type", "effect"}}).at("track").at("channel").get<ObjectId>();
+	run(track.client, "channel.set",
+		{{"channel", track.channel}, {"sends", {{{"send", 1}, {"destination", effect}, {"on", true}, {"level", -6.0}}}},
+			{"volume", 0.0}});
+	const ObjectId send = track.connect({{"type", "sendLevel"}, {"number", 1}}, 0.25);
+	CHECK(lowest(send) == Approx(-6.0));
+	CHECK(highest(send) == Approx(0.0).margin(1e-3));
+	// The strip's pre gain plays as a gain too, from its bottom, -24 dB: a tenth of that range from 0 dB reaches about
+	// 8.2 dB, where a tenth of the decibels would be 4.8 dB. The top clamps at the parameter's own 24 dB.
+	run(track.client, "channel.set", {{"channel", track.channel}, {"pre", {{"gain", 0.0}}}});
+	const ObjectId preGain = track.connect({{"type", "strip"}, {"parameter", 0}}, 0.1);
+	CHECK(lowest(preGain) == Approx(0.0));
+	CHECK(highest(preGain) == Approx(8.23).margin(0.01));
+	run(track.client, "modulator.setConnection", {{"connection", preGain}, {"depth", 1.0}});
+	CHECK(highest(preGain) == Approx(24.0));
+	// Other destinations have the depth move their value as it is: the pan's own range is -1 to 1.
+	run(track.client, "channel.set", {{"channel", track.channel}, {"pan", 0.5}});
+	const ObjectId pan = track.connect({{"type", "pan"}}, 0.25);
+	CHECK(lowest(pan) == Approx(0.5));
+	CHECK(highest(pan) == Approx(1.0));
+	run(track.client, "modulator.setConnection", {{"connection", pan}, {"bipolar", true}});
+	CHECK(lowest(pan) == Approx(0.0));
+	CHECK(highest(pan) == Approx(1.0));
+	// And so does another modulator's parameter, in that modulator's range: a macro knob's value is 0 to 1.
+	const ObjectId knob = track.add("macro", {{"value", 0.5}});
+	const ObjectId toKnob = track.connect({{"type", "modulator"}, {"modulator", knob}, {"parameter", "value"}}, 0.25);
+	CHECK(lowest(toKnob) == Approx(0.5));
+	CHECK(highest(toKnob) == Approx(0.75));
+}
+
 TEST_CASE("a modulator's A/B settings switch, apply, keep their banks on load and in presets", "[unit]")
 {
 	const gnubase::test::TempDir dir;
