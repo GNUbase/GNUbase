@@ -64,7 +64,7 @@ namespace gnubase::ui
 		if (target.HasAttribute("disabled"))
 			return false;
 		// A modulator's name opens its control panel, and its Bypass button switches it off and on (p. 1068).
-		if (Rml::Element* name = closest(target, "." + m_prefix + "-modulator-name"); name != nullptr)
+		if (const Rml::Element* name = closest(target, "." + m_prefix + "-modulator-name"); name != nullptr)
 		{
 			if (m_actions.openModulator)
 				m_actions.openModulator(track, idOf(*name));
@@ -80,7 +80,7 @@ namespace gnubase::ui
 			return true;
 		}
 		// A type adds a modulator of it in the free slot that listed it, and closes the list.
-		if (Rml::Element* type = closest(target, "." + m_prefix + "-modulator-type"); type != nullptr)
+		if (const Rml::Element* type = closest(target, "." + m_prefix + "-modulator-type"); type != nullptr)
 		{
 			m_openTrack = 0;
 			m_openSlot = -1;
@@ -91,7 +91,7 @@ namespace gnubase::ui
 			return true;
 		}
 		// A click on a free slot lists the types in it, and one on it again closes the list (p. 475).
-		if (Rml::Element* slot = closest(target, "." + m_prefix + "-modulator-slot"); slot != nullptr)
+		if (const Rml::Element* slot = closest(target, "." + m_prefix + "-modulator-slot"); slot != nullptr)
 		{
 			const int index = slot->GetAttribute<int>("slot", -1);
 			if (m_openTrack == track && m_openSlot == index)
@@ -139,7 +139,8 @@ namespace gnubase::ui
 			// The modulator's own name, which the tab lets the user change and which tells two of a type apart; a click
 			// on it opens its control panel (p. 1068). Its Bypass button carries the tab's short text, whose tooltip
 			// says what it does, since the rows are narrow.
-			rml += R"(<div class=")" + row + m_prefix + R"(-modulator" modulator=")" + id + R"(">)";
+			rml += R"(<div class=")" + row + m_prefix;
+			rml += R"(-modulator" modulator=")" + id + R"(">)";
 			rml += R"(<button class=")" + m_prefix + R"(-modulator-name" modulator=")" + id +
 				R"(" data-i18n-user="" title=")" + encode(m_strings.text("modulators.openTip")) + R"(">)" +
 				encode(modulator.at("name").get<std::string>()) + R"(</button>)";
@@ -152,7 +153,8 @@ namespace gnubase::ui
 		for (size_t slot = slots; slot < engine::g_maxModulators; ++slot)
 		{
 			const std::string number = std::to_string(slot);
-			rml += R"(<div class=")" + row + m_prefix + R"(-modulator-slot" slot=")" + number + R"(">)";
+			rml += R"(<div class=")" + row + m_prefix;
+			rml += R"(-modulator-slot" slot=")" + number + R"(">)";
 			rml += R"(<button class=")" + m_prefix + R"(-modulator-empty" slot=")" + number + R"(" title=")" +
 				encode(m_strings.text("modulators.addSlotTip")) + R"(">)" +
 				encode(m_strings.text("modulators.addSlot")) + R"(</button></div>)";
