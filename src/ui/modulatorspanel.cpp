@@ -491,7 +491,7 @@ namespace gnubase::ui
 			m_valuesAgain = true;
 			return;
 		}
-		m_valuesMoved = false;
+		m_rangesAgain = false;
 		for (const Json& modulator : m_modulators)
 		{
 			if (m_only != 0 && modulator.at("id") != m_only)
@@ -504,26 +504,32 @@ namespace gnubase::ui
 				m_binding.sendQuietly("parameter.get",
 					{{"channel", channel->second}, {"target", connection.at("target")}},
 					[this, id = connection.at("id").get<uint64_t>(), target = connection.at("target"),
-						alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+						listed = connection, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 					{
 						if (alive.expired())
 							return;
 						if (result.ok())
 						{
 							Json parameter = result.value.at("parameter");
-							const auto shown = m_values.find(id);
-							// The range a connection shows comes from the engine, around the value that the destination
-							// has: a value that moved needs the list again, which has it (p. 1067).
-							m_valuesMoved = m_valuesMoved ||
-								(shown != m_values.end() && shown->second.at("target") == target &&
-									shown->second.at("value") != parameter.at("value"));
+							// The range that the list has belongs to the value it was calculated from, which the list
+							// gives too: a destination that has another value now, or that had none when the list was
+							// read, needs the list again, which has its range (p. 1067).
+							const bool ranged =
+								listed.contains("value") && listed.contains("lowest") && listed.contains("highest");
+							if (ranged)
+								m_rangeAsked.erase(id);
+							// A connection without a range is read again once, so that one that never gets it doesn't
+							// make the two read each other over and over.
+							if ((!ranged && m_rangeAsked.insert(id).second) ||
+								(ranged && listed.at("value") != parameter.at("value")))
+								m_rangesAgain = true;
 							parameter["target"] = target;
 							m_values[id] = std::move(parameter);
 						}
 						if (--m_valuesOut != 0)
 							return;
 						showValues();
-						if (std::exchange(m_valuesMoved, false))
+						if (std::exchange(m_rangesAgain, false))
 							request();
 						else if (std::exchange(m_valuesAgain, false))
 							requestValues();
@@ -564,7 +570,12 @@ namespace gnubase::ui
 				if (parameter != nullptr && !m_binding.sending(m_steps + "value " + std::to_string(id)))
 				{
 					const std::string target = connection.at("target").dump();
-					if (place->GetAttribute<Rml::String>("data-target", "") != target)
+					// The range comes from the list, which may have it only once the destination's own value is
+					// known (p. 1067): a place that shows none yet, or one for a destination that has none now, is
+					// built again with the fields that the connection has.
+					const bool ranged = connection.contains("lowest") && connection.contains("highest");
+					const bool showsRange = place->QuerySelector("valuefield[action=rangeLow]") != nullptr;
+					if (place->GetAttribute<Rml::String>("data-target", "") != target || ranged != showsRange)
 					{
 						place->SetInnerRML(valueRml(m_strings, *parameter, connection));
 						place->SetAttribute("data-target", target);

@@ -223,8 +223,12 @@ A connection shows, in its row,
   range and the connection's depth and polarity — a unipolar connection only adds, a bipolar one moves the value
   either way, and both ends stay in the destination's range. For the fader's volume, a send's level and the strip's
   pre gain the depth moves the linear gain and not the decibels, as it plays (below), so both ends come back in
-  decibels: -6 dB with a depth of 0.25 plays up to 0 dB, and -6 dB with a bipolar depth of 0.25 down to about -52.2 dB.
-  The engine works that out, so the fields follow its answer, not a formula of the panel's;
+  decibels: -6 dB with a depth of 0.25 plays up to 0 dB, and -6 dB with a bipolar depth of 0.25 down to about -52.5 dB.
+  The engine works that out, so the fields follow its answer, not a formula of the panel's, and it says beside the
+  two ends the own value that they were calculated from, the connection's `value` in `modulator.list`. The panel
+  reads the list again when `parameter.get` answers another value than that one, or when the connection has no
+  range yet, which a destination of a hosted plug-in that has not reported its parameters yet has none of: its
+  value comes first, and the two ends with the list that follows;
 - the depth, polarity, bypass and removal.
 
 Add Connection opens the same list with learn mode on already (p. 1066): the first parameter of the track that is moved,
