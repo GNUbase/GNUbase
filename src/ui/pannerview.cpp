@@ -1634,7 +1634,7 @@ namespace gnubase::ui
 				return shift ? "vertical" : "horizontal";
 			if (alt)
 				return shift ? "antidiagonal" : "diagonal";
-			return std::string();
+			return {};
 		}
 	}
 
@@ -1829,7 +1829,7 @@ namespace gnubase::ui
 	// the channel's own whatever the panner is a send's of.
 	void PannerPanel::clickChannel(const Rml::Event& event)
 	{
-		Rml::Element* button = event.GetTargetElement();
+		const Rml::Element* button = event.GetTargetElement();
 		if (m_source.channel == 0 || m_channelData.is_null() || button == nullptr || !button->HasAttribute("control"))
 			return;
 		const std::string control = attribute(*button, "control");
@@ -1913,7 +1913,7 @@ namespace gnubase::ui
 			m_bars.clear();
 			m_levels.assign(static_cast<size_t>(channels), 0.0F);
 			for (int channel = 0; channel < channels; ++channel)
-				m_bars.push_back(box->GetChild(static_cast<size_t>(channel)));
+				m_bars.push_back(box->GetChild(channel));
 		}
 		// The meters read once a frame while the window shows them, so that the reader reads before this does. Only a
 		// channel with the panner shows them.

@@ -243,9 +243,8 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   (pp. 815, 818-820). The movement restriction's buttons light the one whose modifier key is held (p. 824): Ctrl/Cmd
   lights Horizontal, with Shift Vertical, Alt/Opt Diagonal and with Shift the other diagonal, and Shift alone scales
   the movement down without a button of its own, so the chosen restriction's button stays lit. The window keeps only
-  its channel and destination, fills the views and the knobs when the project
-  was read or changed or the channel's output changes, and follows the automation's pan and surround values as the
-  mixer's miniatures do.
+  its channel and destination, fills the views and the knobs when the project was read or changed or the channel's
+  output changes, and follows the automation's pan and surround values as the mixer's miniatures do.
 - **Mute, Solo, Read, Write and the level meters** (p. 821). Above the panner window's views, whatever the window shows:
   Mute and Solo send `channel.set`'s `mute` and `solo` of the channel the window belongs to, and Read and Write are that
   channel's track's — R switches every lane of the track's reading in one undo step as its track list's R does, W its

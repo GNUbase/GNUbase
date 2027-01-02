@@ -2292,7 +2292,7 @@ TEST_CASE("the panner window mutes, solos, reads and writes its channel and show
 	for (int frame = 0; frame < 48000; ++frame)
 		for (int channel = 0; channel < 2; ++channel)
 			audio.samples.push_back(channel == 0 ? 0.5F : 0.25F);
-	test::TempDir dir;
+	const test::TempDir dir;
 	const std::filesystem::path file = dir.path() / "tone.wav";
 	test::writeWav(file, audio);
 	const uint64_t media = app.call("media.add", {{"path", file.u8string()}}).at("media").at("id").get<uint64_t>();
