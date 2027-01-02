@@ -21,12 +21,18 @@ auditioning chord events, the chord editor with the Chord Assistant, and the Mus
   `G7(b13)` mixolydian b6, `E7(b9)` phrygian dominant, `G7(#9)` half-whole diminished, `Dm7(b9)` phrygian.
 - **Musical scales** (`midi.scales`, pp. 1331-1332, #3372): the factory scales and the user's own, each with its name,
   pitches above the root and whether the lists of scales offer it. The user setting `midi.scales` holds what the user
-  changed, for the whole application: `own` scales (a name, pitches and `use`) and the `unused` factory ones. What takes a
-  scale type takes the user's scales by name too: scale events, `midi.transpose`, `clip.quantizePitchSegments` and the
-  rule editor's rules. `ProjectModel::setScales` hands them to `midi::setUserScales`, which keeps them for the process;
+  changed, for the whole application: `own` scales (a name, pitches and `use`), the `unused` factory ones, the factory
+  ones `removed` from the setup and the lists, and the factory ones `changed`: another name, other notes or both. What
+  takes a scale type takes the user's scales by name too: scale events, `midi.transpose`, `clip.quantizePitchSegments`
+  and the rule editor's rules. A factory scale's new notes count wherever it plays, also among the automatic scales, but
+  for the chord pads' degrees, which are the modes' seven. Its own name stays what projects and answers have
+  (`midi.scales` has the new one as `title`) and keeps finding it once it is renamed or removed, unlike the reference's
+  (p. 1332), so that no project loses a factory scale; the commands take the new name too.
+   `ProjectModel::setScales` hands them to `midi::setUserScales`, which keeps them for the process;
   the audio threads read their notes from atomics. A change is heard at once and is no edit of the project. Of scales with
   the same name the first counts, a factory scale before the user's. A project saves only names: a scale that was removed
-  or renamed is not found again, and its scale events are left out when the project loads.
+  or renamed is not found again, and its scale events are left out when the project loads; so is an input transformer's
+  module that transposes to it, with a warning.
 - **The chord track** (`TrackType::Chord`, `"chord"`) has no channel, stays at the top level and is there at most once.
   Its events and settings are `Project::chords`; removing the track removes them. Switching its time base and changing
   the sample rate keep the events where they are, as for markers.
@@ -64,6 +70,9 @@ auditioning chord events, the chord editor with the Chord Assistant, and the Mus
 - **Chords to MIDI** (`chord.toMidi`, p. 1336): a new MIDI part on a MIDI or instrument track with each chord's voicing
   from its event to the next one, the last one a bar long from where it starts. With `events` only those (chord
   events dragged onto a track); without, all of them, and the track follows the chord track with Voicings.
+- **Chord events onto a chord generator** (`chord.toEffect`, p. 1336, #3372): the events' voicings as the chords of
+  single keys of a chord generator in one of a track's MIDI insert or send slots, the first on `key` and the others on
+  the keys after it, each chord once, and not if a key that the events don't take has it already; `remap` takes the chords there away first ([midi-effects.md](midi-effects.md)).
 - **Follow Chord Track** (`chord.follow`, pp. 1337-1341): a MIDI or instrument track's mode, `off`, `chordsAndScales`,
   `chords`, `scales`, `rootNotes`, `voicings` or `singleVoice` (one voice of the new chord's voicing, `voice`: soprano,
   alto, tenor or bass), and its source: the chords its notes were played over. Single Voice doesn't need the source: the
@@ -111,8 +120,8 @@ auditioning chord events, the chord editor with the Chord Assistant, and the Mus
   follow mode: each part's own chords (C where none are found) map to the chord events playing at each note.
 - **Assign Voices to Notes** (`chord.assignVoices`, p. 1342): moves each note to the nearest pitch of the voicing of
   the chord event playing at its start and assigns it that voicing's voice, 0 soprano (the highest) to 3 bass (the
-  lowest), as `note.voice` (`note.set` takes it too); the Voice event colors of the MIDI editors show it
-  ([colors.md](colors.md)).
+  lowest), as `note.voice` (`note.set` takes it too); the key editor's info line shows and changes it, and the Voice
+  event colors of the MIDI editors show it ([colors.md](colors.md)).
 - **MIDI input for a chord event** (`chordPads.listen` `chordEvent`, p. 1322, #3372): the event gets each chord
   recognized in the notes from the MIDI inputs, once they are all let go, until something else listens, it is turned off
   or the event is removed. It shares the chord pads' listening ([chord-pads.md](chord-pads.md)).
@@ -153,16 +162,22 @@ drum-mapped track or while the chord track is muted. The notes and segments them
 - **The chord track's lane** (`ui::GlobalEventLane` with `LaneKind::Chord`, `src/ui/transposetrack.h`, shared with the
   transpose track's lane) shows each chord event's chord from its position (`.chord-row`, `.chord-event`, `.detected`
   for events made from audio): the draw tool adds an undefined chord at the nearest bar and opens it for typing
-  (Define Chord by Text Input, p. 1322), a double click opens it too, a drag moves it to the nearest bar and the erase
-  tool removes it. With Acoustic Feedback and a track for auditioning, a press on an event auditions it while the
+  (Define Chord by Text Input, p. 1322), a double click opens the chord editor with it (p. 1321), a drag moves it to the
+  nearest bar and the erase tool removes it. With Acoustic Feedback and a track for auditioning, a press on an event auditions it while the
   button is down. A press selects the event (`.selected`), which deselects what else the project window has selected;
-  with Ctrl (Cmd) or Shift it adds or removes the event. A drag of a selected event moves all selected by as much, in one
+  with Ctrl (Cmd) or Shift it adds or removes the event, and a click on one of several leaves only that one. A drag of a selected event moves all selected by as much, in one
   undo step, none before the project start, and Delete removes them. Dropped on a MIDI or instrument track's lane, they
-  stay and make a MIDI part there (`chord.toMidi`, p. 1336). With Resolve Display Conflicts, a name that would lie over the one before it goes
+  stay and make a MIDI part there (`chord.toMidi`, p. 1336); dropped on a chord generator's control panel in the
+  Inspector, they go onto its keys from the one under the mouse (`chord.toEffect`, with Alt in place of its chords), and
+  dropped on a chord pad onto it and the unlocked pads after it (`chordPads.fromChordTrack` with `pad`, p. 1337). What is
+  under the mouse gets them as the event `chorddrop` (`ui::g_chordDrop`), also in the Inspector and the chord pads in
+  windows of their own (`AppUi::dropLaneEvents`). MIDI parts and audio events dropped on the
+  chord track stay too and make chord events there, as Create Chord Events does (pp. 1342-1344). With Resolve Display Conflicts, a name that would lie over the one before it goes
   into a row below, as many rows as the lane is high enough for; the text field opens in its event's row.
 - **The scale lane** (`LaneKind::Scale`, `.scale-row`, `.scale-event`) shows the scale events in the lower half of the
   chord track's lane while Show Scales is on, the chord events in the upper half; the draw tool adds a C major scale
-  event to type over (such as `D dorian`), and it edits, drags, erases and auditions as the chord lane does.
+  event to type over (such as `D dorian`), and it opens, drags, erases and auditions as the chord lane does. Scales have
+  the names the user gave them.
 - **The track list's chord track controls** (`ui.trackControls` `chord`): Record Enable (`chordRecord`), Mute Chord
   Track (`chordMute`), Resolve Display Conflicts (`resolveDisplayConflicts`), Show Scales (`showScales`), Switch Time
   Base and Select Track for Auditioning (`chordAudition`).
@@ -179,8 +194,8 @@ drum-mapped track or while the chord track is muted. The notes and segments them
   `chordPads.assistant`, [chord-pads.md](chord-pads.md)):
   - **Editor**: the chord definition buttons for the root note, type, tensions and bass note; the keyboard display with
     the notes of the event's voicing; the text field, where Enter assigns the chord typed and Tab also goes on to the next
-    event, or adds one after the last (p. 1322); and Activate MIDI Input, which follows the selection and ends when the
-    panel is hidden.
+    event, or adds one after the last (p. 1322), with the text there selected to type over; and Activate MIDI Input,
+    which follows the selection and ends when the panel is hidden.
   - **List** and **Proximity**: suggestions after the defined chord before the event, the reference; the List
     assistant's Algorithm and Cadence Type, or with Common Notes how many notes the chords share. For an undefined event
     between two chords, Reference can be Previous & Next Chord (`next`): suggestions that lead to the next chord too.
@@ -189,6 +204,11 @@ drum-mapped track or while the chord track is muted. The notes and segments them
     major at first, not the chord pads' root key.
   - **Detected** (p. 1328), only for events made from audio: the audio event's name and the chords detected in it, the
     most likely first. Highlight Suggestions from List Tab colors those that the List assistant suggests.
+  - A suggestion's tooltip has up to three **progressions** that go on from it (p. 1325, `chordPads.assistant`
+    `progressions`), such as G - C - F: the chords that follow it most strongly, each with the one that follows that.
+  - **A scale event** selected on the scale lane shows here instead (p. 1331): a button or a key of the keyboard chooses
+    its root note, a button one of the scales in use, and the keyboard shows the scale's notes. Previous and Next select
+    the other scale events.
 - **Add Track** has Chord, once per project: a second one is refused with the engine's message.
 - **Project > Chord Track**: Chords to MIDI (`track.chordsToMidiSelected`: `chord.toMidi` onto the first selected MIDI
   or instrument track), Create Chord Events (`track.createChordEventsSelected`: `chord.fromAudio` from audio events, and
@@ -200,10 +220,11 @@ drum-mapped track or while the chord track is muted. The notes and segments them
   buttons and mapping modes from the string table (`chordTrack.*`, [localization.md](localization.md)).
 - **The Musical Scale Setup** (`musical-scales.rml`, pp. 1331-1332, #3372), Project > Chord Track > Set up Musical
   Scales (`window.musicalScales`): every scale with Use, which the info line and the Transpose Setup dialog go by, its name
-  and its notes from C on a keyboard; Add Scale, the name and notes of the user's own scales, and Remove Scale; Preview
+  and its notes from C on a keyboard, which can both be changed; Add Scale and Remove Scale; Preview
   Scale, which plays it up to the octave on the first selected MIDI or instrument track, which must be record-enabled;
-  whether another scale has its notes or its name; and Factory Defaults. Every change is saved at once. Factory scales
-  keep their names and notes, as automatic scales and saved projects name them: Use takes them out of the lists.
+  whether another scale has its notes or its name; and Factory Defaults, which asks first if it takes away scales that
+  the user added, changed or removed. Every change is saved at once. A factory scale whose name is cleared has its own
+  again.
 - **The Follow Chord Track dialog** (`follow-chord-track.rml`, p. 1341, #3372): the first time a mode is chosen for a
   track in the Inspector, that is, while `chord.follow` has no source for it, it asks what the track's notes were played
   over: Follow Directly, Analyze Chords (not for audio tracks) or Apply a Known Chord with its root note and type
@@ -224,7 +245,8 @@ track, timeline order, voicings and scales, the settings, undo, the track's remo
 a bar long off the bar line, Follow Chord Track over reference progressions, on drum-mapped tracks, with Mute Chord
 Track, Shift Chords, voicing libraries, This Track's Voicings and Single Voice with a master, audio tracks following
 only in Single Voice, saved and loaded, follow settings that go with their track and come with its copy, Create Chord
-Events with Detect Arpeggios and Interpret Sustain Pedal, Start Voicing, the user's own scales, Map to Chord Track and Assign Voices to Notes, each note moved
+Events with Detect Arpeggios and Interpret Sustain Pedal, Start Voicing, the user's own scales and changed factory
+scales, a project whose rules name a scale that is gone, chord events on a chord generator's keys, Map to Chord Track and Assign Voices to Notes, each note moved
 to its chord's voicing and given that voicing's voice, chord events from a synthesized audio file and after its removal,
 recorded chord events, also a cycle recording's laps and from a track that only monitors (whose input stays in its
 retrospective buffer, which a later recording's catch range and an insert of the buffer don't make chord events from
@@ -236,26 +258,22 @@ Single Voice are checked in `tests/harmonyvoices_tests.cpp` (slides, a note afte
 its left edge, a chord track without source chords, flattening) and with Close Gaps and merging in
 `tests/hitpoints_tests.cpp` and `tests/channelformat_tests.cpp`.
 `tests/chordtrack_ui_tests.cpp`: Add Track's Chord page and its refusal of a second one, drawing, typing, dragging,
-double-clicking and erasing chord events on the lane, the scale lane, the track list's chord track controls, Project >
+double-clicking and erasing chord events on the lane, the scale lane and the keyboard that edits a scale event, the track list's chord track controls, Project >
 Chord Track's items and dialogs, whose options reach the commands, on the selected parts (a selected audio part counts
 as one, also for Map to Chord Track and Assign Voices to Notes with a MIDI track selected) or the selected tracks' parts
 and loose audio events, pressing chord and scale events with Acoustic Feedback, the Inspector's chord settings and an
 audio track's Single Voice follow, the Follow Chord Track dialog, the info line's fields for chord and scale events,
 Resolve Display Conflicts, the chord editor's buttons, assistants, Detected tab, keyboard, text field and MIDI input,
-several chord events selected, moved, changed, dropped on a MIDI track and removed, the Musical Scale Setup, and Start
-Voicing in the Inspector.
+several chord events selected, moved, changed, dropped on a MIDI track, a chord generator's keys and a chord pad, and
+removed, MIDI parts and audio events dropped on the chord track, the Musical Scale Setup with the user's own and with
+factory scales, and Start Voicing in the Inspector.
 `tests/localizeddialogs_ui_tests.cpp` opens the Create Chord Events and Map to Chord Track dialogs from Project > Chord
 Track for a selected MIDI part and the Follow Chord Track dialog from the Inspector in pseudo mode and audits their
 titles, labels and drop-down options.
 
 ## Not yet
 
-- A double click on a chord event opens the lane's text field, not the chord editor, and Tab there doesn't add the next
-  chord (p. 1321).
-- The tooltip with progressions on a suggestion (p. 1325) and the keyboard that edits a scale event (p. 1331).
-- Renaming, changing and removing factory scales (p. 1332).
-- Note voices on the info line after Assign Voices to Notes (the voices are assigned and stored on the notes, shown
-  in the Voice event colors, but not on the info line yet).
-- Dragging chord events onto MIDI effects or instrument pads (p. 1336), and dropping parts or audio events onto the chord track.
+- Velocity areas of a chord generator's keys (p. 1336), and pads of a plug-in instrument that take chord events (p. 1337):
+  the chord pads take them.
 - Detect Arpeggios finds arpeggios a bar at a time: two arpeggiated chords in a bar make one or none. Chord detection
   from audio works on quarter notes of the beat grid.

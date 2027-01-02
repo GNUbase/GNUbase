@@ -782,6 +782,184 @@ TEST_CASE("the user's own musical scales work where a scale type does", "[integr
 	CHECK(song.pitches() == Bars{{60}, {67}, {67}, {72}});
 }
 
+TEST_CASE("factory scales can be renamed, changed and removed", "[integration]")
+{
+	// Reference manual p. 1332 (#3372).
+	Song song;
+	Client& client = song.client;
+	const auto scale = [&client](const std::string& name)
+	{
+		Json found;
+		const Json listed = run(client, "midi.scales");
+		for (const Json& each : listed.at("scales"))
+			if (each.at("name") == name)
+				found = each;
+		return found;
+	};
+	run(client, "settings.set",
+		{{"key", "midi.scales"},
+			{"value",
+				{{"removed", {"blues"}},
+					{"changed",
+						{{{"scale", "dorian"}, {"name", "Irish"}, {"pitches", {2, 5, 7}}},
+							{{"scale", "major"}, {"name", "Ionian"}}}}}}});
+	CHECK(scale("dorian") ==
+		Json{{"name", "dorian"}, {"title", "Irish"}, {"pitches", {0, 2, 5, 7}}, {"factory", true}, {"use", true}});
+	CHECK(scale("major") ==
+		Json{{"name", "major"}, {"title", "Ionian"}, {"pitches", {0, 2, 4, 5, 7, 9, 11}}, {"factory", true},
+			{"use", true}});
+	CHECK(scale("blues").is_null());
+
+	// The commands take both names and a removed scale; projects keep the scale's own name.
+	song.play({{60}, {64}, {67}, {71}});
+	song.chords({"C"});
+	run(client, "chord.setTrack", {{"automaticScales", false}});
+	CHECK(run(client, "chord.add", {{"position", 0}, {"scale", "C Irish"}}).at("event").at("scale") == "C dorian");
+	run(client, "chord.add", {{"position", 4 * g_bar}, {"scale", "C blues"}});
+	// The new notes count where the scale plays, and for the automatic scales: minor holds all of Dm7's now.
+	run(client, "chord.follow", {{"track", song.track}, {"mode", "scales"}});
+	CHECK(song.pitches() == Bars{{60}, {65}, {67}, {72}});
+	run(client, "chord.setTrack", {{"automaticScales", true}});
+	run(client, "chord.add", {{"position", 5 * g_bar}, {"chord", "Dm7"}});
+	CHECK(run(client, "chord.get").at("events")[1].at("scale") == "D minor");
+	run(client, "chord.setTrack", {{"automaticScales", false}});
+	// The chord pads' degrees stay the modes' seven.
+	run(client, "chordPads.loadPreset", {{"preset", "dorian"}, {"root", 2}});
+	CHECK(run(client, "chordPads.get").at("pads")[6].at("degree") == "VII");
+
+	// Factory Defaults: each scale is as it was, and the events have theirs still.
+	run(client, "settings.reset", {{"key", "midi.scales"}});
+	CHECK(scale("dorian") ==
+		Json{{"name", "dorian"}, {"pitches", {0, 2, 3, 5, 7, 9, 10}}, {"factory", true}, {"use", true}});
+	CHECK(run(client, "chord.get").at("scales")[1].at("scale") == "C blues");
+	run(client, "chord.setTrack", {{"automaticScales", true}});
+	CHECK(run(client, "chord.get").at("events")[1].at("scale") == "D dorian");
+	run(client, "chord.setTrack", {{"automaticScales", false}});
+	CHECK(song.pitches() == Bars{{60}, {63}, {67}, {70}});
+	CHECK(reject(client, "chord.add", {{"position", g_bar}, {"scale", "C Irish"}}).find("scale") != std::string::npos);
+}
+
+TEST_CASE("an input transformer with a scale that is gone costs a project only that module", "[integration]")
+{
+	// The review of #3422: the project then opened without anything that only its own data has.
+	const gnubase::test::TempDir dir;
+	const std::string path = (dir.path() / "Song.dawproject").u8string();
+	const auto module = [](const char* scale)
+	{
+		return Json{{"on", true},
+			{"rules",
+				{{"filters", Json::array()}, {"function", "transform"},
+					{"actions",
+						{{{"target", "subtype"}, {"operation", "transposeToScale"}, {"parameter1", 0},
+							{"parameter2", scale}}}}}}};
+	};
+	{
+		Song song;
+		run(song.client, "settings.set",
+			{{"key", "midi.scales"}, {"value", {{"own", {{{"name", "Two Notes"}, {"pitches", {6}}}}}}}});
+		run(song.client, "channel.set",
+			{{"channel", song.channel},
+				{"inputTransformer", {{"mode", "track"}, {"modules", {module("Two Notes"), module("minor")}}}}});
+		run(song.client, "midi.setInputTransformer", {{"modules", {module("dorian"), module("Two Notes")}}});
+		song.chords({"C", "Am"});
+		run(song.client, "project.save", {{"path", path}});
+		run(song.client, "settings.reset", {{"key", "midi.scales"}});
+	}
+	Song song;
+	const Json warnings = run(song.client, "project.load", {{"path", path}}).at("warnings");
+	CHECK(std::count_if(warnings.begin(), warnings.end(),
+			  [](const Json& warning)
+			  {
+				  return warning.get<std::string>().find("input transformer module was left out") != std::string::npos;
+			  }) == 2);
+	CHECK(chordNames(song.client) == std::vector<std::string>{"C", "Am"});
+	const Json project = run(song.client, "project.get");
+	CHECK(project.at("inputTransformer")[0].at("rules").at("actions")[0].at("parameter2") == "dorian");
+	CHECK(project.at("inputTransformer")[1].at("on") == false);
+	const Json transformer = project.at("channels")[0].at("inputTransformer");
+	CHECK(transformer.at("mode") == "track");
+	CHECK(transformer.at("modules")[0].at("on") == false);
+	CHECK(transformer.at("modules")[1].at("rules").at("actions")[0].at("parameter2") == "minor");
+}
+
+TEST_CASE("chord events go onto the keys of a chord generator", "[integration]")
+{
+	// Reference manual p. 1336 (#3372).
+	Song song;
+	Client& client = song.client;
+	song.chords({"C", "Am", "C", "X", "G"});
+	const Json target = {{"track", song.track}, {"slot", 1}, {"key", 60}};
+	CHECK(reject(client, "chord.toEffect", target).find("chord generator") != std::string::npos);
+	run(client, "channel.set",
+		{{"channel", song.channel},
+			{"midiInserts", {{"slots", {{{"effect", "arpeggiator"}}, {{"effect", "chordGenerator"}}}}}}});
+	const auto assigned = [&]
+	{
+		std::map<int, std::string> chords;
+		const Json events = run(client, "chord.get").at("events");
+		const Json slots = run(client, "project.get").at("channels")[0].at("midiInserts").at("slots");
+		CHECK(!slots[0].contains("chords"));
+		for (const Json& chord : slots[1].value("chords", Json::array()))
+		{
+			chords[chord.at("key").get<int>()] = chord.at("chord").get<std::string>();
+			for (const Json& event : events)
+				if (event.at("chord") == chord.at("chord"))
+				{
+					CHECK(event.at("pitches") == chord.at("pitches"));
+					break;
+				}
+		}
+		return chords;
+	};
+	using Chords = std::map<int, std::string>;
+	// Each chord once, chromatically from the key; the undefined one is left out.
+	run(client, "chord.setTrack", {{"adaptiveVoicings", false}});
+	run(client, "chord.toEffect", target);
+	CHECK(assigned() == Chords{{60, "C"}, {61, "Am"}, {62, "G"}});
+	// Chords that are there stay on their keys, unless the drag remaps them (Alt).
+	run(client, "chord.add", {{"position", 5 * g_bar}, {"chord", "F"}});
+	const Json events = run(client, "chord.get").at("events");
+	const Json last = {events[4].at("id"), events[5].at("id")};
+	Json more = target;
+	more["key"] = 72;
+	more["events"] = last;
+	run(client, "chord.toEffect", more);
+	CHECK(assigned() == Chords{{60, "C"}, {61, "Am"}, {62, "G"}, {72, "F"}});
+	more["remap"] = true;
+	run(client, "chord.toEffect", more);
+	CHECK(assigned() == Chords{{72, "G"}, {73, "F"}});
+	// Without a chord to assign, the chords there stay.
+	more["events"] = Json::array({events[3].at("id")});
+	CHECK(reject(client, "chord.toEffect", more).find("no chords") != std::string::npos);
+	CHECK(assigned().size() == 2);
+	run(client, "history.undo");
+	CHECK(assigned().size() == 4);
+
+	// A chord whose key a new one takes goes to the next key: every chord dragged is on a key.
+	more["remap"] = false;
+	more["key"] = 62;
+	more["events"] = {events[0].at("id"), events[1].at("id"), events[4].at("id"), events[5].at("id")};
+	run(client, "channel.set",
+		{{"channel", song.channel}, {"midiInserts", {{"slots", {Json::object(), {{"chords", Json::array()}}}}}}});
+	run(client, "chord.toEffect",
+		{{"track", song.track}, {"slot", 1}, {"key", 60},
+			{"events", {events[0].at("id"), events[1].at("id"), events[4].at("id")}}});
+	REQUIRE(assigned() == Chords{{60, "C"}, {61, "Am"}, {62, "G"}});
+	run(client, "chord.toEffect", more);
+	CHECK(assigned() == Chords{{60, "C"}, {61, "Am"}, {62, "G"}, {63, "F"}});
+	// F before C onto C's key.
+	run(client, "history.undo");
+	const Json before = run(client, "chord.add", {{"position", 6 * g_bar}, {"chord", "C"}}).at("event").at("id");
+	more["key"] = 60;
+	more["events"] = {events[5].at("id"), before};
+	run(client, "chord.toEffect", more);
+	CHECK(assigned() == Chords{{60, "F"}, {61, "C"}, {62, "G"}});
+	more["events"] = {999999};
+	CHECK(reject(client, "chord.toEffect", more).find("999999") != std::string::npos);
+	more["key"] = 128;
+	CHECK(!client.call("chord.toEffect", more).ok());
+}
+
 TEST_CASE("Create Chord Events with Detect Arpeggios and Interpret Sustain Pedal", "[integration]")
 {
 	Song song;

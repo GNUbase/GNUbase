@@ -3678,6 +3678,9 @@ namespace gnubase::engine
 						: Json(slot.parameters[i]);
 				}
 			slots.push_back({{"effect", slot.effect}, {"on", slot.on}, {"parameters", std::move(parameters)}});
+			for (const midi::KeyChord& chord : slot.chords) // none: no chords entry
+				slots.back()["chords"].push_back(
+					{{"key", chord.key}, {"chord", chord.chord}, {"pitches", chord.pitches}});
 			if (sends)
 				slots.back()["output"] = slot.port.empty() ? Json(slot.output) : Json(slot.port);
 		}
@@ -3687,6 +3690,41 @@ namespace gnubase::engine
 		else
 			json["divider"] = rack.divider;
 		return json;
+	}
+
+	namespace
+	{
+		// The chord generator's chords of single keys, in the order of the keys, one a key: the last given.
+		std::vector<midi::KeyChord> keyChordsFromJson(
+			const Json& json, const std::string& effect, const std::string& name)
+		{
+			if (!json.is_array())
+				throw std::invalid_argument(name + " must be an array");
+			if (!json.empty() && effect != "chordGenerator")
+				throw std::invalid_argument(name + ": only the chord generator has chords");
+			const auto isNote = [](const Json& value)
+			{ return value.is_number_integer() && value.get<int64_t>() >= 0 && value.get<int64_t>() <= 127; };
+			std::map<uint8_t, midi::KeyChord> chords;
+			for (const Json& item : json)
+			{
+				if (!item.is_object() || !item.contains("key") || !isNote(item.at("key")) ||
+					!item.value("chord", Json(std::string())).is_string() || !item.contains("pitches") ||
+					!item.at("pitches").is_array() || item.at("pitches").empty() ||
+					!std::all_of(item.at("pitches").begin(), item.at("pitches").end(), isNote))
+					throw std::invalid_argument(
+						name + " must have a key (0 to 127), pitches (MIDI notes) and a name as chord each");
+				midi::KeyChord chord;
+				chord.key = item.at("key").get<uint8_t>();
+				chord.chord = item.value("chord", std::string());
+				chord.pitches = item.at("pitches").get<std::vector<int>>();
+				chords[chord.key] = std::move(chord);
+			}
+			std::vector<midi::KeyChord> result;
+			result.reserve(chords.size());
+			for (auto& [key, chord] : chords)
+				result.push_back(std::move(chord));
+			return result;
+		}
 	}
 
 	midi::EffectRack effectRackFromJson(const Json& json, const midi::EffectRack& fallback, bool sends)
@@ -3759,12 +3797,15 @@ namespace gnubase::engine
 						slot.port.clear();
 					}
 					slot.effect = id;
+					slot.chords.clear();
 					slot.parameters.clear();
 					if (info != nullptr)
 						for (const processors::ParameterInfo& parameter : info->parameters)
 							slot.parameters.push_back(parameter.defaultValue);
 				}
 			}
+			if (given.contains("chords"))
+				slot.chords = keyChordsFromJson(given.at("chords"), slot.effect, name + ".chords");
 			if (!given.contains("parameters"))
 				continue;
 			const Json& parameters = given.at("parameters");
@@ -4460,6 +4501,43 @@ namespace gnubase::engine
 		}
 	}
 
+	namespace
+	{
+		// The modules of a project's input transformer, its own or a track's. A module whose rules can't be read, such
+		// as ones that transpose to a scale that the user has removed or renamed or that only another computer has, is
+		// left out with a warning, so that the project keeps everything else.
+		midi::InputTransformerModules readInputTransformerModules(
+			Json json, const std::string& name, std::vector<std::string>* warnings)
+		{
+			if (json.is_array())
+				for (Json& module : json)
+					try
+					{
+						midi::inputTransformerModulesFromJson(Json::array({module}), {});
+					}
+					catch (const std::invalid_argument& error)
+					{
+						module = Json::object();
+						if (warnings != nullptr)
+							warnings->push_back(
+								name + ": an input transformer module was left out: " + std::string(error.what()));
+					}
+			return midi::inputTransformerModulesFromJson(json, {});
+		}
+
+		midi::InputTransformer readInputTransformer(
+			Json json, const std::string& name, std::vector<std::string>* warnings)
+		{
+			midi::InputTransformerModules modules;
+			if (json.is_object() && json.contains("modules"))
+			{
+				modules = readInputTransformerModules(json.at("modules"), name, warnings);
+				json.erase("modules");
+			}
+			return midi::inputTransformerFromJson(json, {midi::InputTransformerMode::Off, modules});
+		}
+	}
+
 	Project projectFromJson(const Json& json, std::vector<std::string>* warnings)
 	{
 		Project project;
@@ -4488,7 +4566,7 @@ namespace gnubase::engine
 		project.autoFades = autoFadesFromJson(json.value("autoFades", Json::object()));
 		// Files from before #178 have no project input transformer.
 		if (json.contains("inputTransformer"))
-			project.inputTransformer = midi::inputTransformerModulesFromJson(json.at("inputTransformer"), {});
+			project.inputTransformer = readInputTransformerModules(json.at("inputTransformer"), "project", warnings);
 		// Files from before pan laws and maximum volumes have the defaults.
 		const std::string panLaw = json.value("panLaw", panLawName(PanLaw::Minus3));
 		if (const std::optional<PanLaw> law = panLawFromName(panLaw))
@@ -4676,7 +4754,7 @@ namespace gnubase::engine
 			}
 			// Files from before #178 have no input transformers.
 			if (midi && item.contains("inputTransformer"))
-				channel.inputTransformer = midi::inputTransformerFromJson(item.at("inputTransformer"), {});
+				channel.inputTransformer = readInputTransformer(item.at("inputTransformer"), name, warnings);
 			// Files from before #108 have no sends; destinations are checked once every channel is there.
 			const Json sends =
 				channel.format != ChannelFormat::None ? item.value("sends", Json::array()) : Json::array();

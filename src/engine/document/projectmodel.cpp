@@ -6063,6 +6063,7 @@ namespace gnubase::engine
 			{"chord.setTrack", "Change chord track"},
 			{"chord.follow", "Follow chord track"},
 			{"chord.toMidi", "Chords to MIDI"},
+			{"chord.toEffect", "Assign Chords to MIDI Effect"},
 			{"chord.fromMidi", "Create chord events"},
 			{"chord.fromAudio", "Create chord events from audio"},
 			{"chord.map", "Map to chord track"},
@@ -10043,7 +10044,9 @@ namespace gnubase::engine
 				"modifiers and the inserts), divider (inserts only, 0 to 4: the slots above it play what comes into "
 				"the track live, before it records, and not its parts), slots: [{effect (an id, or empty for none; "
 				"another effect starts from its defaults), on, parameters {key: value, a number or an option's "
-				"name}, output (sends only: an instrument track's channel or a MIDI output port key, backend/out/id, "
+				"name}, chords (the chord generator only: the chords of single keys, which play instead of the chord "
+				"chosen, each with its key, a MIDI note, its pitches and its name as chord), "
+				"output (sends only: an instrument track's channel or a MIDI output port key, backend/out/id, "
 				"0 for the track's own output; a slot without an effect has none: 0, which removing its effect "
 				"sets)}]}. "
 				"The inserts play in "

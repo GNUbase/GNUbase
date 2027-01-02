@@ -366,6 +366,16 @@ TEST_CASE("the root key, presets and the chord track's chords fill the pads", "[
 		run(client, "chord.add", {{"position", position}, {"chord", name}});
 	run(client, "chordPads.fromChordTrack");
 	CHECK(padChords(client) == std::vector<std::string>{"C", "Am", "G7", "", "", "", "", "", "", "", "", ""});
+	// Chord events dragged onto a pad (p. 1337): onto it and the unlocked pads after it, the other pads stay.
+	const Json events = run(client, "chord.get").at("events");
+	run(client, "chordPads.setPad", {{"pad", 2}, {"locked", true}});
+	run(client, "chordPads.fromChordTrack",
+		{{"pad", 1}, {"events", {events[0].at("id"), events[3].at("id"), events[4].at("id")}}});
+	CHECK(padChords(client) == std::vector<std::string>{"C", "C", "G7", "G7", "", "", "", "", "", "", "", ""});
+	run(client, "chordPads.setPad", {{"pad", 2}, {"locked", false}});
+	CHECK(!client.call("chordPads.fromChordTrack", {{"pad", 12}}).ok());
+	CHECK_THAT(
+		reject(client, "chordPads.fromChordTrack", {{"pad", 0}, {"events", {999999}}}), ContainsSubstring("999999"));
 
 	run(client, "chordPads.set", {{"padCount", 16}, {"remoteStart", 48}, {"remoteEnd", 50}});
 	const Json more = run(client, "chordPads.get");
@@ -504,6 +514,22 @@ TEST_CASE("the chord assistant suggests chords after a pad's and shows the circl
 	const Json list = run(client, "chordPads.assistant", {{"kind", "list"}, {"chord", "C"}});
 	REQUIRE(list.at("suggestions").size() == 24);
 	CHECK(list.at("suggestions")[0] == Json{{"chord", "F"}, {"degree", "IV"}, {"level", 0}});
+	// The progressions that go on from a suggestion, for its tooltip (p. 1325): G to C, then to what follows C best but
+	// G again.
+	const Json going = run(client, "chordPads.assistant", {{"kind", "list"}, {"chord", "C"}, {"progressions", true}})
+						   .at("suggestions");
+	const auto g =
+		std::find_if(going.begin(), going.end(), [](const Json& suggestion) { return suggestion.at("chord") == "G"; });
+	REQUIRE(g != going.end());
+	REQUIRE(g->at("progressions").size() == 3);
+	CHECK(g->at("progressions")[0] == Json{"C", "F"});
+	for (const Json& suggestion : going)
+		for (const Json& progression : suggestion.at("progressions"))
+		{
+			CHECK(progression.size() == 2);
+			CHECK(progression[0] != suggestion.at("chord"));
+			CHECK(progression[1] != suggestion.at("chord"));
+		}
 	const Json common =
 		run(client, "chordPads.assistant", {{"kind", "list"}, {"chord", "C"}, {"algorithm", "commonNotes"}});
 	CHECK(!common.at("suggestions").empty());

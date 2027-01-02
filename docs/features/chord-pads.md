@@ -183,11 +183,14 @@ chord track's music theory ([chord-track.md](chord-track.md)).
   `stepPosition` past it is refused, or clamped in a project file; `stepBars` of any size stops at that bar's start,
   and a step from its end is refused. Move Insert refuses a step while a chord event to move lies past that end, so
   that moving it a bar on can't overflow.
+- **Chord events onto pads** (`chordPads.fromChordTrack`, pp. 1337, 1361): Assign from Chord Track, or with `pad` and
+  `events` the chord events dragged onto a pad, onto it and the unlocked pads after it.
 - **Pads onto tracks** (p. 1370): `chordPads.toTrack` puts a pad's chord on the chord track, or its voicing in a MIDI
   part a bar long on a MIDI or instrument track.
 - **The chord assistant** (pp. 1372-1375; the chord track's chord editor has it too, [chord-track.md](chord-track.md),
   with a key, `rootKey`, and the chord after the suggested one, `next`): `chordPads.assistant` with `kind` `list` suggests at most 24 chords after a
-  reference chord (major, minor, diminished, 7, maj7 and m7 on every root). Each has a level by how many of its notes
+  reference chord (major, minor, diminished, 7, maj7 and m7 on every root); with `progressions`, each chord has up to
+  three pairs of chords that can follow it, which its tooltip shows (p. 1325). Each has a level by how many of its notes
   are outside the scale of the loaded preset on the root key: 0 common (green), 1 adventurous (orange), 2 far (red).
   They come by level, the common ones first; of one level, `cadence` orders them by how strongly they follow (a fifth
   down, a fifth up, the relative chords, a second, a third, then by the distance on the circle of fifths), and

@@ -105,7 +105,7 @@ namespace gnubase::engine
 			const std::optional<midi::ScaleType> type = midi::scaleTypeFromName(scale);
 			if (std::find(names.begin(), names.end(), scale) == names.end() || !type.has_value())
 				return {0, 2, 4, 5, 7, 9, 11};
-			return midi::scaleSteps(*type);
+			return midi::factoryScaleSteps(*type);
 		}
 
 		bool inScale(const std::vector<int>& steps, int key, int note)
@@ -488,7 +488,7 @@ namespace gnubase::engine
 			const std::optional<midi::ScaleType> type = midi::scaleTypeFromName(preset);
 			if (std::find(names.begin(), names.end(), preset) == names.end() || !type.has_value())
 				return {};
-			const std::vector<int> steps = midi::scaleSteps(*type);
+			const std::vector<int> steps = midi::factoryScaleSteps(*type);
 			std::vector<midi::ChordSymbol> chords;
 			for (size_t degree = 0; degree < steps.size(); ++degree)
 			{
@@ -1386,15 +1386,52 @@ namespace gnubase::engine
 			const Json& parameters = context.parameters();
 			const int key = parameters.value("rootKey", project.chordPads.rootKey);
 			require(key >= 0 && key < 12, "rootKey must be 0 to 11");
+			// The chords that follow a chord most strongly, the best three on roots of their own
+			// (chordpads::suggestions), kept as asked.
+			std::map<std::string, std::vector<midi::ChordSymbol>> following;
+			const auto after = [&following, key](const midi::ChordSymbol& chord, const std::string& scale)
+			{
+				const auto [found, added] = following.try_emplace(midi::chordName(chord));
+				if (added)
+					for (const chordpads::Suggestion& next :
+						chordpads::suggestions(chord, key, scale, "cadence", 0, "all", midi::ChordSymbol()))
+						if (const auto sameRoot = [&next](const midi::ChordSymbol& each)
+							{ return each.root == next.chord.root; };
+							found->second.size() < 3 && !sameRoot(chord) &&
+							std::none_of(found->second.begin(), found->second.end(), sameRoot))
+							found->second.push_back(next.chord);
+				return found->second;
+			};
+			// The progressions that go on from a chord (p. 1325): the best three chords after it, each with the best
+			// one after that which isn't on the chord's root again.
+			const auto progressions = [&after](const midi::ChordSymbol& chord, const std::string& scale)
+			{
+				Json result = Json::array();
+				for (const midi::ChordSymbol& next : after(chord, scale))
+				{
+					Json progression = Json::array({midi::chordName(next)});
+					const std::vector<midi::ChordSymbol> last = after(next, scale);
+					const auto found = std::find_if(last.begin(), last.end(),
+						[&chord](const midi::ChordSymbol& each) { return each.root != chord.root; });
+					if (found != last.end())
+						progression.push_back(midi::chordName(*found));
+					result.push_back(std::move(progression));
+				}
+				return result;
+			};
 			// A chord's degree in the key, empty for a chord with notes outside the key's scale.
-			const auto entry = [key](const midi::ChordSymbol& chord, const std::string& scale)
+			const bool goesOn = parameters.value("progressions", false);
+			const auto entry = [key, goesOn, &progressions](const midi::ChordSymbol& chord, const std::string& scale)
 			{
 				const std::vector<int> steps = scaleOf(scale);
 				const std::vector<int> classes = classesOf(chord);
 				const bool inKey = std::all_of(
 					classes.begin(), classes.end(), [&steps, key](int note) { return inScale(steps, key, note); });
-				return Json{{"chord", midi::chordName(chord)},
+				Json item = {{"chord", midi::chordName(chord)},
 					{"degree", inKey ? chordpads::degreeName(chord, key, scale) : std::string()}};
+				if (goesOn)
+					item["progressions"] = progressions(chord, scale);
+				return item;
 			};
 			if (parameters.at("kind") == "circle")
 			{
@@ -2007,24 +2044,36 @@ namespace gnubase::engine
 			{"chordPads.fromChordTrack", 1,
 				"Assign from Chord Track (reference manual p. 1361): the chord track's chords, in their order and each "
 				"once, onto the pads from the first; the other unlocked pads become unassigned. Undefined chords are "
-				"left out.",
-				objectSchema({}), padsResult, false},
+				"left out. With pad, as chord events dragged onto that pad (p. 1337): they go onto it and the unlocked "
+				"pads after it, and the other pads keep their chords. events: only these chord events.",
+				objectSchema({{"pad", integerSchema}, {"events", padsSchema}}), padsResult, false},
 			[](Project& project, CommandContext& context)
 			{
+				const Json& parameters = context.parameters();
+				const auto chosen = parameters.value("events", std::vector<ObjectId>());
+				for (const ObjectId id : chosen)
+					require(hasChordEvent(project, id), "no chord event " + std::to_string(id));
 				std::vector<std::string> chords;
 				for (const ChordEvent& event : project.chords.events)
-					if (event.text != "X" && std::find(chords.begin(), chords.end(), event.text) == chords.end())
+					if (event.text != "X" && std::find(chords.begin(), chords.end(), event.text) == chords.end() &&
+						(!parameters.contains("events") ||
+							std::find(chosen.begin(), chosen.end(), event.id) != chosen.end()))
 						chords.push_back(event.text);
 				require(!chords.empty(), "the chord track has no chords");
+				const bool onto = parameters.contains("pad");
+				if (onto)
+					padAt(project.chordPads, parameters.at("pad"));
 				size_t next = 0;
-				for (ChordPad& pad : project.chordPads.pads)
+				for (size_t i = onto ? parameters.at("pad").get<size_t>() : 0; i < project.chordPads.pads.size(); ++i)
 				{
-					if (pad.locked)
+					ChordPad& pad = project.chordPads.pads[i];
+					if (pad.locked || (onto && next == chords.size()))
 						continue;
 					pad = ChordPad();
 					if (next < chords.size())
 						pad.chord = chords[next++];
 				}
+				require(next > 0, "the chord pads there are locked");
 				return padsChanged(project, context);
 			});
 		add(engine,
@@ -2124,13 +2173,14 @@ namespace gnubase::engine
 				"around the reference, at most 24, nearest first, each with its distance: how many of its notes the "
 				"reference doesn't have, one more for a seventh. next (with list, p. 1324): the chord after the "
 				"suggested one, such as between two chord events: they lead to it too. rootKey (0 C to 11 B): the key, "
-				"by default the chord pads'.",
+				"by default the chord pads'. With progressions (p. 1325) each chord also has progressions, up to three "
+				"pairs of chords that can follow it in the key.",
 				objectSchema(
 					{{"kind", {{"type", "string"}, {"enum", {"list", "circle", "proximity"}}}}, {"chord", stringSchema},
 						{"algorithm", {{"type", "string"}, {"enum", {"cadence", "commonNotes"}}}},
 						{"cadenceType", {{"type", "string"}, {"enum", {"all", "tonic", "subdominant", "dominant"}}}},
 						{"commonNotes", integerSchema}, {"minor", booleanSchema}, {"next", stringSchema},
-						{"rootKey", integerSchema}},
+						{"progressions", booleanSchema}, {"rootKey", integerSchema}},
 					{"kind"}),
 				{{"type", "object"}}, true},
 			[](Project& project, CommandContext& context) { return assistant(project, context); });
