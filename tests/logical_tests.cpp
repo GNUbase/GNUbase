@@ -69,10 +69,10 @@ namespace
 		return logicalRulesFromJson(json);
 	}
 
-	bool found(const Json& json, const LogicalEvent& event)
+	bool found(const Json& json, const LogicalEvent& event, LogicalCounters* counters = nullptr)
 	{
 		const LogicalRules r = parsed(json);
-		return matches(r.filters.data(), r.filters.size(), event);
+		return matches(r.filters.data(), r.filters.size(), event, {}, counters);
 	}
 
 	LogicalEvent note(int pitch, int velocity = 100, int channel = 1)
@@ -209,15 +209,16 @@ TEST_CASE("the property target finds the events that have a property set", "[uni
 
 TEST_CASE("the last event target finds every x-th of the events the rules test", "[unit]")
 {
-	// A last event line reads the place of an event in the run that the rules make, not a value of the event
-	// (reference manual pp. 1411, 1415): Every Other Event finds the 2nd, the 4th and so on of the events the run
-	// tests, counting from the first, and eventCounter is the counter it reads. Live input is in no run, so a line
-	// finds none of it.
+	// A last event line reads a place in the run that the rules make, not a value of the event (reference manual
+	// pp. 1411, 1415): Every Other Event finds the 2nd, the 4th and so on of the events that reach the line, and
+	// eventCounter is the counter it reads. Live input is in no run, so a line finds none of it.
 	const auto finds = [](uint64_t counter, double every)
 	{
-		LogicalEvent event = note(60);
-		event.counter = counter;
-		return found(rules({filter("lastEvent", "everyOther", "eventCounter", every)}, "transform"), event);
+		LogicalCounters counters(1);
+		for (uint64_t place = 1; place < counter; ++place)
+			counters.reached(0);
+		return found(rules({filter("lastEvent", "everyOther", "eventCounter", every)}, "transform"), note(60),
+			counter == 0 ? nullptr : &counters);
 	};
 	CHECK(finds(1, 1));
 	CHECK(finds(2, 1));
@@ -251,6 +252,49 @@ TEST_CASE("the last event target finds every x-th of the events the rules test",
 	refused(rules({filter("lastEvent", "everyOther", "eventCounter", 0)}, "transform"), "at least 1");
 	refused(rules({filter("lastEvent", "everyOther", "eventCounter", 2.5)}, "transform"), "at least 1");
 	refused(rules({}, "transform", {action("lastEvent", "setFixed", 2)}), "filter only");
+}
+
+TEST_CASE("a last event line counts only the events that reach it", "[unit]")
+{
+	// Each last event line has a counter of its own, and the lines before it in its And group let an event through or
+	// stop it, the lines being read from left to right and stopping at the first one that doesn't hold
+	// (docs/features/midi-rules.md, our reading: the manual doesn't say).
+	const Json isNote = filter("type", "equal", "note");
+	const Json everyOther = filter("lastEvent", "everyOther", "eventCounter", 2);
+	const auto finds = [](const LogicalRules& parsed, LogicalCounters& counters, const LogicalEvent& event)
+	{ return matches(parsed.filters.data(), parsed.filters.size(), event, {}, &counters); };
+
+	SECTION("Type is Note and then every 2nd event counts the notes alone")
+	{
+		const LogicalRules noteFirst = parsed(rules({isNote, everyOther}, "delete"));
+		LogicalCounters counters(noteFirst.filters.size());
+		CHECK(!finds(noteFirst, counters, note(60))); // the first note
+		CHECK(!finds(noteFirst, counters, cc(7, 64)));
+		CHECK(finds(noteFirst, counters, note(62))); // the second note, the controller never reaching the line
+		CHECK(!finds(noteFirst, counters, note(64)));
+		CHECK(finds(noteFirst, counters, note(65)));
+	}
+
+	SECTION("a last event line before Type is Note counts every event")
+	{
+		const LogicalRules countFirst = parsed(rules({everyOther, isNote}, "delete"));
+		LogicalCounters counters(countFirst.filters.size());
+		CHECK(!finds(countFirst, counters, note(60)));
+		CHECK(!finds(countFirst, counters, cc(7, 64))); // the second event, which goes for a controller
+		CHECK(!finds(countFirst, counters, note(62)));
+		CHECK(finds(countFirst, counters, note(64))); // the fourth event, a note
+	}
+
+	SECTION("in an Or each side counts on its own, also after one that holds")
+	{
+		Json first = isNote;
+		first["join"] = "or";
+		const LogicalRules eitherSide = parsed(rules({first, everyOther}, "delete"));
+		LogicalCounters counters(eitherSide.filters.size());
+		CHECK(finds(eitherSide, counters, note(60)));   // found by the note's side
+		CHECK(finds(eitherSide, counters, cc(7, 64)));  // the second event
+		CHECK(!finds(eitherSide, counters, cc(7, 65))); // the third: the notes count on the other side too
+	}
 }
 
 TEST_CASE("positions and lengths in a time base, and the conditions that need the transport", "[unit]")
@@ -567,7 +611,7 @@ TEST_CASE("rules as JSON: every factory preset round-trips, and wrong rules are 
 	refused(rules({}, "transform", {action("mainValue", "moveToCursor")}), "position only");
 	// The property target tests whether a named property is set (reference manual pp. 1411, 1415).
 	refused(rules({filter("property", "equal", "isSelected")}, "transform"), "set or not set");
-	refused(rules({filter("property", "propertyIsSet", "isPlaying")}, "transform"), "property isPlaying is unknown");
+	refused(rules({filter("property", "propertyIsSet", "isPlaying")}, "transform"), "isPlaying must be a property");
 	refused(rules({filter("property", "propertyIsSet", 1)}, "transform"), "must be a property");
 	refused(rules({}, "transform", {action("property", "add", "isMuted")}), "filter only");
 	refused(rules({}, "shuffle"), "rules.function must be one of");
@@ -1258,42 +1302,105 @@ TEST_CASE("midi.applyRules finds the properties of a part's events", "[integrati
 
 TEST_CASE("midi.applyRules counts the events its last event line tests", "[integration]")
 {
+	// Each last event line counts the events that reach it, in the order they sound over all the parts the call names
+	// (docs/features/midi-rules.md, our reading: the manual doesn't say).
 	Fixture f;
-	f.add({{0, 120, 60, 100}, {120, 120, 64, 100}, {240, 120, 67, 100}, {360, 120, 72, 100}});
 	const Json everyOther = filter("lastEvent", "everyOther", "eventCounter", 2);
-
-	SECTION("every other event of a part goes, in the order the call tests them")
+	const Json isNote = filter("type", "equal", "note");
+	const auto addNote = [&f](ObjectId part, int64_t position, int pitch)
 	{
-		const Json result = run(
-			f.client, "midi.applyRules", {{"parts", Json::array({f.part})}, {"rules", rules({everyOther}, "delete")}});
-		CHECK(result.at("found") == 2);
-		CHECK(f.notes() == std::vector<std::string>{"60/100@0", "67/100@240"});
+		run(f.client, "note.add",
+			{{"part", part},
+				{"notes",
+					Json::array({{{"position", position}, {"length", 120 * g_tick}, {"pitch", pitch},
+						{"velocity", 100 / 127.0}}})}});
+	};
+	const auto addController = [&f](ObjectId part, int64_t position)
+	{
+		run(f.client, "controller.add",
+			{{"part", part},
+				{"controllers",
+					Json::array({{{"position", position}, {"type", "controller"}, {"number", 7}, {"value", 0.5}}})}});
+	};
+	const auto partOn = [&f](ObjectId track)
+	{
+		return run(f.client, "midiPart.add", {{"track", track}, {"position", 0}, {"length", 4 * g_beatTicks}})
+			.at("part")
+			.at("id")
+			.get<ObjectId>();
+	};
+	const auto deletes = [&f](const std::vector<ObjectId>& parts, const Json& lines)
+	{
+		return run(f.client, "midi.applyRules", {{"parts", Json(parts)}, {"rules", rules({lines}, "delete")}})
+			.at("found")
+			.get<size_t>();
+	};
+
+	SECTION("the notes count in the order they sound, not in the order they were made")
+	{
+		// The third note first, then the first, the fourth and the second: every 2nd finds the second and the fourth in
+		// time, not the ones that come second and fourth in the part.
+		f.add({{240, 120, 67, 100}, {0, 120, 60, 100}, {360, 120, 72, 100}, {120, 120, 64, 100}});
+		CHECK(deletes({f.part}, everyOther) == 2);
+		CHECK(f.notes() == std::vector<std::string>{"67/100@240", "60/100@0"});
 		run(f.client, "history.undo");
 		CHECK(f.notes().size() == 4);
 	}
 
-	SECTION("the count goes on into the parts that follow")
+	SECTION("the events of the parts count in the order they sound, and only those that reach the line")
 	{
-		const ObjectId second = run(
-			f.client, "midiPart.add", {{"track", f.track}, {"position", 4 * g_beatTicks}, {"length", 4 * g_beatTicks}})
-									.at("part")
-									.at("id")
-									.get<ObjectId>();
-		run(f.client, "note.add",
-			{{"part", second},
-				{"notes",
-					Json::array({{{"position", 0}, {"length", 120 * g_tick}, {"pitch", 74}, {"velocity", 100 / 127.0}},
-						{{"position", 120 * g_tick}, {"length", 120 * g_tick}, {"pitch", 76},
-							{"velocity", 100 / 127.0}}})}});
-		const Json result = run(f.client, "midi.applyRules",
-			{{"parts", Json::array({f.part, second})}, {"rules", rules({everyOther}, "delete")}});
-		// The second and the fourth of the first part, and the second of the second part.
-		CHECK(result.at("found") == 3);
-		CHECK(f.notes() == std::vector<std::string>{"60/100@0", "67/100@240"});
-		CHECK(f.notes(second) == std::vector<std::string>{"74/100@0"});
+		// Two parts that start together, the first with controllers besides its notes:
+		//
+		//   0: note 60    120: CC 7    240: note 67    480: note 64    600: CC 7    720: note 72
+		//   (the first part)           (the second)    (the first)     (the first)  (the second)
+		f.add({{0, 120, 60, 100}, {480, 120, 64, 100}});
+		addController(f.part, 120 * g_tick);
+		addController(f.part, 600 * g_tick);
+		const ObjectId second = partOn(f.track);
+		addNote(second, 240 * g_tick, 67);
+		addNote(second, 720 * g_tick, 72);
+
+		// Every 2nd event, controllers among them: the controller at 120, the note at 480 and the note at 720 go.
+		CHECK(deletes({f.part, second}, everyOther) == 3);
+		CHECK(f.notes() == std::vector<std::string>{"60/100@0"});
+		CHECK(f.notes(second) == std::vector<std::string>{"67/100@240"});
+		CHECK(f.partJson().at("controllers").size() == 1);
+		run(f.client, "history.undo");
+
+		// Type is Note and then every 2nd event: the controllers never reach the line, so it is every second note over
+		// both parts, and they stay.
+		Json lines = isNote;
+		lines["join"] = "and";
+		const Json found = run(f.client, "midi.applyRules",
+			{{"parts", Json::array({f.part, second})}, {"rules", rules({lines, everyOther}, "delete")}});
+		CHECK(found.at("found") == 2);
+		CHECK(f.notes() == std::vector<std::string>{"60/100@0", "64/100@480"});
+		CHECK(f.notes(second).empty());
+		CHECK(f.partJson().at("controllers").size() == 2);
+	}
+
+	SECTION("two parts given in the wrong order count as if they were given in the right one")
+	{
+		// The second track's part comes first in the call, but its track comes after the first one in the track list,
+		// so the events are the first track's at 0, the second's at 0, the first's at 240 and the second's at 240:
+		// every 2nd finds the second track's notes.
+		const ObjectId track =
+			run(f.client, "track.add", {{"type", "instrument"}}).at("track").at("id").get<ObjectId>();
+		addNote(f.part, 0, 60);
+		addNote(f.part, 240 * g_tick, 64);
+		const ObjectId second = partOn(track);
+		addNote(second, 0, 67);
+		addNote(second, 240 * g_tick, 72);
+		CHECK(deletes({second, f.part}, everyOther) == 2);
+		CHECK(f.notes() == std::vector<std::string>{"60/100@0", "64/100@240"});
+		CHECK(f.notes(second).empty());
+		run(f.client, "history.undo");
+		// And in the order the track list has them.
+		CHECK(deletes({f.part, second}, everyOther) == 2);
+		CHECK(f.notes() == std::vector<std::string>{"60/100@0", "64/100@240"});
+		CHECK(f.notes(second).empty());
 	}
 }
-
 TEST_CASE("midi.applyRules reads positions by the transport and in other time bases", "[integration]")
 {
 	// 120 BPM at 48 kHz: a quarter note (480 ticks) is half a second.

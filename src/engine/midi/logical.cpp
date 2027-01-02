@@ -104,16 +104,17 @@ namespace gnubase::engine::midi
 			return (event.properties & propertyBit(static_cast<LogicalProperty>(property))) != 0;
 		}
 
-		// Whether a last event line finds the event (reference manual pp. 1411, 1415): every x-th of the events the
-		// rules have tested in this run. Live input is in no run, so no line finds it.
-		bool everyOther(const LogicalEvent& event, double every) noexcept
+		// Whether a last event line finds the event (reference manual pp. 1411, 1415): every x-th of the events that
+		// reach the line in this run, which its counter counts from 1. Live input is in no run, so no line finds it.
+		bool everyOther(uint64_t counter, double every) noexcept
 		{
-			if (event.counter == 0 || every < 1.0 || every != std::floor(every) || every > 1e15)
+			if (counter == 0 || every < 1.0 || every != std::floor(every) || every > 1e15)
 				return false;
-			return event.counter % static_cast<uint64_t>(every) == 0;
+			return counter % static_cast<uint64_t>(every) == 0;
 		}
 
-		bool test(const FilterLine& line, const LogicalEvent& event, const LogicalPositionContext& context) noexcept
+		bool test(const FilterLine& line, const LogicalEvent& event, const LogicalPositionContext& context,
+			LogicalCounters* counters, size_t index) noexcept
 		{
 			const LogicalSpan span{event.position, event.length};
 			if (line.target == LogicalTarget::Position)
@@ -123,7 +124,11 @@ namespace gnubase::engine::midi
 			if (line.target == LogicalTarget::Property)
 				return hasProperty(event, line.parameter1) == (line.condition == LogicalCondition::PropertyIsSet);
 			if (line.target == LogicalTarget::LastEvent)
-				return line.condition == LogicalCondition::EveryOther && everyOther(event, line.parameter2);
+			{
+				// The line counts the event that reaches it, which is the one this test is about.
+				const uint64_t counter = counters != nullptr ? counters->reached(index) : 0;
+				return line.condition == LogicalCondition::EveryOther && everyOther(counter, line.parameter2);
+			}
 			const double value = valueOf(event, line.target);
 			const double p1 = line.parameter1;
 			switch (line.condition)
@@ -484,10 +489,14 @@ namespace gnubase::engine::midi
 	}
 
 	bool matches(const FilterLine* lines, size_t count, const LogicalEvent& event,
-		const LogicalPositionContext& context) noexcept
+		const LogicalPositionContext& context, LogicalCounters* counters) noexcept
 	{
-		return evaluateLines(
-			lines, count, [&event, &context](const FilterLine& line) { return test(line, event, context); });
+		return evaluateLines(lines, count,
+			[&event, &context, counters, lines](const FilterLine& line)
+			{
+				const auto index = static_cast<size_t>(&line - lines);
+				return test(line, event, context, counters, index);
+			});
 	}
 
 	double timeBaseValue(double ticks, LogicalTimeBase base, const LogicalPositionContext& context) noexcept

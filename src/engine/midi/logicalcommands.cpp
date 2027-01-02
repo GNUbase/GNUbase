@@ -12,11 +12,15 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <iterator>
 #include <map>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -313,189 +317,338 @@ namespace gnubase::engine::midi
 			}
 			return part;
 		}
+
+		// One event of a run, with where it lies, in the order the events sound (docs/features/midi-rules.md).
+		struct RuleEvent
+		{
+			MidiPart* part = nullptr;
+			ObjectId id = 0;
+			bool note = true;
+			Ticks position = 0; // from the project's start
+			int pitch = 0;      // a note's, which orders the notes that start together
+			size_t track = 0;   // the place of the event's track in the track list
+		};
+
+		// The events the rules test in the order they sound (docs/features/midi-rules.md): notes by position, then
+		// pitch, then id, and controllers by position, then id, the two merged by position, a note before a controller
+		// that starts where it does; and over the parts, by position, then by the place of the event's track in the
+		// track list, then in the part's own order. The notes of the selection, and the controllers the rules see when
+		// the selection takes them all, which a last event line counts.
+		std::vector<RuleEvent> timeOrder(
+			const Project& project, const std::vector<MidiPart*>& parts, const NoteSelection& selection)
+		{
+			const std::vector<ObjectId> tracks = project.trackOrder();
+			std::vector<RuleEvent> order;
+			for (MidiPart* part : parts)
+			{
+				const auto place = std::find(tracks.begin(), tracks.end(), part->track);
+				const size_t track = static_cast<size_t>(place - tracks.begin());
+				const Ticks start = time::toTicks(part->position, project.tempo, project.sampleRate);
+				std::vector<RuleEvent> notes;
+				std::vector<RuleEvent> controllers;
+				for (const auto& [id, note] : part->notes)
+					if (selection.contains(id))
+						notes.push_back({part, id, true, start + note.position, note.pitch, track});
+				if (selection.all())
+					for (const auto& [id, controller] : part->controllers)
+					{
+						LogicalEvent seen;
+						if (controllerEvent(controller, start, seen))
+							controllers.push_back({part, id, false, start + controller.position, 0, track});
+					}
+				std::sort(notes.begin(), notes.end(), [](const RuleEvent& a, const RuleEvent& b)
+					{ return std::tie(a.position, a.pitch, a.id) < std::tie(b.position, b.pitch, b.id); });
+				std::sort(controllers.begin(), controllers.end(), [](const RuleEvent& a, const RuleEvent& b)
+					{ return std::tie(a.position, a.id) < std::tie(b.position, b.id); });
+				std::merge(notes.begin(), notes.end(), controllers.begin(), controllers.end(),
+					std::back_inserter(order),
+					[](const RuleEvent& a, const RuleEvent& b) { return a.position < b.position; });
+			}
+			std::stable_sort(order.begin(), order.end(), [](const RuleEvent& a, const RuleEvent& b)
+				{ return a.position != b.position ? a.position < b.position : a.track < b.track; });
+			return order;
+		}
+
+		// One run of the rules over the parts a command names (reference manual pp. 1411-1422): the events go through
+		// it in the parts' own order, or in the order they sound when a last event line counts them
+		// (docs/features/midi-rules.md), and it keeps what it did to each part.
+		class RuleApplier
+		{
+		public:
+			// Whether an event stays in its part, goes, or is one the rules don't see.
+			enum class Outcome : uint8_t
+			{
+				Stays,
+				Goes,
+				Unseen, // SysEx, articulations, dynamics and meta events, which the rules don't see
+			};
+
+			RuleApplier(const Project& project, const NoteSelection& selection, const LogicalRules& rules,
+				LogicalRandom& random, const NewId& newId, LogicalPositionContext position, LogicalCounters* counters)
+				: m_project(project), m_selection(selection), m_rules(rules), m_random(random), m_newId(newId),
+				  m_position(position), m_counters(counters), m_function(rules.function),
+				  m_changes(rules.function != LogicalFunction::Select),
+				  m_extracts(rules.function == LogicalFunction::ExtractToTrack ||
+					  rules.function == LogicalFunction::ExtractToLanes),
+				  m_transforms(rules.function == LogicalFunction::Transform ||
+					  rules.function == LogicalFunction::Insert || rules.function == LogicalFunction::InsertExclusive ||
+					  makesNewPart(rules.function)),
+				  m_longest(static_cast<double>(longestProjectTicks(project)) / g_ticksPerLogicalTick),
+				  m_cursor(position.tempo != nullptr
+						  ? toLogicalTicks(project.tempo.toTicks(std::llround(position.cursor), project.sampleRate))
+						  : 0.0)
+			{
+			}
+
+			// Every part's events in the part's own order.
+			void applyParts(const std::vector<MidiPart*>& parts)
+			{
+				for (MidiPart* part : parts)
+				{
+					enter(*part);
+					for (auto it = part->notes.begin(); it != part->notes.end();)
+					{
+						if (!m_selection.contains(it->first))
+						{
+							++it;
+							continue;
+						}
+						if (applyNote(*part, it->second) == Outcome::Goes)
+							it = part->notes.erase(it);
+						else
+							++it;
+					}
+					if (!m_selection.all())
+						continue;
+					for (auto it = part->controllers.begin(); it != part->controllers.end();)
+					{
+						if (applyController(*part, it->second) == Outcome::Goes)
+							it = part->controllers.erase(it);
+						else
+							++it;
+					}
+				}
+			}
+
+			// The events in the order they sound, over every part.
+			void applyInOrder(const std::vector<RuleEvent>& order)
+			{
+				for (const RuleEvent& event : order)
+				{
+					MidiPart& part = *event.part;
+					enter(part);
+					if (event.note)
+					{
+						const auto found = part.notes.find(event.id);
+						if (found == part.notes.end())
+							continue;
+						if (applyNote(part, found->second) == Outcome::Goes)
+							part.notes.erase(found);
+					}
+					else
+					{
+						const auto found = part.controllers.find(event.id);
+						if (found == part.controllers.end())
+							continue;
+						if (applyController(part, found->second) == Outcome::Goes)
+							part.controllers.erase(found);
+					}
+				}
+			}
+
+			// Insert's copies, once every event of the run has gone through, so that no rules test them.
+			void finish()
+			{
+				for (auto& [id, notes] : m_added)
+					for (const Note& note : notes)
+						m_parts.at(id)->notes[note.id] = note;
+				for (auto& [id, controllers] : m_copies)
+					for (const Controller& controller : controllers)
+						m_parts.at(id)->controllers[controller.id] = controller;
+			}
+
+			// What the rules found or took out of a part, and whether it changed.
+			LogicalResult resultOf(ObjectId part) const
+			{
+				const auto found = m_results.find(part);
+				return found == m_results.end() ? LogicalResult{} : found->second;
+			}
+
+		private:
+			// The part's start and its track's loop, which the rules' positions read, once for each part.
+			void enter(MidiPart& part)
+			{
+				if (m_entered && m_part == part.id)
+					return;
+				m_entered = true;
+				m_part = part.id;
+				m_parts[part.id] = &part;
+				m_start = time::toTicks(part.position, m_project.tempo, m_project.sampleRate);
+				// A track loop belongs to one track's parts, so the part's own.
+				setRuleTrackLoop(m_project, part.id, m_position);
+			}
+
+			LogicalResult& resultOf(MidiPart& part) { return m_results[part.id]; }
+
+			bool found(const LogicalEvent& event)
+			{
+				return matches(m_rules.filters.data(), m_rules.filters.size(), event, m_position, m_counters);
+			}
+
+			// Whether the event stays, after changing it if it is found. Positions and lengths stop at the longest
+			// project.
+			bool apply(bool isFound, LogicalEvent& event)
+			{
+				if (!isFound)
+					return m_function != LogicalFunction::InsertExclusive;
+				if (m_function == LogicalFunction::Delete)
+					return false;
+				if (!m_transforms)
+					return true;
+				const bool kept = transform(m_rules.actions.data(), m_rules.actions.size(), event, m_random, m_cursor);
+				event.position = std::min(event.position, m_longest);
+				event.length = std::min(event.length, m_longest);
+				return kept;
+			}
+
+			// In parts, notes don't turn into other events or the other way round, and registered or assignable
+			// controllers only into each other: such an event stays as it is, and insert adds no copy of it.
+			static bool refused(const LogicalEvent& changed, const LogicalEvent& original)
+			{
+				return (changed.type == LogicalType::Note) != (original.type == LogicalType::Note) ||
+					isParameterType(changed.type) != isParameterType(original.type);
+			}
+
+			Outcome applyNote(MidiPart& part, Note& note)
+			{
+				LogicalEvent original = noteEvent(note, m_start);
+				original.properties = noteProperties(note, part);
+				const bool isFound = found(original);
+				if (isFound)
+					resultOf(part).notes.insert(note.id);
+				if (!m_changes || (!isFound && m_function != LogicalFunction::InsertExclusive))
+					return Outcome::Stays;
+				LogicalEvent changed = original;
+				const bool keep = apply(isFound, changed);
+				if (refused(changed, original))
+					return Outcome::Stays;
+				if (m_function == LogicalFunction::Insert)
+				{
+					if (keep)
+					{
+						Note copy = note;
+						copy.id = m_newId();
+						copy.origin.reset();
+						writeNote(copy, changed, original, m_start);
+						m_added[part.id].push_back(copy);
+					}
+					return Outcome::Stays;
+				}
+				if (makesNewPart(m_function))
+				{
+					if (keep)
+					{
+						Note copy = note;
+						copy.origin.reset();
+						writeNote(copy, changed, original, m_start);
+						resultOf(part).extractedNotes.push_back(copy);
+					}
+					return m_extracts ? Outcome::Goes : Outcome::Stays;
+				}
+				if (!keep)
+					return Outcome::Goes;
+				writeNote(note, changed, original, m_start);
+				return Outcome::Stays;
+			}
+
+			Outcome applyController(MidiPart& part, Controller& controller)
+			{
+				LogicalEvent original;
+				if (!controllerEvent(controller, m_start, original))
+					return Outcome::Unseen;
+				original.properties = controllerProperties(controller, part);
+				const bool isFound = found(original);
+				if (isFound)
+					resultOf(part).controllers.insert(controller.id);
+				if (!m_changes || (!isFound && m_function != LogicalFunction::InsertExclusive))
+					return Outcome::Stays;
+				LogicalEvent changed = original;
+				const bool keep = apply(isFound, changed);
+				if (refused(changed, original))
+					return Outcome::Stays;
+				if (m_function == LogicalFunction::Insert)
+				{
+					if (keep)
+					{
+						Controller copy = controller;
+						copy.id = m_newId();
+						writeController(copy, changed, original, m_start);
+						m_copies[part.id].push_back(copy);
+					}
+					return Outcome::Stays;
+				}
+				if (makesNewPart(m_function))
+				{
+					if (keep)
+					{
+						Controller copy = controller;
+						writeController(copy, changed, original, m_start);
+						resultOf(part).extractedControllers.push_back(copy);
+					}
+					return m_extracts ? Outcome::Goes : Outcome::Stays;
+				}
+				if (!keep)
+					return Outcome::Goes;
+				writeController(controller, changed, original, m_start);
+				return Outcome::Stays;
+			}
+
+			const Project& m_project;
+			const NoteSelection& m_selection;
+			const LogicalRules& m_rules;
+			LogicalRandom& m_random;
+			const NewId& m_newId;
+			LogicalPositionContext m_position;
+			LogicalCounters* const m_counters;
+			const LogicalFunction m_function;
+			const bool m_changes;
+			const bool m_extracts;
+			const bool m_transforms;
+			const double m_longest;
+			const double m_cursor;
+			Ticks m_start = 0; // the part being applied, its start in project ticks
+			ObjectId m_part = 0;
+			bool m_entered = false;
+			std::map<ObjectId, MidiPart*> m_parts;
+			std::map<ObjectId, LogicalResult> m_results;
+			std::map<ObjectId, std::vector<Note>> m_added;
+			std::map<ObjectId, std::vector<Controller>> m_copies;
+		};
 	}
 
-	LogicalResult applyLogical(const Project& project, MidiPart& part, const NoteSelection& selection,
-		const LogicalRules& rules, LogicalRandom& random, const NewId& newId, LogicalPositionContext position,
-		uint64_t& counter)
+	// Whether the rules count the events, which only a last event line does: then the parts' events go in the order
+	// they sound, and a rule without one costs nothing more.
+	bool countsEvents(const LogicalRules& rules)
 	{
-		const Ticks start = time::toTicks(part.position, project.tempo, project.sampleRate);
-		const LogicalFunction function = rules.function;
-		const bool changes = function != LogicalFunction::Select;
-		const bool extracts =
-			function == LogicalFunction::ExtractToTrack || function == LogicalFunction::ExtractToLanes;
-		const bool transforms = function == LogicalFunction::Transform || function == LogicalFunction::Insert ||
-			function == LogicalFunction::InsertExclusive || makesNewPart(function);
-		LogicalResult result;
-		// A track loop belongs to one track's parts, so the part's own.
-		setRuleTrackLoop(project, part.id, position);
-		const auto found = [&rules, &position](const LogicalEvent& event)
-		{ return matches(rules.filters.data(), rules.filters.size(), event, position); };
-		const double longest = static_cast<double>(longestProjectTicks(project)) / g_ticksPerLogicalTick;
-		// Where Move to Cursor moves positions to (reference manual p. 1422): the transport's cursor, in ticks of 480
-		// to a quarter note, as the rules see positions. A context without the project's maps has it at the start.
-		const double cursor = position.tempo != nullptr
-			? toLogicalTicks(project.tempo.toTicks(std::llround(position.cursor), project.sampleRate))
-			: 0.0;
-		// Whether the event stays, after changing it if it is found. Positions and lengths stop at the longest project.
-		const auto apply = [&](bool isFound, LogicalEvent& event)
-		{
-			if (!isFound)
-				return function != LogicalFunction::InsertExclusive;
-			if (function == LogicalFunction::Delete)
-				return false;
-			if (!transforms)
-				return true;
-			const bool kept = transform(rules.actions.data(), rules.actions.size(), event, random, cursor);
-			event.position = std::min(event.position, longest);
-			event.length = std::min(event.length, longest);
-			return kept;
-		};
-		// In parts, notes don't turn into other events or the other way round, and registered or assignable controllers
-		// only into each other: such an event stays as it is, and insert adds no copy of it.
-		const auto refused = [](const LogicalEvent& changed, const LogicalEvent& original)
-		{
-			return (changed.type == LogicalType::Note) != (original.type == LogicalType::Note) ||
-				isParameterType(changed.type) != isParameterType(original.type);
-		};
+		return std::any_of(rules.filters.begin(), rules.filters.end(),
+			[](const FilterLine& line) { return line.target == LogicalTarget::LastEvent; });
+	}
 
-		std::vector<Note> added;
-		for (auto it = part.notes.begin(); it != part.notes.end();)
-		{
-			Note& note = it->second;
-			if (!selection.contains(note.id))
-			{
-				++it;
-				continue;
-			}
-			LogicalEvent original = noteEvent(note, start);
-			original.properties = noteProperties(note, part);
-			// Its place in the run, which a last event line reads, is the events this call tests so far.
-			original.counter = ++counter;
-			const bool isFound = found(original);
-			if (isFound)
-				result.notes.insert(note.id);
-			if (!changes || (!isFound && function != LogicalFunction::InsertExclusive))
-			{
-				++it;
-				continue;
-			}
-			LogicalEvent changed = original;
-			const bool keep = apply(isFound, changed);
-			if (refused(changed, original))
-			{
-				++it;
-				continue;
-			}
-			if (function == LogicalFunction::Insert)
-			{
-				if (keep)
-				{
-					Note copy = note;
-					copy.id = newId();
-					copy.origin.reset();
-					writeNote(copy, changed, original, start);
-					added.push_back(copy);
-				}
-				++it;
-				continue;
-			}
-			if (makesNewPart(function))
-			{
-				if (keep)
-				{
-					Note copy = note;
-					copy.origin.reset();
-					writeNote(copy, changed, original, start);
-					result.extractedNotes.push_back(copy);
-				}
-				if (extracts)
-				{
-					it = part.notes.erase(it);
-					continue;
-				}
-				++it;
-				continue;
-			}
-			if (!keep)
-			{
-				it = part.notes.erase(it);
-				continue;
-			}
-			writeNote(note, changed, original, start);
-			++it;
-		}
-		for (const Note& note : added)
-			part.notes[note.id] = note;
-
-		if (!selection.all())
-			return result;
-		std::vector<Controller> copies;
-		for (auto it = part.controllers.begin(); it != part.controllers.end();)
-		{
-			Controller& controller = it->second;
-			LogicalEvent original;
-			if (!controllerEvent(controller, start, original))
-			{
-				++it;
-				continue;
-			}
-			original.properties = controllerProperties(controller, part);
-			original.counter = ++counter;
-			const bool isFound = found(original);
-			if (isFound)
-				result.controllers.insert(controller.id);
-			if (!changes || (!isFound && function != LogicalFunction::InsertExclusive))
-			{
-				++it;
-				continue;
-			}
-			LogicalEvent changed = original;
-			const bool keep = apply(isFound, changed);
-			if (refused(changed, original))
-			{
-				++it;
-				continue;
-			}
-			if (function == LogicalFunction::Insert)
-			{
-				if (keep)
-				{
-					Controller copy = controller;
-					copy.id = newId();
-					writeController(copy, changed, original, start);
-					copies.push_back(copy);
-				}
-				++it;
-				continue;
-			}
-			if (makesNewPart(function))
-			{
-				if (keep)
-				{
-					Controller copy = controller;
-					writeController(copy, changed, original, start);
-					result.extractedControllers.push_back(copy);
-				}
-				if (extracts)
-				{
-					it = part.controllers.erase(it);
-					continue;
-				}
-				++it;
-				continue;
-			}
-			if (!keep)
-			{
-				it = part.controllers.erase(it);
-				continue;
-			}
-			writeController(controller, changed, original, start);
-			++it;
-		}
-		for (const Controller& controller : copies)
-			part.controllers[controller.id] = controller;
-		return result;
+	std::vector<LogicalResult> applyLogical(const Project& project, const std::vector<MidiPart*>& parts,
+		const NoteSelection& selection, const LogicalRules& rules, LogicalRandom& random, const NewId& newId,
+		LogicalPositionContext position, LogicalCounters* counters)
+	{
+		RuleApplier applier(project, selection, rules, random, newId, position, counters);
+		if (counters != nullptr)
+			applier.applyInOrder(timeOrder(project, parts, selection));
+		else
+			applier.applyParts(parts);
+		applier.finish();
+		std::vector<LogicalResult> results;
+		results.reserve(parts.size());
+		for (const MidiPart* part : parts)
+			results.push_back(applier.resultOf(part->id));
+		return results;
 	}
 
 	const settings::Format& logicalPresetsFormat()
@@ -536,8 +689,15 @@ namespace gnubase::engine::midi
 			"track's articulation map) or hasExpression (a note has note expression points). The rule editor reads "
 			"them out of the part an event is in, and live input is in no part, so the input transformers have none "
 			"of these and take no property line. A last event line's condition is everyOther, whose parameter1 is "
-			"eventCounter (the events the call tests, counted from 1 in the order it finds them: part by part and, "
-			"in a part, its notes and then its controllers) and whose parameter2 is x: it finds every x-th of them. "
+			"eventCounter and whose parameter2 is x: it finds every x-th of the events that reach the line. Each last "
+			"event line has a counter of its own, counting the events that come to it, from 1, in the order they "
+			"sound over every part the call names (by position, then by the place of the event's track in the track "
+			"list, then in the part's own order, where notes go by position, pitch and id and controllers by position "
+			"and id, and a note comes before a controller that starts where it does): the lines before it in its And "
+			"group let an event through or stop it, the lines being read from left to right, so Type is Note and then "
+			"every 2nd event is every second note over any number of parts, while a last event line before Type is "
+			"Note counts the controllers too. In an Or each side counts on its own, and a side after an Or is read "
+			"even when the one before it holds. "
 			"A line whose target is a position or a length has a timeBase, "
 			"ticks (the default) or seconds, samples and frames, that its parameter1 and parameter2 are in; a length "
 			"there is the element's end less its start, so a tempo change in between counts. function "
@@ -600,26 +760,34 @@ namespace gnubase::engine::midi
 				Json changed = Json::array();
 				Json added = Json::array();
 				size_t found = 0;
-				// The events the rules test, from 1, which a last event line reads: the run counts them over every
-				// part it goes through.
-				uint64_t counter = 0;
+				// A last event line counts the events that reach it, which the run goes through in the order they
+				// sound over every part: only then does the run order them, and the other rules cost nothing more.
+				std::optional<LogicalCounters> counters;
+				if (countsEvents(rules))
+					counters.emplace(rules.filters.size());
+				// The parts as the rules find them, which the parts they changed are the others of.
+				std::vector<MidiPart> before;
+				before.reserve(parts.size());
+				for (const MidiPart* part : parts)
+					before.push_back(*part);
+				const std::vector<LogicalResult> results = applyLogical(
+					project, parts, selection, rules, random, [&project] { return project.newId(); }, position,
+					counters ? &*counters : nullptr);
 				// The parts of one track that something was found in go to one new track or lane.
 				std::map<ObjectId, RulePartPlace> places;
-				for (MidiPart* part : parts)
+				for (size_t index = 0; index < parts.size(); ++index)
 				{
-					const MidiPart before = *part;
-					const LogicalResult result = applyLogical(
-						project, *part, selection, rules, random, [&project] { return project.newId(); }, position,
-						counter);
+					MidiPart& part = *parts[index];
+					const LogicalResult& result = results[index];
 					found += result.notes.size() + result.controllers.size();
 					if (makesNewPart(rules.function) &&
 						(!result.extractedNotes.empty() || !result.extractedControllers.empty()))
 						added.push_back(
-							newRulePart(model, project, context, rules.function, *part, result, places[before.track]));
-					if (part->notes != before.notes || part->controllers != before.controllers)
+							newRulePart(model, project, context, rules.function, part, result, places[part.track]));
+					if (part.notes != before[index].notes || part.controllers != before[index].controllers)
 					{
-						changed.push_back(part->id);
-						context.emit("midiPart.changed", {{"part", toJson(*part)}});
+						changed.push_back(part.id);
+						context.emit("midiPart.changed", {{"part", toJson(part)}});
 					}
 				}
 				return Json{{"parts", std::move(changed)}, {"found", found}, {"added", std::move(added)}};
@@ -650,12 +818,16 @@ namespace gnubase::engine::midi
 				LogicalRandom random;
 				Json notes = Json::array();
 				Json controllers = Json::array();
-				uint64_t counter = 0;
-				for (MidiPart* part : parts)
+				// A last event line counts the events that reach it, over the parts together, as midi.applyRules
+				// does.
+				std::optional<LogicalCounters> counters;
+				if (countsEvents(rules))
+					counters.emplace(rules.filters.size());
+				const std::vector<LogicalResult> results = applyLogical(
+					project, parts, selection, rules, random, [&project] { return project.newId(); }, position,
+					counters ? &*counters : nullptr);
+				for (const LogicalResult& result : results)
 				{
-					const LogicalResult result = applyLogical(
-						project, *part, selection, rules, random, [&project] { return project.newId(); }, position,
-						counter);
 					for (const ObjectId id : result.notes)
 						notes.push_back(id);
 					for (const ObjectId id : result.controllers)

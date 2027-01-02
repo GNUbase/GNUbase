@@ -25,11 +25,20 @@ input plays (the input transformers). A preset library holds named rules for bot
     of its track's articulation map, and `hasExpression`, which has note expression points. `isQuantized`,
     `hasArticulation` and `hasExpression` are ours: the reference manual names only Inside NoteExp and Is valid VST 3
     for parts and events (pp. 1434-1435), which are not yet. The rule editor reads the properties out of the part its
-    events are in, so a property line is the rule editor's; live input has none. A last event line reads the place of
-    an event in the run, not a value of it (pp. 1411, 1415): its condition, every other event, finds every x-th of the
-    events the run tests, x its parameter 2, counted from 1 in the order the run finds them, part by part and, in a
-    part, its notes and then its controllers; its parameter 1 names the counter it reads (`eventCounter`). Live input
-    is in no such run, so the input transformers refuse the target. Positions also test where the event lies in the
+    events are in, so a property line is the rule editor's; live input has none. A last event line reads a place in the
+    run, not a value of the event (pp. 1411, 1415): its condition, every other event, finds every x-th of the events
+    that reach the line, x its parameter 2, and its parameter 1 names the counter it reads (`eventCounter`). Each last
+    event line has a counter of its own, and it counts only the events that reach it: the lines before it in its And
+    group let an event through or stop it, and the lines are read from left to right, stopping at the first one that
+    doesn't hold. So `Type is Note` and then `every 2nd event` finds every second note of the run, over any number of
+    parts, since controllers never reach the line, while a last event line before `Type is Note` counts every event,
+    controllers among them: the order of the lines matters. In an Or each side counts on its own, and a side after an
+    Or is read even when the one before it holds, so what it counts doesn't depend on the others. The run goes through
+    the events in the order they sound, over all the parts a command names (our reading: the manual doesn't say): by
+    position, then by the place of the event's track in the track list, then in the part's own order, where notes go by
+    position, then pitch, then id, and controllers by position, then id, and a note comes before a controller that
+    starts where it does. Live input is in no run, so the input transformers refuse the target; their own counter, one
+    for each line over what reaches it, is a later batch. Positions also test where the event lies in the
     project (#3375, reference manual pp. 1414-1415): inside or outside a bar range (parameters 1 and 2 as offsets into
     the event's own bar), before or beyond the cursor, inside or outside the locators, inside the track loop of the
     part's track, exactly where the cycle starts and ends, and inside the cycle marker the command names (`marker`, a
@@ -148,6 +157,8 @@ through `resources/ui/rule-apply.lua`, so the two cannot drift apart.
 
 Filter targets beyond the event's values (Context Variable, the score editor's voices and
 staves); the properties Inside NoteExp and Is valid VST 3 (pp. 1434-1435), which the project rules don't have either;
+the input transformers' own event counter, one for each line over the live events that reach it, which their last
+event lines need (a later batch: today they refuse the target);
 the operations for note expression, VST 3 values, the score editor and loop range ramps; the function Deselect, and
 select changing an editor's selection; type changes between notes and other events in parts; dragging events into the
 filter list; Save Changes as Preset in the presets browser, which the rule editor's Save Preset does instead;

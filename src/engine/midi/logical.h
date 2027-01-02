@@ -58,8 +58,10 @@ namespace gnubase::engine::midi
 	// The properties of one event, as LogicalEvent::properties holds them.
 	using LogicalProperties = uint32_t;
 
-	// The counter that a Last Event line reads (reference manual pp. 1411, 1415): the events the rules have tested in
-	// this run, counted from 1, in the order the run finds them, so that its condition finds every x-th of them.
+	// The counter that a Last Event line reads (reference manual pp. 1411, 1415): one counter for each filter line,
+	// counting the events that reach that line, from 1, in the order the events sound (docs/features/midi-rules.md says
+	// how we read it), so that its condition finds every x-th of them. The lines before it in its And group let an
+	// event through or stop it, and each side of an Or counts on its own.
 	enum class LogicalCounter : uint8_t
 	{
 		EventCounter,
@@ -86,9 +88,21 @@ namespace gnubase::engine::midi
 		double position = 0.0;            // project position in ticks of 480 to a quarter note; 0 for live input
 		double length = 0.0;              // notes, in those ticks
 		LogicalProperties properties = 0; // propertyBit() for each property of the event
-		// Its place among the events the rules test in this run, from 1, which a last event line reads; 0 for live
-		// input, which no run counts, so that such a line finds none of it.
-		uint64_t counter = 0;
+	};
+
+	// The last event lines' counters in one run of the rules (reference manual pp. 1411, 1415): one counter for each
+	// filter line, counting the events that reach that line, from 1, in the order the events sound. Live input is in no
+	// run, so a line finds none of it. Real-time safe while no line is added.
+	class LogicalCounters
+	{
+	public:
+		explicit LogicalCounters(size_t lines) : m_counts(lines, 0) {}
+
+		// The place of the event that reaches the line at index, from 1.
+		uint64_t reached(size_t line) noexcept { return ++m_counts[line]; }
+
+	private:
+		std::vector<uint64_t> m_counts;
 	};
 
 	enum class LogicalTarget : uint8_t
@@ -298,12 +312,63 @@ namespace gnubase::engine::midi
 			bool term() noexcept
 			{
 				bool result = factor();
+				while (result && m_line < m_count && m_phase == Phase::Join && m_lines[m_line].join == LogicalBool::And)
+				{
+					next();
+					result = factor();
+				}
+				// The lines after the first one that doesn't hold are not tested: a last event line counts only the
+				// events that reach it (docs/features/midi-rules.md). They are read all the same, so that the brackets
+				// and the joins stay counted.
+				while (
+					!result && m_line < m_count && m_phase == Phase::Join && m_lines[m_line].join == LogicalBool::And)
+				{
+					next();
+					skipFactor();
+				}
+				return result;
+			}
+
+			// The same as expression, term and factor, without testing anything: what the lines left after a false one
+			// are, so that the expressions around them are read as if they had been.
+			void skipExpression() noexcept
+			{
+				skipTerm();
+				while (m_line < m_count && m_phase == Phase::Join && m_lines[m_line].join == LogicalBool::Or)
+				{
+					next();
+					skipTerm();
+				}
+			}
+
+			void skipTerm() noexcept
+			{
+				skipFactor();
 				while (m_line < m_count && m_phase == Phase::Join && m_lines[m_line].join == LogicalBool::And)
 				{
 					next();
-					result = factor() && result;
+					skipFactor();
 				}
-				return result;
+			}
+
+			void skipFactor() noexcept
+			{
+				if (m_line >= m_count)
+					return;
+				if (m_phase == Phase::Open && m_open > 0)
+				{
+					--m_open;
+					skipExpression();
+					if (m_phase == Phase::Close && m_close > 0)
+						--m_close;
+					afterClose();
+					return;
+				}
+				if (m_phase != Phase::Open)
+					return; // not reached for matching brackets
+				m_phase = Phase::Close;
+				m_close = m_lines[m_line].close;
+				afterClose();
 			}
 
 			// factor := ( expression ) | line
@@ -369,9 +434,10 @@ namespace gnubase::engine::midi
 	}
 
 	// Whether the filter lines find the event, with the position conditions that need the transport read from
-	// context. Real-time safe while no line needs the transport.
+	// context. counters, if given, holds one counter for each of the lines, which a last event line reads: the events
+	// that reach it, in the order the caller goes through them. Real-time safe while no line needs the transport.
 	bool matches(const FilterLine* lines, size_t count, const LogicalEvent& event,
-		const LogicalPositionContext& context = {}) noexcept;
+		const LogicalPositionContext& context = {}, LogicalCounters* counters = nullptr) noexcept;
 
 	// A position or a length in a line's time base: ticks of 480 to a quarter note as they are, the others from the
 	// context's tempo, sample rate and frame rate. Without a tempo map every base reads in ticks. Real-time safe.
