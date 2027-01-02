@@ -352,7 +352,7 @@ namespace gnubase::test::cprfixture
 			"WindowLayouts", "UWindowLayout", {baseClass("CmObject"), definition("UWindowLayout", 0, blob)});
 		const Section projectLayouts =
 			withRecords("ProjectLayouts", "FAttributes", {baseClass("CmObject"), definition("FAttributes", 0, blob)});
-		Section metadata = withRecords(
+		const Section metadata = withRecords(
 			"Metadata", "StMedia::PAttributes", {baseClass("CmObject"), definition("StMedia::PAttributes", 0, blob)});
 
 		if (spec.oldLayout)

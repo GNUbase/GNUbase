@@ -665,11 +665,11 @@ namespace gnubase::engine::cpr
 		// time signatures, markers, chords and the like instead of parts.
 		bool isConductorClass(const std::string& className)
 		{
-			static const std::array<const char*, 10> g_conductors = {"MTempoTrackEvent", "MSignatureTrackEvent",
+			static const std::array<const char*, 10> conductors = {"MTempoTrackEvent", "MSignatureTrackEvent",
 				"MMarkerTrackEvent", "MAutomationTrackEvent", "MPlayRangeTrackEvent", "MChordTrackEvent",
 				"MTransposeTrackEvent", "MArrangerTrackEvent", "MTimeScaleTrackEvent", "MScaleTrackEvent"};
-			return std::any_of(g_conductors.begin(), g_conductors.end(),
-				[&className](const char* conductor) { return className == conductor; });
+			return std::any_of(
+				conductors.begin(), conductors.end(), [&className](const char* each) { return className == each; });
 		}
 
 		// What kind of track the class names, which says what it holds and what it maps to.

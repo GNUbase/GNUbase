@@ -23,6 +23,7 @@ using gnubase::engine::cpr::ListHeader;
 using gnubase::engine::cpr::MidiPart;
 using gnubase::engine::cpr::Record;
 using gnubase::engine::cpr::TempoTrack;
+using gnubase::engine::cpr::Version;
 using gnubase::test::cprfixture::Part;
 using gnubase::test::cprfixture::Spec;
 using gnubase::test::cprfixture::Track;
@@ -191,17 +192,14 @@ TEST_CASE("the version block has eight fields from 5.x on", "[unit][cpr]")
 	const Document document = read(spec);
 
 	REQUIRE(document.version.has_value());
-	const auto& version = *document.version;
+	const Version version = document.version.value_or(Version{});
 	CHECK(version.application == "Fixture");
 	CHECK(version.version == "Version 11.0.41");
 	CHECK(version.buildDate == "Sep 27 2021");
 	CHECK(version.build == 400);
-	REQUIRE(version.platform.has_value());
-	CHECK(*version.platform == "WIN64");
-	REQUIRE(version.encoding.has_value());
-	CHECK(*version.encoding == "UTF-8");
-	REQUIRE(version.locale.has_value());
-	CHECK(*version.locale == "us");
+	CHECK(version.platform.value_or("") == "WIN64");
+	CHECK(version.encoding.value_or("") == "UTF-8");
+	CHECK(version.locale.value_or("") == "us");
 }
 
 TEST_CASE("the version block has four fields before 5.x", "[unit][cpr]")
@@ -215,7 +213,7 @@ TEST_CASE("the version block has four fields before 5.x", "[unit][cpr]")
 	const Document document = read(spec);
 
 	REQUIRE(document.version.has_value());
-	const auto& version = *document.version;
+	const Version version = document.version.value_or(Version{});
 	CHECK(version.version == "Version 2.2.0");
 	CHECK(version.buildDate == "Apr 13 2004");
 	CHECK(version.build == 220);
@@ -304,7 +302,7 @@ TEST_CASE("the project files of every generation parse", "[unit][cpr]")
 		CHECK(document.container == fixture.container);
 		CHECK(document.sections.size() == fixture.sections);
 		REQUIRE(document.version.has_value());
-		const auto& version = *document.version;
+		const Version version = document.version.value_or(Version{});
 		CHECK(version.version == fixture.version);
 		// The four-field version block is what tells the two older generations apart.
 		CHECK(version.platform.has_value() == fixture.platformFields);
