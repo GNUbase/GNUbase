@@ -62,7 +62,8 @@ namespace
 		}
 	};
 
-	// Remembers the last event of each type and its parameters.
+	// Remembers the last event of each type and its parameters. Tests declare it before their Fixture, whose elements
+	// let go of it when they go.
 	struct Recorder final : Rml::EventListener
 	{
 		void ProcessEvent(Rml::Event& event) override
@@ -332,8 +333,8 @@ TEST_CASE("an MCP client opens a dialog by clicking and reads its contents back"
 
 TEST_CASE("ui_text fails while the window's text input is off, as a user's typing never arrives then", "[unit]")
 {
-	Fixture fixture;
 	Recorder recorder;
+	Fixture fixture;
 	fixture.main->AddEventListener(Rml::EventId::Textinput, &recorder, true);
 	Rml::Element* search = fixture.main->GetElementById("search");
 
@@ -360,8 +361,8 @@ TEST_CASE("ui_text fails while the window's text input is off, as a user's typin
 
 TEST_CASE("ui_key presses keys with modifiers, and ui_text types into the focused field", "[unit]")
 {
-	Fixture fixture;
 	Recorder recorder;
+	Fixture fixture;
 	fixture.main->AddEventListener(Rml::EventId::Keydown, &recorder, true); // text fields stop keys from bubbling
 	fixture.call("ui_click", {{"selector", "#search"}});
 	CHECK(fixture.call("ui_text", {{"text", "drums"}}).at("focus").at("id") == "search");
@@ -385,13 +386,13 @@ TEST_CASE("ui_key presses keys with modifiers, and ui_text types into the focuse
 
 TEST_CASE("ui_move hovers, ui_wheel scrolls and ui_drag drops one element on another", "[unit]")
 {
+	Recorder recorder;
 	Fixture fixture;
 	const Json hovered = fixture.call("ui_move", {{"selector", "#open"}}).at("element");
 	CHECK(hovered.at("id") == "open");
 	CHECK(hovered.at("pseudoClasses") == Json::array({"hover"}));
 	CHECK(fixture.call("ui_move", {{"x", 300}, {"y", 130}}).at("element").at("id") == "target");
 
-	Recorder recorder;
 	fixture.main->AddEventListener(Rml::EventId::Mousescroll, &recorder);
 	fixture.main->AddEventListener(Rml::EventId::Dragdrop, &recorder);
 	CHECK(fixture.call("ui_wheel", {{"selector", "#items"}, {"dy", 2}}).at("element").at("tag") == "li");
@@ -421,6 +422,7 @@ TEST_CASE("ui_move hovers, ui_wheel scrolls and ui_drag drops one element on ano
 TEST_CASE(
 	"UI tools scroll a target in a scrolled-away part of its container into view first, as a user would", "[unit]")
 {
+	Recorder recorder;
 	Fixture fixture;
 	Rml::Element* list = fixture.main->GetElementById("items");
 	// Drums is in view: nothing scrolls.
@@ -435,7 +437,6 @@ TEST_CASE(
 
 	// A drag within the list onto an item scrolled away: the list scrolls, and the button goes down on Bass where it is
 	// then, not on Keys, which took Bass's place.
-	Recorder recorder;
 	fixture.main->AddEventListener(Rml::EventId::Dragstart, &recorder);
 	fixture.main->AddEventListener(Rml::EventId::Dragdrop, &recorder);
 	CHECK(fixture.call("ui_drag", {{"from", {{"selector", "#bass"}}}, {"to", {{"selector", "#vocals"}}}})
@@ -454,9 +455,9 @@ TEST_CASE(
 
 TEST_CASE("ui_click rejects a target whose centre stays hidden after scrolling", "[unit]")
 {
+	Recorder recorder;
 	Fixture fixture;
 	const ui::Window* window = fixture.open({100, 100, 640, 480}, "automation-hidden-targets.rml");
-	Recorder recorder;
 	for (const Rml::EventId id :
 		{Rml::EventId::Mousemove, Rml::EventId::Mousedown, Rml::EventId::Mouseup, Rml::EventId::Click})
 		window->context().GetDocument(0)->AddEventListener(id, &recorder);
@@ -483,9 +484,9 @@ TEST_CASE("ui_click aims at the pixel whose centre a box covers", "[unit]")
 
 TEST_CASE("ui_drag rejects a start that stays hidden without blaming the other end", "[unit]")
 {
+	Recorder recorder;
 	Fixture fixture;
 	const ui::Window* window = fixture.open({100, 100, 640, 480}, "automation-hidden-targets.rml");
-	Recorder recorder;
 	for (const Rml::EventId id : {Rml::EventId::Mousemove, Rml::EventId::Mousedown, Rml::EventId::Mouseup,
 			 Rml::EventId::Dragstart, Rml::EventId::Dragdrop})
 		window->context().GetDocument(0)->AddEventListener(id, &recorder);
@@ -503,8 +504,8 @@ TEST_CASE("ui_drag rejects a start that stays hidden without blaming the other e
 
 TEST_CASE("ui_click with action down holds the button across other tool calls until action up", "[unit]")
 {
-	Fixture fixture;
 	Recorder recorder;
+	Fixture fixture;
 	for (const Rml::EventId id : {Rml::EventId::Mousedown, Rml::EventId::Mouseup, Rml::EventId::Dragstart,
 			 Rml::EventId::Drag, Rml::EventId::Dragdrop})
 		fixture.main->AddEventListener(id, &recorder);
@@ -558,11 +559,11 @@ TEST_CASE("ui_click with action down holds the button across other tool calls un
 TEST_CASE("a button that ui_click holds in one window is listed and can't be used in another until it's let go there",
 	"[unit]")
 {
+	Recorder recorder;
+	Recorder otherRecorder;
 	Fixture fixture;
 	const ui::Window* other = fixture.open({2000, 100, 400, 300}, "automation.rml");
 	Rml::ElementDocument* otherDocument = other->context().GetDocument(0);
-	Recorder recorder;
-	Recorder otherRecorder;
 	for (const Rml::EventId id :
 		{Rml::EventId::Mousemove, Rml::EventId::Mousedown, Rml::EventId::Mouseup, Rml::EventId::Dragdrop})
 	{
@@ -656,8 +657,8 @@ TEST_CASE("a button that ui_click holds is let go by a click there, a release ou
 
 TEST_CASE("ui_click with a count of 2 is a double click however long the frames between the presses take", "[unit]")
 {
-	Fixture fixture;
 	Recorder recorder;
+	Fixture fixture;
 	fixture.main->AddEventListener(Rml::EventId::Dblclick, &recorder);
 	// The first press's frame takes longer than RmlUi's double click time, as in a slow build on a busy machine.
 	test::SlowFrame frame(*fixture.main);
@@ -686,8 +687,8 @@ TEST_CASE("ui_click with a count of 2 is a double click however long the frames 
 
 TEST_CASE("ui_drop drops files on an element, as the window system does", "[unit]")
 {
-	Fixture fixture;
 	Recorder recorder;
+	Fixture fixture;
 	fixture.main->AddEventListener(ui::g_fileDropEvent, &recorder);
 	const Json dropped = fixture.call("ui_drop", {{"selector", "#target"}, {"files", {"a.wav", "b.mid"}}});
 	CHECK(dropped.at("element").at("id") == "target");
