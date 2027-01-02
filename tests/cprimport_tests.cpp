@@ -68,10 +68,10 @@ namespace
 		folder.folder = true;
 		cprfixture::Track kick;
 		kick.name = "Kick";
-		kick.parts.push_back(cprfixture::Part{"Verse", 0, 1920, 0, {{36, 100, 0, 0, 120}}});
+		kick.parts.push_back(cprfixture::Part{"Verse", 0, 1920, 0, {{36, 100, 0, 0, 120}}, {}});
 		cprfixture::Track snare;
 		snare.name = "Snare";
-		snare.parts.push_back(cprfixture::Part{"Verse", 0, 1920, 0, {{38, 100, 0, 0, 120}, {38, 90, 0, 480, 120}}});
+		snare.parts.push_back(cprfixture::Part{"Verse", 0, 1920, 0, {{38, 100, 0, 0, 120}, {38, 90, 0, 480, 120}}, {}});
 		folder.tracks.push_back(kick);
 		folder.tracks.push_back(snare);
 		spec.tracks.push_back(folder);

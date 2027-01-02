@@ -112,8 +112,8 @@ namespace gnubase::engine::cpr
 			{
 				need(8, what);
 				std::array<std::uint8_t, 8> raw{};
-				for (std::size_t i = 0; i < raw.size(); ++i)
-					raw[i] = byte();
+				for (std::uint8_t& each : raw)
+					each = byte();
 				if (!bigEndianHost())
 					std::reverse(raw.begin(), raw.end());
 				double value = 0;
@@ -125,8 +125,8 @@ namespace gnubase::engine::cpr
 			{
 				need(4, what);
 				std::array<std::uint8_t, 4> raw{};
-				for (std::size_t i = 0; i < raw.size(); ++i)
-					raw[i] = byte();
+				for (std::uint8_t& each : raw)
+					each = byte();
 				if (!bigEndianHost())
 					std::reverse(raw.begin(), raw.end());
 				float value = 0;
@@ -153,7 +153,7 @@ namespace gnubase::engine::cpr
 			// really UTF-8.
 			std::string string(const char* what)
 			{
-				const std::size_t size = static_cast<std::size_t>(number(4, what));
+				const auto size = static_cast<std::size_t>(number(4, what));
 				need(size, what);
 				std::string value(m_bytes->begin() + static_cast<std::ptrdiff_t>(m_offset),
 					m_bytes->begin() + static_cast<std::ptrdiff_t>(m_offset + size));
@@ -188,7 +188,8 @@ namespace gnubase::engine::cpr
 		{
 			if (depth > 24)
 				return;
-			const std::uint64_t allOnes = width == 8 ? ~std::uint64_t(0) : std::uint64_t(0xFFFFFFFF);
+			const std::uint64_t allOnes =
+				width == 8 ? ~static_cast<std::uint64_t>(0) : static_cast<std::uint64_t>(0xFFFFFFFF);
 			std::size_t offset = begin;
 			while (offset + width <= end)
 			{
@@ -255,16 +256,16 @@ namespace gnubase::engine::cpr
 						}
 					}
 				}
-				else if ((tag >> (width * 8 - 1)) != 0)
+				else if ((tag >> ((width * 8) - 1)) != 0)
 				{
-					const std::size_t definition = static_cast<std::size_t>(tag & (allOnes >> 1));
+					const auto definition = static_cast<std::size_t>(tag & (allOnes >> 1));
 					const auto known = definitions.find(definition);
-					if (known != definitions.end() && offset + 2 * width <= end)
+					if (known != definitions.end() && offset + (2 * width) <= end)
 					{
 						std::uint64_t bodySize = 0;
 						for (std::size_t i = 0; i < width; ++i)
 							bodySize = (bodySize << 8) | bytes[offset + width + i];
-						const std::size_t bodyAt = offset + 2 * width;
+						const std::size_t bodyAt = offset + (2 * width);
 						if (bodySize <= end - bodyAt)
 						{
 							Record record;
@@ -369,7 +370,7 @@ namespace gnubase::engine::cpr
 				else if (magic == "RIFF")
 					m_document.container = Container::Riff;
 				else
-					fail(0, "a magic of \"" + magic + "\", neither \"RIFF\" nor \"RIF2\"");
+					fail(0, R"(a magic of ")" + magic + R"(", neither "RIFF" nor "RIF2")");
 
 				const std::size_t width = tagWidth();
 				const std::uint64_t size = number(4, width, bytes.size(), "payload size");
@@ -447,7 +448,7 @@ namespace gnubase::engine::cpr
 				std::size_t offset = root.offset;
 				while (offset < end)
 				{
-					const std::size_t size = static_cast<std::size_t>(number(offset, 4, end, "name length"));
+					const auto size = static_cast<std::size_t>(number(offset, 4, end, "name length"));
 					offset += 4;
 					if (offset > end || end - offset < size)
 						fail(offset, "a section name that runs past its ROOT chunk");
@@ -461,7 +462,8 @@ namespace gnubase::engine::cpr
 			void readRecords(Section& section)
 			{
 				const std::size_t width = tagWidth();
-				const std::uint64_t allOnes = width == 8 ? ~std::uint64_t(0) : std::uint64_t(0xFFFFFFFF);
+				const std::uint64_t allOnes =
+					width == 8 ? ~static_cast<std::uint64_t>(0) : static_cast<std::uint64_t>(0xFFFFFFFF);
 				const std::size_t start = section.archOffset;
 				const std::size_t end = start + section.archSize;
 				std::map<std::size_t, std::string> definitions; // offset in the ARCH payload -> class name
@@ -475,7 +477,7 @@ namespace gnubase::engine::cpr
 					offset += width;
 					if (tag == allOnes || tag == allOnes - 1)
 					{
-						const std::size_t size = static_cast<std::size_t>(number(offset, 4, end, "class name length"));
+						const auto size = static_cast<std::size_t>(number(offset, 4, end, "class name length"));
 						offset += 4;
 						if (size < 2 || size > 96)
 							fail(offset - 4, "a class name of " + std::to_string(size) + " bytes");
@@ -513,7 +515,7 @@ namespace gnubase::engine::cpr
 					}
 					else
 					{
-						if ((tag >> (width * 8 - 1)) == 0)
+						if ((tag >> ((width * 8) - 1)) == 0)
 							fail(recordOffset,
 								"a tag of " + hex(static_cast<std::size_t>(tag)) +
 									", which is neither -1, -2 nor an instance");
@@ -634,65 +636,70 @@ namespace gnubase::engine::cpr
 		return found;
 	}
 
-	// Whether the class is one of the records a track list holds: a track, or the conductor track of tempo, time
-	// signature or markers. A body's other objects, such as the track's device, are not.
-	bool isTrackClass(const std::string& className)
+	// The helpers below stay in this file: what a class means is the reader's business, not its callers'.
+	namespace
 	{
-		return className.size() > 5 && className.compare(className.size() - 5, 5, "Track") == 0 ||
-			className.find("TrackEvent") != std::string::npos;
-	}
-
-	// The parts a track holds: its body encloses them, and the walk stops at every track it meets, so a folder does
-	// not take the parts of the tracks in it.
-	void collectOwnedParts(const Record& track, std::vector<const Record*>& out)
-	{
-		for (const Record& child : track.children)
+		// Whether the class is one of the records a track list holds: a track, or the conductor track of tempo, time
+		// signature or markers. A body's other objects, such as the track's device, are not.
+		bool isTrackClass(const std::string& className)
 		{
-			if (isTrackClass(child.className))
-				continue;
-			if (child.className == "MMidiPartEvent")
-				out.push_back(&child);
-			collectOwnedParts(child, out);
+			return (className.size() > 5 && className.compare(className.size() - 5, 5, "Track") == 0) ||
+				className.find("TrackEvent") != std::string::npos;
 		}
-	}
 
-	// The conductor's records: the track list holds them beside the tracks, but they carry the project's tempo, time
-	// signatures, markers, chords and the like instead of parts.
-	bool isConductorClass(const std::string& className)
-	{
-		for (const char* const conductor : {"MTempoTrackEvent", "MSignatureTrackEvent", "MMarkerTrackEvent",
-				 "MAutomationTrackEvent", "MPlayRangeTrackEvent", "MChordTrackEvent", "MTransposeTrackEvent",
-				 "MArrangerTrackEvent", "MTimeScaleTrackEvent", "MScaleTrackEvent"})
-			if (className == conductor)
-				return true;
-		return false;
-	}
+		// The parts a track holds: its body encloses them, and the walk stops at every track it meets, so a folder does
+		// not take the parts of the tracks in it.
+		void collectOwnedParts(const Record& track, std::vector<const Record*>& out)
+		{
+			for (const Record& child : track.children)
+			{
+				if (isTrackClass(child.className))
+					continue;
+				if (child.className == "MMidiPartEvent")
+					out.push_back(&child);
+				collectOwnedParts(child, out);
+			}
+		}
 
-	// What kind of track the class names, which says what it holds and what it maps to.
-	ArrangedTrack::Kind trackKind(const std::string& className)
-	{
-		if (className == "MFolderTrack")
-			return ArrangedTrack::Kind::Folder;
-		if (className == "MMidiTrackEvent")
-			return ArrangedTrack::Kind::Midi;
-		if (className == "MAudioTrackEvent")
-			return ArrangedTrack::Kind::Audio;
-		// An instrument, a device and a drum track all play an instrument, which is what the engine calls them.
-		if (className == "MInstrumentTrackEvent" || className == "MDeviceTrackEvent" || className == "MDrumTrackEvent")
-			return ArrangedTrack::Kind::Instrument;
-		if (isConductorClass(className))
-			return ArrangedTrack::Kind::Conductor;
-		return ArrangedTrack::Kind::Other;
-	}
+		// The conductor's records: the track list holds them beside the tracks, but they carry the project's tempo,
+		// time signatures, markers, chords and the like instead of parts.
+		bool isConductorClass(const std::string& className)
+		{
+			static const std::array<const char*, 10> g_conductors = {"MTempoTrackEvent", "MSignatureTrackEvent",
+				"MMarkerTrackEvent", "MAutomationTrackEvent", "MPlayRangeTrackEvent", "MChordTrackEvent",
+				"MTransposeTrackEvent", "MArrangerTrackEvent", "MTimeScaleTrackEvent", "MScaleTrackEvent"};
+			return std::any_of(g_conductors.begin(), g_conductors.end(),
+				[&className](const char* conductor) { return className == conductor; });
+		}
 
-	// The records of that class anywhere below `record`, depth first, which is how a body's nested objects are found.
-	void collectClass(const Record& record, const std::string& className, std::vector<const Record*>& out)
-	{
-		for (const Record& child : record.children)
-			if (child.className == className)
-				out.push_back(&child);
-		for (const Record& child : record.children)
-			collectClass(child, className, out);
+		// What kind of track the class names, which says what it holds and what it maps to.
+		ArrangedTrack::Kind trackKind(const std::string& className)
+		{
+			if (className == "MFolderTrack")
+				return ArrangedTrack::Kind::Folder;
+			if (className == "MMidiTrackEvent")
+				return ArrangedTrack::Kind::Midi;
+			if (className == "MAudioTrackEvent")
+				return ArrangedTrack::Kind::Audio;
+			// An instrument, a device and a drum track all play an instrument, which is what the engine calls them.
+			if (className == "MInstrumentTrackEvent" || className == "MDeviceTrackEvent" ||
+				className == "MDrumTrackEvent")
+				return ArrangedTrack::Kind::Instrument;
+			if (isConductorClass(className))
+				return ArrangedTrack::Kind::Conductor;
+			return ArrangedTrack::Kind::Other;
+		}
+
+		// The records of that class anywhere below `record`, depth first, which is how a body's nested objects are
+		// found.
+		void collectClass(const Record& record, const std::string& className, std::vector<const Record*>& out)
+		{
+			for (const Record& child : record.children)
+				if (child.className == className)
+					out.push_back(&child);
+			for (const Record& child : record.children)
+				collectClass(child, className, out);
+		}
 	}
 
 	ListHeader readListHeader(const Document& document, const Record& record)
@@ -824,6 +831,7 @@ namespace gnubase::engine::cpr
 					else if (nested != nullptr)
 						track.name = readListHeader(document, *nested).name;
 				}
+				// NOLINTNEXTLINE(bugprone-empty-catch): a track without a name is a track
 				catch (const Error&)
 				{
 				}
@@ -879,6 +887,7 @@ namespace gnubase::engine::cpr
 					break;
 				}
 			}
+			// NOLINTNEXTLINE(bugprone-empty-catch): a tempo track this reader cannot read is no tempo
 			catch (const Error&)
 			{
 			}
@@ -894,6 +903,7 @@ namespace gnubase::engine::cpr
 					break;
 				}
 			}
+			// NOLINTNEXTLINE(bugprone-empty-catch): a signature track this reader cannot read is no signature
 			catch (const Error&)
 			{
 			}
@@ -905,7 +915,8 @@ namespace gnubase::engine::cpr
 	{
 		const std::size_t width = document.container == Container::Rif2 ? 8 : 4;
 		const std::size_t end = record.bodyOffset + record.bodySize;
-		const std::uint64_t allOnes = width == 8 ? ~std::uint64_t(0) : std::uint64_t(0xFFFFFFFF);
+		const std::uint64_t allOnes =
+			width == 8 ? ~static_cast<std::uint64_t>(0) : static_cast<std::uint64_t>(0xFFFFFFFF);
 		const ListHeader header = readListHeader(document, record);
 
 		MidiPart part;
@@ -930,7 +941,7 @@ namespace gnubase::engine::cpr
 			const std::uint64_t tag = next.number(width, "an object tag");
 			if (tag != allOnes && tag != allOnes - 1)
 				break;
-			const std::size_t nameSize = static_cast<std::size_t>(next.number(4, "a class name length"));
+			const auto nameSize = static_cast<std::size_t>(next.number(4, "a class name length"));
 			if (nameSize < 2 || nameSize > 96 || next.left() < nameSize + 2)
 				break;
 			next.skip(nameSize + 2, "a class name and its version");
@@ -938,7 +949,7 @@ namespace gnubase::engine::cpr
 			{
 				if (next.left() < width)
 					break;
-				const std::size_t bodySize = static_cast<std::size_t>(next.number(width, "a body size"));
+				const auto bodySize = static_cast<std::size_t>(next.number(width, "a body size"));
 				if (next.left() < bodySize)
 					break;
 				next.skip(bodySize, "a body");
@@ -959,11 +970,11 @@ namespace gnubase::engine::cpr
 					return part;
 				if (skip.number(width, "an object tag") != allOnes)
 					return part;
-				const std::size_t nameSize = static_cast<std::size_t>(skip.number(4, "a class name length"));
+				const auto nameSize = static_cast<std::size_t>(skip.number(4, "a class name length"));
 				if (nameSize < 2 || nameSize > 96 || skip.left() < nameSize + 2 + width)
 					return part;
 				skip.skip(nameSize + 2, "a class name and its version");
-				const std::size_t bodySize = static_cast<std::size_t>(skip.number(width, "an object body size"));
+				const auto bodySize = static_cast<std::size_t>(skip.number(width, "an object body size"));
 				if (skip.left() < bodySize)
 					return part;
 				skip.skip(bodySize, "an object body");
@@ -976,7 +987,7 @@ namespace gnubase::engine::cpr
 			event.data2 = cursor.byte();
 			event.flags = static_cast<std::uint16_t>(cursor.number(2, "event flags"));
 			cursor.skip(2, "an event's reserved field");
-			const std::size_t properties = static_cast<std::size_t>(cursor.number(2, "a property count"));
+			const auto properties = static_cast<std::size_t>(cursor.number(2, "a property count"));
 			for (std::size_t i = 0; i < properties; ++i)
 			{
 				EventProperty property;
@@ -1003,7 +1014,7 @@ namespace gnubase::engine::cpr
 			else if (event.status == 0xF0)
 			{
 				cursor.number(4, "a SysEx length");
-				const std::size_t length = static_cast<std::size_t>(cursor.number(4, "a SysEx length"));
+				const auto length = static_cast<std::size_t>(cursor.number(4, "a SysEx length"));
 				event.sysex = cursor.bytes(length, "a SysEx body");
 			}
 			part.events.push_back(std::move(event));
@@ -1017,7 +1028,7 @@ namespace gnubase::engine::cpr
 		Cursor cursor(document.bytes, record.bodyOffset, record.bodyOffset + record.bodySize,
 			"\"" + record.className + "\" body");
 		TempoTrack track;
-		const std::size_t count = static_cast<std::size_t>(cursor.number(4, "a tempo count"));
+		const auto count = static_cast<std::size_t>(cursor.number(4, "a tempo count"));
 		for (std::size_t i = 0; i < count; ++i)
 		{
 			TempoPoint point;
@@ -1039,7 +1050,7 @@ namespace gnubase::engine::cpr
 		Cursor cursor(document.bytes, record.bodyOffset, record.bodyOffset + record.bodySize,
 			"\"" + record.className + "\" body");
 		std::vector<SignaturePoint> points;
-		const std::size_t count = static_cast<std::size_t>(cursor.number(4, "a signature count"));
+		const auto count = static_cast<std::size_t>(cursor.number(4, "a signature count"));
 		for (std::size_t i = 0; i < count; ++i)
 		{
 			SignaturePoint point;
@@ -1073,7 +1084,7 @@ namespace gnubase::engine::cpr
 	{
 		std::size_t at = offset;
 		std::string value = readStringAt(bytes, at, bytes.size(), {});
-		if (end)
+		if (end != nullptr)
 			*end = at;
 		return value;
 	}

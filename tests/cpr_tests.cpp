@@ -23,7 +23,6 @@ using gnubase::engine::cpr::ListHeader;
 using gnubase::engine::cpr::MidiPart;
 using gnubase::engine::cpr::Record;
 using gnubase::engine::cpr::TempoTrack;
-using gnubase::test::cprfixture::Note;
 using gnubase::test::cprfixture::Part;
 using gnubase::test::cprfixture::Spec;
 using gnubase::test::cprfixture::Track;
@@ -38,6 +37,7 @@ namespace
 	std::vector<std::string> sectionNames(const Document& document)
 	{
 		std::vector<std::string> names;
+		names.reserve(document.sections.size());
 		for (const auto& section : document.sections)
 			names.push_back(section.name);
 		return names;
@@ -86,18 +86,19 @@ namespace
 	{
 		std::vector<const Record*> records;
 		collect(root, className, records);
-		for (const Record* record : records)
-		{
-			try
+		return std::any_of(records.begin(), records.end(),
+			[&decode](const Record* record)
 			{
-				if (decode(*record))
-					return true;
-			}
-			catch (const Error&)
-			{
-			}
-		}
-		return false;
+				try
+				{
+					return decode(*record);
+				}
+				// NOLINTNEXTLINE(bugprone-empty-catch): a record of that class which does not decode is not one
+				catch (const Error&)
+				{
+					return false;
+				}
+			});
 	}
 
 	std::string dataFile(const char* name)
@@ -190,16 +191,17 @@ TEST_CASE("the version block has eight fields from 5.x on", "[unit][cpr]")
 	const Document document = read(spec);
 
 	REQUIRE(document.version.has_value());
-	CHECK(document.version->application == "Fixture");
-	CHECK(document.version->version == "Version 11.0.41");
-	CHECK(document.version->buildDate == "Sep 27 2021");
-	CHECK(document.version->build == 400);
-	REQUIRE(document.version->platform.has_value());
-	CHECK(*document.version->platform == "WIN64");
-	REQUIRE(document.version->encoding.has_value());
-	CHECK(*document.version->encoding == "UTF-8");
-	REQUIRE(document.version->locale.has_value());
-	CHECK(*document.version->locale == "us");
+	const auto& version = *document.version;
+	CHECK(version.application == "Fixture");
+	CHECK(version.version == "Version 11.0.41");
+	CHECK(version.buildDate == "Sep 27 2021");
+	CHECK(version.build == 400);
+	REQUIRE(version.platform.has_value());
+	CHECK(*version.platform == "WIN64");
+	REQUIRE(version.encoding.has_value());
+	CHECK(*version.encoding == "UTF-8");
+	REQUIRE(version.locale.has_value());
+	CHECK(*version.locale == "us");
 }
 
 TEST_CASE("the version block has four fields before 5.x", "[unit][cpr]")
@@ -213,13 +215,14 @@ TEST_CASE("the version block has four fields before 5.x", "[unit][cpr]")
 	const Document document = read(spec);
 
 	REQUIRE(document.version.has_value());
-	CHECK(document.version->version == "Version 2.2.0");
-	CHECK(document.version->buildDate == "Apr 13 2004");
-	CHECK(document.version->build == 220);
+	const auto& version = *document.version;
+	CHECK(version.version == "Version 2.2.0");
+	CHECK(version.buildDate == "Apr 13 2004");
+	CHECK(version.build == 220);
 	// The platform, encoding and locale fields do not exist in this generation.
-	CHECK_FALSE(document.version->platform.has_value());
-	CHECK_FALSE(document.version->encoding.has_value());
-	CHECK_FALSE(document.version->locale.has_value());
+	CHECK_FALSE(version.platform.has_value());
+	CHECK_FALSE(version.encoding.has_value());
+	CHECK_FALSE(version.locale.has_value());
 }
 
 TEST_CASE("a record chain tells definitions, base classes and instances apart", "[unit][cpr]")
@@ -262,7 +265,7 @@ TEST_CASE("a body string drops its NUL and the BOM that may follow it", "[unit][
 		REQUIRE(version != nullptr);
 		REQUIRE(!version->records.empty());
 
-		std::size_t offset = version->records.back().bodyOffset;
+		const std::size_t offset = version->records.back().bodyOffset;
 		std::size_t end = 0;
 		CHECK(document.readString(offset, &end) == "Fixture");
 		CHECK(end > offset);
@@ -301,9 +304,10 @@ TEST_CASE("the project files of every generation parse", "[unit][cpr]")
 		CHECK(document.container == fixture.container);
 		CHECK(document.sections.size() == fixture.sections);
 		REQUIRE(document.version.has_value());
-		CHECK(document.version->version == fixture.version);
+		const auto& version = *document.version;
+		CHECK(version.version == fixture.version);
 		// The four-field version block is what tells the two older generations apart.
-		CHECK(document.version->platform.has_value() == fixture.platformFields);
+		CHECK(version.platform.has_value() == fixture.platformFields);
 
 		const auto* arrangement = document.findSection("Arrangement1");
 		REQUIRE(arrangement != nullptr);
@@ -318,7 +322,7 @@ TEST_CASE("the project files of every generation parse", "[unit][cpr]")
 TEST_CASE("the records of a body are its children", "[unit][cpr]")
 {
 	Spec spec;
-	spec.tracks.push_back({"Drums", {{"Drum Part", 0, 1920, 0, {{36, 100, 0, 0, 120}}}}});
+	spec.tracks.push_back({"Drums", {{"Drum Part", 0, 1920, 0, {{36, 100, 0, 0, 120}}, {}}}, false, {}, 0});
 	const Document document = read(spec);
 
 	const auto* arrangement = document.findSection("Arrangement1");
@@ -345,7 +349,8 @@ TEST_CASE("the records of a body are its children", "[unit][cpr]")
 TEST_CASE("a track list names the track and counts its parts", "[unit][cpr]")
 {
 	Spec spec;
-	spec.tracks.push_back({"Drums", {Part{"One", 0, 1920, 0, {}}, Part{"Two", 1920, 960, 0, {}}}});
+	spec.tracks.push_back(
+		{"Drums", {Part{"One", 0, 1920, 0, {}, {}}, Part{"Two", 1920, 960, 0, {}, {}}}, false, {}, 0});
 	const Document document = read(spec);
 
 	const Record* trackList = trackListOf(document);
@@ -362,7 +367,7 @@ TEST_CASE("a track list names the track and counts its parts", "[unit][cpr]")
 TEST_CASE("a part's event list carries the document's two ids", "[unit][cpr]")
 {
 	Spec spec;
-	spec.tracks.push_back({"Drums", {Part{"One", 0, 1920, 0, {{36, 100, 0, 0, 120}}}}});
+	spec.tracks.push_back({"Drums", {Part{"One", 0, 1920, 0, {{36, 100, 0, 0, 120}}, {}}}, false, {}, 0});
 	const Document document = read(spec);
 
 	const Record* trackList = trackListOf(document);
@@ -381,7 +386,8 @@ TEST_CASE("a part's event list carries the document's two ids", "[unit][cpr]")
 TEST_CASE("a MIDI part decodes its notes", "[unit][cpr]")
 {
 	Spec spec;
-	spec.tracks.push_back({"Drums", {{"Fill", 0, 1920, 0, {{36, 100, 0, 0, 120}, {38, 90, 0, 480, 240}}}}});
+	spec.tracks.push_back(
+		{"Drums", {{"Fill", 0, 1920, 0, {{36, 100, 0, 0, 120}, {38, 90, 0, 480, 240}}, {}}}, false, {}, 0});
 	const Document document = read(spec);
 
 	const Record* trackList = trackListOf(document);
@@ -410,7 +416,7 @@ TEST_CASE("a part without events ends after its header", "[unit][cpr]")
 {
 	// The declaration byte is absent in that case, the one place the format breaks its own pattern.
 	Spec spec;
-	spec.tracks.push_back({"Drums", {Part{"Empty", 0, 1920, 0, {}}}});
+	spec.tracks.push_back({"Drums", {Part{"Empty", 0, 1920, 0, {}, {}}}, false, {}, 0});
 	const Document document = read(spec);
 
 	const Record* trackList = trackListOf(document);
@@ -432,7 +438,7 @@ TEST_CASE("a name reads the same with the BOM inside or after its length", "[uni
 	{
 		Spec spec;
 		spec.bomInLength = bomInLength;
-		spec.tracks.push_back({"Drums", {{"Fill", 0, 1920, 0, {{36, 100, 0, 0, 120}}}}});
+		spec.tracks.push_back({"Drums", {{"Fill", 0, 1920, 0, {{36, 100, 0, 0, 120}}, {}}}, false, {}, 0});
 		const Document document = read(spec);
 
 		const Record* trackList = trackListOf(document);
@@ -447,7 +453,7 @@ TEST_CASE("a part skips an object where an event belongs", "[unit][cpr]")
 {
 	// 15.x stores score events in the same list as the notes, an object with a status byte of 0 before it.
 	Spec spec;
-	spec.tracks.push_back({"Strings", {{"Chorus", 0, 1920, 0, {{60, 100, 0, 0, 480}}, {"MScoreEvent"}}}});
+	spec.tracks.push_back({"Strings", {{"Chorus", 0, 1920, 0, {{60, 100, 0, 0, 480}}, {"MScoreEvent"}}}, false, {}, 0});
 	const Document document = read(spec);
 
 	const Record* trackList = trackListOf(document);
@@ -466,7 +472,8 @@ TEST_CASE("a part skips an object where an event belongs", "[unit][cpr]")
 TEST_CASE("the arrangement of a project comes out as tracks and parts", "[unit][cpr]")
 {
 	Spec spec;
-	spec.tracks.push_back({"Drums", {Part{"Fill", 960, 1920, 0, {{36, 100, 0, 0, 120}, {38, 90, 0, 480, 240}}}}});
+	spec.tracks.push_back(
+		{"Drums", {Part{"Fill", 960, 1920, 0, {{36, 100, 0, 0, 120}, {38, 90, 0, 480, 240}}, {}}}, false, {}, 0});
 	const Document document = read(spec);
 
 	const gnubase::engine::cpr::Arrangement arrangement = gnubase::engine::cpr::readArrangement(document);
@@ -494,7 +501,7 @@ TEST_CASE("a folder track holds the tracks inside it", "[unit][cpr]")
 	folder.folder = true;
 	Track kick;
 	kick.name = "Kick";
-	kick.parts.push_back(Part{"Verse", 0, 1920, 0, {{36, 100, 0, 0, 120}}});
+	kick.parts.push_back(Part{"Verse", 0, 1920, 0, {{36, 100, 0, 0, 120}}, {}});
 	folder.tracks.push_back(kick);
 	spec.tracks.push_back(folder);
 	const Document document = read(spec);
@@ -519,10 +526,10 @@ TEST_CASE("a part belongs to the track that encloses it, not to the folder above
 	folder.folder = true;
 	Track kick;
 	kick.name = "Kick";
-	kick.parts.push_back(Part{"Verse", 0, 1920, 0, {{36, 100, 0, 0, 120}}});
+	kick.parts.push_back(Part{"Verse", 0, 1920, 0, {{36, 100, 0, 0, 120}}, {}});
 	Track snare;
 	snare.name = "Snare";
-	snare.parts.push_back(Part{"Verse", 0, 1920, 0, {{38, 100, 0, 0, 120}, {38, 90, 0, 480, 120}}});
+	snare.parts.push_back(Part{"Verse", 0, 1920, 0, {{38, 100, 0, 0, 120}, {38, 90, 0, 480, 120}}, {}});
 	folder.tracks.push_back(kick);
 	folder.tracks.push_back(snare);
 	spec.tracks.push_back(folder);
@@ -619,7 +626,7 @@ TEST_CASE("the arrangement of a real project holds its parts and notes", "[unit]
 	CHECK(arrangement.parts.front().content.events.size() == 32);
 	CHECK(arrangement.undecodedParts == 0);
 	REQUIRE(!arrangement.tempo.empty());
-	CHECK(std::abs(60.0 / arrangement.tempo.front().secondsPerBeat - 120.0) < 0.001);
+	CHECK(std::abs((60.0 / arrangement.tempo.front().secondsPerBeat) - 120.0) < 0.001);
 	REQUIRE(!arrangement.signatures.empty());
 	CHECK(arrangement.signatures.front().numerator == 4);
 }
@@ -638,7 +645,7 @@ TEST_CASE("tempo and time signature come out of a real project", "[unit][cpr]")
 	const TempoTrack tempo = gnubase::engine::cpr::readTempoTrack(document, *tempoRecord);
 	REQUIRE(!tempo.points.empty());
 	CHECK(tempo.points.front().ticks == 0.0);
-	CHECK(std::abs(60.0 / tempo.points.front().secondsPerBeat - 120.0) < 0.001);
+	CHECK(std::abs((60.0 / tempo.points.front().secondsPerBeat) - 120.0) < 0.001);
 
 	const Record* signatureRecord = find(root, "MSignatureTrackEvent");
 	REQUIRE(signatureRecord != nullptr);

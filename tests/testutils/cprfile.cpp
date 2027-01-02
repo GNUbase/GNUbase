@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "testutils/cprfile.h"
 
+#include <cstring>
 #include <fstream>
 #include <iterator>
 #include <map>
@@ -31,7 +32,7 @@ namespace gnubase::test::cprfixture
 
 		std::uint64_t allOnes(std::size_t width)
 		{
-			return width == 8 ? ~std::uint64_t(0) : std::uint64_t(0xFFFFFFFF);
+			return width == 8 ? ~static_cast<std::uint64_t>(0) : static_cast<std::uint64_t>(0xFFFFFFFF);
 		}
 
 		// The length a record announces for its body, which a spec can make wrong on purpose.
@@ -83,7 +84,7 @@ namespace gnubase::test::cprfixture
 					const auto definition = definitions.find(record.name);
 					if (definition == definitions.end())
 						throw std::logic_error("cprfixture: instance of \"" + record.name + "\" before its definition");
-					const std::uint64_t tag = (std::uint64_t(1) << (width * 8 - 1)) | definition->second;
+					const std::uint64_t tag = (static_cast<std::uint64_t>(1) << ((width * 8) - 1)) | definition->second;
 					appendNumber(payload, tag, width);
 					appendNumber(payload, bodySize(record), width);
 					append(payload, record.body);
@@ -226,7 +227,7 @@ namespace gnubase::test::cprfixture
 			for (const std::string& object : part.objects)
 			{
 				body.push_back(0);
-				appendNumber(body, width == 8 ? ~std::uint64_t(0) : 0xFFFFFFFF, width); // the -1 tag
+				appendNumber(body, width == 8 ? ~static_cast<std::uint64_t>(0) : 0xFFFFFFFF, width); // the -1 tag
 				Bytes name(object.begin(), object.end());
 				name.push_back(0); // this name is NUL-terminated, without a BOM
 				appendNumber(body, static_cast<std::uint32_t>(name.size()), 4);
@@ -339,17 +340,17 @@ namespace gnubase::test::cprfixture
 			arrangement.children.push_back(std::move(root));
 			arrangementRecords.push_back(std::move(arrangement));
 		}
-		Section arrangementSection = withRecords("Arrangement1", "PArrangement", std::move(arrangementRecords));
+		const Section arrangementSection = withRecords("Arrangement1", "PArrangement", std::move(arrangementRecords));
 
-		Section version = withRecords(
+		const Section version = withRecords(
 			"Version", "PAppVersion", {baseClass("CmObject"), definition("PAppVersion", 2, appVersionBody(spec))});
-		Section guid = withRecords("ComputerGuid", "CmString",
+		const Section guid = withRecords("ComputerGuid", "CmString",
 			{baseClass("CmObject"), definition("CmString", 0, string("0123456789abcdef0123456789abcdef", false))});
-		Section devices = withRecords("Devices", spec.oldLayout ? "FMemoryStream" : "FAttributes",
+		const Section devices = withRecords("Devices", spec.oldLayout ? "FMemoryStream" : "FAttributes",
 			{baseClass("CmObject"), definition(spec.oldLayout ? "FMemoryStream" : "FAttributes", 0, blob)});
-		Section windowLayouts = withRecords(
+		const Section windowLayouts = withRecords(
 			"WindowLayouts", "UWindowLayout", {baseClass("CmObject"), definition("UWindowLayout", 0, blob)});
-		Section projectLayouts =
+		const Section projectLayouts =
 			withRecords("ProjectLayouts", "FAttributes", {baseClass("CmObject"), definition("FAttributes", 0, blob)});
 		Section metadata = withRecords(
 			"Metadata", "StMedia::PAttributes", {baseClass("CmObject"), definition("StMedia::PAttributes", 0, blob)});

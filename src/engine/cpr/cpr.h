@@ -24,7 +24,7 @@ namespace gnubase::engine::cpr
 
 	// The two widths the container comes in. Files written from 14 on may use either, so which one it is comes from the
 	// magic, never from the application version.
-	enum class Container
+	enum class Container : std::uint8_t
 	{
 		Riff, // "RIFF": u32 sizes and 4-byte object tags
 		Rif2  // "RIF2": u64 sizes and 8-byte object tags
@@ -41,7 +41,7 @@ namespace gnubase::engine::cpr
 	// nested in them are inside its body.
 	struct Record
 	{
-		enum class Kind
+		enum class Kind : std::uint8_t
 		{
 			Definition, // tag -1: the class, its version, and its first instance as the body
 			BaseClass,  // tag -2: a base class declaration, no body
@@ -114,7 +114,7 @@ namespace gnubase::engine::cpr
 	// name and a u32 that says which of the two it is.
 	struct ListHeader
 	{
-		enum class Kind
+		enum class Kind : std::uint8_t
 		{
 			EventList, // "MMidiPart": the two document ids and the event count, then the events
 			TrackList, // "MListNode": a 1.0, a zero and a u16 count, then that many records
@@ -214,7 +214,7 @@ namespace gnubase::engine::cpr
 	// A track of the project's track list. A folder track holds the tracks that are in it.
 	struct ArrangedTrack
 	{
-		enum class Kind
+		enum class Kind : std::uint8_t
 		{
 			Midi,
 			Instrument,
