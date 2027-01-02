@@ -48,7 +48,9 @@ namespace
 		return (std::filesystem::path(GNUBASE_TEST_DATA_DIR) / "cpr" / name).u8string();
 	}
 
-	const Json& find(const Json& list, const char* key, const Json& value)
+	// By value, not by reference: a reference the caller holds into a list it passed as a temporary is what
+	// -Wdangling-reference is about, and a test needs no more than the copy.
+	Json find(const Json& list, const char* key, const Json& value)
 	{
 		const auto found =
 			std::find_if(list.begin(), list.end(), [key, &value](const Json& item) { return item.at(key) == value; });
@@ -171,20 +173,22 @@ TEST_CASE("cprFile.import brings a project file onto the project as tracks and p
 	CHECK(imported.at("warnings").empty());
 
 	const Json project = run(client, "project.get");
-	REQUIRE(project.at("tracks").size() == 3);
-	const Json& folder = find(project.at("tracks"), "name", "Drums");
+	const Json& projectTracks = project.at("tracks");
+	const Json& projectParts = project.at("midiParts");
+	REQUIRE(projectTracks.size() == 3);
+	const Json folder = find(projectTracks, "name", "Drums");
 	CHECK(folder.at("type") == "folder");
-	const Json& kick = find(project.at("tracks"), "name", "Kick");
+	const Json kick = find(projectTracks, "name", "Kick");
 	CHECK(kick.at("type") == "midi");
 	CHECK(kick.at("parent") == folder.at("id"));
-	const Json& snare = find(project.at("tracks"), "name", "Snare");
+	const Json snare = find(projectTracks, "name", "Snare");
 	CHECK(snare.at("parent") == folder.at("id"));
-	const Json& kickPart = find(project.at("midiParts"), "track", kick.at("id"));
+	const Json kickPart = find(projectParts, "track", kick.at("id"));
 	CHECK(kickPart.at("position") == 0);
 	CHECK(kickPart.at("length") == 4 * gnubase::time::g_ticksPerQuarter);
 	REQUIRE(kickPart.at("notes").size() == 1);
 	CHECK(kickPart.at("notes").at(0).at("pitch") == 36);
-	const Json& snarePart = find(project.at("midiParts"), "track", snare.at("id"));
+	const Json snarePart = find(projectParts, "track", snare.at("id"));
 	REQUIRE(snarePart.at("notes").size() == 2);
 
 	// One undo step takes the whole import back.
@@ -200,7 +204,8 @@ TEST_CASE("cprFile.import brings a real project file's notes and its tempo", "[i
 	const Json imported = run(client, "cprFile.import", {{"path", dataFile("cpr-2.2-midi.cpr")}});
 	REQUIRE(imported.at("parts").size() == 1);
 	const Json project = run(client, "project.get");
-	const Json& part = find(project.at("midiParts"), "id", imported.at("parts").at(0));
+	const Json& projectParts = project.at("midiParts");
+	const Json part = find(projectParts, "id", imported.at("parts").at(0));
 	REQUIRE(part.at("notes").size() == 32);
 	// The file's 120 BPM in 4/4.
 	REQUIRE(!project.at("tempo").empty());

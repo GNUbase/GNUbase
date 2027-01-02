@@ -199,7 +199,7 @@ namespace gnubase::engine
 			}
 			if (!imported.signatures.empty())
 			{
-				if (signatureTrackLocked(project))
+				if (trackLocked(project, TrackType::Signature))
 					warnings.push_back(
 						"the signature track is locked, so the file's time signatures were not imported");
 				else
