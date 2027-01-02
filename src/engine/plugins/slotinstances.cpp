@@ -473,7 +473,7 @@ namespace gnubase::engine::plugins
 			if (!open)
 				return;
 			const std::shared_ptr<PluginSlot> current = currentProcessor();
-			if (!current || current->failed())
+			if (!current || current->lost())
 				return;
 			if (auto* gui = plugin::extension<plugin::Gui>(current->plugin()))
 			{
@@ -775,7 +775,7 @@ namespace gnubase::engine::plugins
 				processor = instance->processor;
 				m_shared->recordEditorEvent({EditorEvent::Kind::Closed, instance->slot});
 			}
-			if (processor && !processor->failed())
+			if (processor && !processor->lost())
 			{
 				if (auto* gui = plugin::extension<plugin::Gui>(processor->plugin()))
 				{
@@ -1580,7 +1580,7 @@ namespace gnubase::engine::plugins
 						{
 							result.error = "the slot has no plugin";
 						}
-						else if (processor->failed())
+						else if (processor->lost())
 						{
 							result.error = "the plugin failed";
 						}
@@ -1652,7 +1652,7 @@ namespace gnubase::engine::plugins
 			[shared = m_shared, instance = found->second, area]
 			{
 				const std::shared_ptr<PluginSlot> processor = shared->closing ? nullptr : instance->currentProcessor();
-				if (!processor || processor->failed())
+				if (!processor || processor->lost())
 					return;
 				{
 					const std::scoped_lock lock(instance->mutex);
@@ -1679,7 +1679,7 @@ namespace gnubase::engine::plugins
 				{
 					const std::shared_ptr<PluginSlot> processor =
 						shared->closing ? nullptr : instance->currentProcessor();
-					if (!processor || processor->failed())
+					if (!processor || processor->lost())
 						return;
 					{
 						const std::scoped_lock lock(instance->mutex);
@@ -1731,7 +1731,7 @@ namespace gnubase::engine::plugins
 						}
 						const std::shared_ptr<PluginSlot> processor =
 							shared->closing ? nullptr : instance->currentProcessor();
-						if (guiOpen && processor && !processor->failed())
+						if (guiOpen && processor && !processor->lost())
 						{
 							if (auto* gui = plugin::extension<plugin::Gui>(processor->plugin()))
 							{
@@ -1785,7 +1785,7 @@ namespace gnubase::engine::plugins
 						{
 							result.error = "the slot has no plugin";
 						}
-						else if (processor->failed())
+						else if (processor->lost())
 						{
 							result.error = "the plugin failed";
 						}
@@ -1878,7 +1878,7 @@ namespace gnubase::engine::plugins
 			[shared = m_shared, instance = found->second, content = std::move(content)]
 			{
 				const std::shared_ptr<PluginSlot> processor = shared->closing ? nullptr : instance->currentProcessor();
-				if (!processor || processor->failed())
+				if (!processor || processor->lost())
 					return;
 				if (auto* access = plugin::extension<plugin::RandomAccess>(processor->plugin()); access != nullptr)
 					static_cast<void>(access->setMusicalContent(content));
@@ -1900,7 +1900,7 @@ namespace gnubase::engine::plugins
 					result.error = "the slot has no plugin";
 					return result;
 				}
-				if (processor->failed())
+				if (processor->lost())
 				{
 					result.error = "the plugin failed";
 					return result;
@@ -1958,7 +1958,7 @@ namespace gnubase::engine::plugins
 						{
 							result.error = "the slot has no plugin";
 						}
-						else if (processor->failed())
+						else if (processor->lost())
 						{
 							result.error = "the plugin failed";
 						}
@@ -2040,7 +2040,7 @@ namespace gnubase::engine::plugins
 				editorEpoch = instance->editorEpoch;
 			}
 			const std::shared_ptr<PluginSlot> processor = instance->currentProcessor();
-			if (processor && !processor->failed() && processor->epoch() == editorEpoch)
+			if (processor && !processor->lost() && processor->epoch() == editorEpoch)
 				continue;
 			bool cleared = false;
 			{
@@ -2232,6 +2232,14 @@ namespace gnubase::engine::plugins
 				failed.push_back(slot);
 		}
 		return failed;
+	}
+
+	bool SlotInstances::lost(uint64_t slot) const
+	{
+		const auto found = m_instances.find(slot);
+		const std::shared_ptr<PluginSlot> processor =
+			found != m_instances.end() ? found->second->currentProcessor() : nullptr;
+		return processor != nullptr && processor->lost();
 	}
 
 	void SlotInstances::wake() const noexcept

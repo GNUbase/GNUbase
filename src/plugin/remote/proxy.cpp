@@ -205,7 +205,7 @@ namespace gnubase::plugin::remote
 			error = "the plugin host sent invalid plugin info";
 			return false;
 		}
-		if (m_audioSource && !openIn(binding, *m_audioSource, error))
+		if (!m_audioSources.empty() && !openIn(binding, error))
 		{
 			release(binding, false);
 			return false;
@@ -230,11 +230,12 @@ namespace gnubase::plugin::remote
 		return false;
 	}
 
-	bool RemotePlugin::openIn(Binding& binding, const AudioSource& source, std::string& error) const
+	bool RemotePlugin::openIn(Binding& binding, std::string& error) const
 	{
 		Writer writer;
-		write(writer, source);
-		const HostConnection::Reply reply = call(binding, Message::OpenAudioSource, writer.data(), m_deadlines.job);
+		writer.u8(m_editsAudio ? 1 : 0);
+		write(writer, m_audioSources);
+		const HostConnection::Reply reply = call(binding, Message::OpenAudioSources, writer.data(), m_deadlines.job);
 		Reader reader(reply.body);
 		if (reply.ok && reader.u8() != 0 && reader.ok())
 			return true;
@@ -242,16 +243,20 @@ namespace gnubase::plugin::remote
 		return false;
 	}
 
-	bool RemotePlugin::openAudioSource(const AudioSource& source)
+	bool RemotePlugin::openAudioSources(const std::vector<AudioSource>& sources, bool editing)
 	{
-		rt::assertNotRealtime("RemotePlugin::openAudioSource");
+		rt::assertNotRealtime("RemotePlugin::openAudioSources");
 		const std::scoped_lock calls(m_callMutex);
 		const std::shared_ptr<Binding> current = binding();
 		std::string error;
-		if (!current->created || current->active || m_audioSource || !openIn(*current, source, error))
+		if (sources.empty() || !current->created || current->active || !m_audioSources.empty())
 			return false;
-		m_audioSource = source;
-		return true;
+		m_audioSources = sources;
+		m_editsAudio = editing;
+		if (openIn(*current, error))
+			return true;
+		m_audioSources.clear();
+		return false;
 	}
 
 	bool RemotePlugin::setMusicalContent(const MusicalContent& content)
@@ -2174,6 +2179,7 @@ namespace gnubase::plugin::remote
 		writer.u32(static_cast<uint32_t>(place.y));
 		writer.u32(place.width);
 		writer.u32(place.height);
+		writer.u64(place.window);
 		// A job, as an editor may build its view anew for another size.
 		const HostConnection::Reply reply = call(*binding(), Message::GuiDock, writer.data(), m_deadlines.job);
 		Reader reader(reply.body);

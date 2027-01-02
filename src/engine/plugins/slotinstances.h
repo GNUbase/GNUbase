@@ -383,6 +383,8 @@ namespace gnubase::engine::plugins
 		// fail instead of writing the silence. A bypassed slot is left out: it passes its input on, so it leaves no
 		// gap.
 		std::vector<uint64_t> failedSlots() const;
+		// [command thread] Whether the slot has a plugin that is lost (PluginSlot::lost), such as after a crash.
+		bool lost(uint64_t slot) const;
 		// [command thread] How the slots' plugins process their blocks from the next block on, e.g. offline for an
 		// export, so that a host process gives them the offline deadline (PluginSlot::setProcessMode). Plugins made
 		// later are activated in that mode.

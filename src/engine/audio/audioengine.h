@@ -4,6 +4,7 @@
 #include "engine/audio/audition.h"
 #include "engine/audio/automation.h"
 #include "engine/audio/controlroom.h"
+#include "engine/audio/extensionpreview.h"
 #include "engine/audio/externaleffects.h"
 #include "engine/audio/externalinstruments.h"
 #include "engine/audio/hardwarerender.h"
@@ -295,6 +296,9 @@ namespace gnubase::engine
 		void stopPreview();
 		bool previewPlaying() const { return m_preview.playing(); }
 		const std::string& previewFile() const { return m_preview.file(); }
+
+		// Command thread, before a device is open: what runs the plugins of the open extension editors (#185).
+		void setExtensionPreview(std::shared_ptr<ExtensionPreview> preview) { m_extensions = std::move(preview); }
 
 		// Command thread: the status of a slot's plugin, as the plugin.* commands report it.
 		std::string slotStatus(ObjectId slot) const;
@@ -976,7 +980,8 @@ namespace gnubase::engine
 		// Audio thread: adds the outputs to the device, the main mix gliding down while channels listen.
 		void output(const audio::DeviceBlock& block, const Program& program) noexcept;
 		// Audio thread: render monitoring once, then convert it to every active main-mix hardware slot.
-		void outputMonitoring(const audio::DeviceBlock& block, const Program& program) noexcept;
+		void outputMonitoring(
+			const audio::DeviceBlock& block, const Program& program, const graph::TransportBlock& transport) noexcept;
 		// Direct monitoring: audio tracks that play into an output bus hear their input bus through the device
 		// instead of the graph. ports: the device channels of each bus (devicePorts).
 		void monitorDirectly(
@@ -1392,6 +1397,7 @@ namespace gnubase::engine
 		double m_testSignalPhase = 0.0;
 		// The hub's project preview (reference manual pp. 132-133), which plays without opening the project.
 		Preview m_preview;
+		std::shared_ptr<ExtensionPreview> m_extensions; // none in an export's private engine
 		ControlRoom m_controlRoom{m_settings};
 		HeadTracking m_headTracking{m_settings};
 		rt::TripleBuffer<PerformanceData> m_performance;

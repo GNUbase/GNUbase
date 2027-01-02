@@ -287,7 +287,7 @@ a hung host stalls a command at most once.
 
 ## Editors across processes
 
-Plugin editors are windows of the host process (#69); GNUbase never embeds a plugin window in one of its own windows across processes. On Windows a parent/child or owner/owned relationship between windows of different threads, and so of different processes, attaches the threads' input queues, transitively ([The Old New Thing, 2013](https://devblogs.microsoft.com/oldnewthing/20130412-00/?p=4683)). A hanging plugin editor could then freeze GNUbase's UI, which rule 3 forbids.
+Plugin editors are windows of the host process (#69); GNUbase never embeds a plugin window in one of its own windows across processes, except for a docked editor on X11 ([features/plugin-editor-windows.md](features/plugin-editor-windows.md#docked-editors)), where a parent ties nothing to its child's process. On Windows a parent/child or owner/owned relationship between windows of different threads, and so of different processes, attaches the threads' input queues, transitively ([The Old New Thing, 2013](https://devblogs.microsoft.com/oldnewthing/20130412-00/?p=4683)). A hanging plugin editor could then freeze GNUbase's UI, which rule 3 forbids.
 
 GNUbase opens and closes an editor with `plugin.openEditor` and `plugin.closeEditor` and resizes it with
 `plugin.resizeEditor`, background jobs on the host manager's job thread that announce `plugin.editorOpened`,
@@ -520,8 +520,9 @@ Features beyond any single format go into extensions under the same mechanism. B
   instance that loads a state saved while it was on. The VST3 adapter keeps the parameter's own value for that, in the
   `.vstpreset` in a chunk of its own (`GNUl`).
 - **`gnubase.key-switches`** (`KeySwitches`, #1114): the key switches of an instrument's loaded preset, each a name and a key, which Import Key Switches makes the sound slots of a new articulation map (reference manual p. 1284, [articulation-maps.md](features/articulation-maps.md)). Of the built-in instruments only the test synth reports some, for tests. The VST3 adapter offers it for a controller with `IKeyswitchController` and an event input, and the proxy and stub carry it to plugins in host processes (#1988), asking the instance each time, so the key switches are those of the preset it has now. Import Key Switches asks the running instance of the track's plugin instrument.
-- **`gnubase.random-access`** (`RandomAccess`, #185): the plugin edits an audio file as a whole and plays the edited
-  audio at the transport's position; its state is its edits then, and `setMusicalContent` gives it the project's tempo,
+- **`gnubase.random-access`** (`RandomAccess`, #185): the plugin edits audio files as a whole. One instance renders the
+  edited audio of a file at the transport's position, another one has the editor of one or several files and plays only
+  previews. Its state is its edits then, and `setMusicalContent` gives it the project's tempo,
   bar signatures, key signatures and chords ([extensions.md](features/extensions.md)). The CLAP and VST3 adapters offer
   it for plugins with ARA 2. Its playback requests reach the engine through the `HostPlayback` host extension.
 - **Inline display** (proposed): a small display that the mixer draws in the plugin's slot, such as a compressor's curve. The plugin hands over the curves' points, as in CLAP's draft `mini-curve-display`, which maps to it, and the UI draws them in the theme's colors; the LV2 inline-display extension maps to it with a bitmap.

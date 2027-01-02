@@ -56,6 +56,21 @@ namespace gnubase::plugin::remote
 			return result;
 		}
 
+		// These deadlines for a plugin whose late blocks never count as a hang, such as that of an extension's editor
+		// (#185): it may hold its audio up while the user's edit or its analysis is at work, however long, and then
+		// only its previews are missing. So that the project plays on meanwhile, the audio thread waits for a real-time
+		// block only a part of its period, however short that is. Its slow calls still have theirs. ponytail: editors
+		// whose plugins stall at the same moment each take their part of the same one or two blocks; take each answer
+		// with the next block if that matters.
+		Deadlines lenient() const noexcept
+		{
+			Deadlines result = *this;
+			result.realtimeBlocks = 0.25;
+			result.realtimeMinimum = std::chrono::nanoseconds::zero();
+			result.hang = std::chrono::nanoseconds::max();
+			return result;
+		}
+
 		// The deadline of a block of `frames` frames.
 		std::chrono::nanoseconds forBlock(uint32_t frames, double sampleRate, bool offline) const noexcept;
 	};
@@ -256,7 +271,7 @@ namespace gnubase::plugin::remote
 		std::vector<NoteExpressionInfo> noteExpressions(uint32_t port, uint32_t channel) override;
 
 		// RandomAccess: a move or a reload gives the new instance the same audio and musical context.
-		bool openAudioSource(const AudioSource& source) override;
+		bool openAudioSources(const std::vector<AudioSource>& sources, bool editing) override;
 		bool setMusicalContent(const MusicalContent& content) override;
 
 		// [main] The host process the instance runs in.
@@ -344,7 +359,7 @@ namespace gnubase::plugin::remote
 		static HostConnection::Reply call(
 			Binding& binding, Message type, const std::vector<uint8_t>& body, std::chrono::milliseconds timeout);
 		bool create(Binding& binding, PluginInfo& info, std::string& error);
-		bool openIn(Binding& binding, const AudioSource& source, std::string& error) const;
+		bool openIn(Binding& binding, std::string& error) const; // m_audioSources
 		bool sendMusicalContent(Binding& binding, const MusicalContent& content, std::string& error) const;
 		bool describeIn(Binding& binding, PluginInfo& info, std::string& error) const;
 		bool activateIn(Binding& binding, PluginInfo& info, std::string& error);
@@ -485,8 +500,9 @@ namespace gnubase::plugin::remote
 		// The port layouts the engine configured, the last request per port, replayed on a new instance after a move
 		// or a reload. Under m_callMutex.
 		std::vector<AudioPortRequest> m_portRequests;
-		// The audio the engine opened (openAudioSource), which every instance gets when it is created.
-		std::optional<AudioSource> m_audioSource;
+		// The audio the engine opened (openAudioSources), which every instance gets when it is created.
+		std::vector<AudioSource> m_audioSources;
+		bool m_editsAudio = false;
 		// The musical context the engine gave (setMusicalContent), replayed on a new instance too.
 		std::optional<MusicalContent> m_musicalContent;
 		// The ports the engine switched, also replayed: 0 never switched, 1 off, 2 on. Inputs first, then outputs.

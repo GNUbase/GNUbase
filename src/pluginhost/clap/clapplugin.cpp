@@ -1570,7 +1570,7 @@ namespace gnubase::pluginhost::clap
 	// ---- State, latency, tail, rendering ----
 
 #ifdef GNUBASE_PLUGINHOST_ARA
-	bool ClapPlugin::openAudioSource(const plugin::AudioSource& source)
+	bool ClapPlugin::openAudioSources(const std::vector<plugin::AudioSource>& sources, bool editing)
 	{
 		if (!m_initialized || m_active || m_ara == nullptr || m_araDocument)
 			return false;
@@ -1578,7 +1578,7 @@ namespace gnubase::pluginhost::clap
 		if (factory == nullptr)
 			return false;
 		m_araDocument = ara::Document::open(
-			*factory, source, [this](auto controller, auto known, auto assigned)
+			*factory, sources, editing, [this](auto controller, auto known, auto assigned)
 			{ return m_ara->bind_to_document_controller(m_plugin, controller, known, assigned); },
 			[this] { markStateDirty(); },
 			[this](const plugin::PlaybackRequest& request)

@@ -19,12 +19,14 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
@@ -427,6 +429,80 @@ namespace
 		}
 	};
 
+	// A disk whose reads wait once it is armed, so a stream that a cue repositions cannot fill before the test lets
+	// it go.
+	class HeldDisk
+	{
+	public:
+		~HeldDisk() { release(); }
+		HeldDisk() = default;
+		HeldDisk(const HeldDisk&) = delete;
+		HeldDisk& operator=(const HeldDisk&) = delete;
+
+		std::unique_ptr<AudioFileReader> open(const std::string& path) const
+		{
+			return std::make_unique<Reader>(path, m_state);
+		}
+
+		void arm()
+		{
+			const std::scoped_lock lock(m_state->mutex);
+			m_state->armed = true;
+		}
+
+		void release()
+		{
+			const std::scoped_lock lock(m_state->mutex);
+			m_state->released = true;
+			m_state->wake.notify_all();
+		}
+
+	private:
+		struct State
+		{
+			std::mutex mutex;
+			std::condition_variable wake;
+			bool armed = false;
+			bool released = false;
+		};
+
+		class Reader final : public AudioFileReader
+		{
+		public:
+			Reader(const std::string& path, std::shared_ptr<State> state)
+				: m_file(AudioFileReader::open(path)), m_state(std::move(state))
+			{
+				m_info = m_file->info();
+			}
+			Reader(const Reader&) = delete;
+			Reader& operator=(const Reader&) = delete;
+			Reader(Reader&&) = delete;
+			Reader& operator=(Reader&&) = delete;
+
+			size_t read(float* buffer, size_t frames) override
+			{
+				{
+					std::unique_lock lock(m_state->mutex);
+					m_state->wake.wait(lock, [this] { return !m_state->armed || m_state->released; });
+				}
+				return m_file->read(buffer, frames);
+			}
+
+		protected:
+			bool seekTo(int64_t frame) override
+			{
+				m_file->seek(frame);
+				return true;
+			}
+
+		private:
+			std::unique_ptr<AudioFileReader> m_file;
+			std::shared_ptr<State> m_state;
+		};
+
+		std::shared_ptr<State> m_state = std::make_shared<State>();
+	};
+
 	// Plays a playlist block by block through a TrackPlayer, as the audio thread does, and counts the frames that
 	// differ from the ramp it plays.
 	class Blocks
@@ -625,6 +701,96 @@ TEST_CASE("a cue leaves the voice alone of a track that reads ahead and is long 
 
 	CHECK(blocks.wrong == 0);
 	CHECK(playback.dropouts() == 0);
+}
+
+TEST_CASE("a cue keeps the voice a slow chain block reads when the block ends while it cues", "[integration]")
+{
+	// The chain took the voice for a block in an earlier audio block and is still in it, so the voice looks unread to
+	// the cue. The block ends while the cue reads where the chain has got to: the cue's snapshot has the voice at the
+	// old position, where it still belongs, and must not take it for a freed one and cue it elsewhere, or the chain's
+	// next block finds no voice and drops out. A held disk keeps the repositioned stream from filling meanwhile.
+	const gnubase::test::TempDir dir;
+	const std::string path = writeRamp(dir, "ramp", 1, 48000);
+	constexpr ObjectId channel = 1;
+	constexpr ObjectId media = 2;
+	PlaylistEntry entry;
+	entry.end = 60000;
+	entry.media = media;
+	entry.frame = 100;
+	Playlist sections;
+	sections.layers.push_back({entry});
+	const auto playlist = std::make_shared<const Playlist>(std::move(sections));
+	RacingPlayback playback(4);
+	HeldDisk disk;
+	playback.setOpenFile([&disk](const std::string& file) { return disk.open(file); });
+	playback.setTracks({{channel, playlist}}, {{media, path}}, 48000.0);
+	constexpr uint32_t blockSize = 128;
+	TrackPlayer player(playlist, channel, playback);
+	player.prepareFor(48000.0, blockSize);
+	constexpr auto timeout = gnubase::test::g_waitTimeout;
+	graph::EventBuffer in;
+	graph::EventBuffer out;
+	std::vector<float> output(blockSize);
+	const std::array<float*, 1> channels{output.data()};
+	const auto processBlock = [&](int64_t position)
+	{
+		std::fill(output.begin(), output.end(), 0.0f);
+		const graph::TransportSegment segment{0, blockSize, position};
+		const graph::TransportBlock transport{true, position, &segment, 1};
+		const graph::ProcessContext context{channels.data(), 1, blockSize, in, out, transport};
+		playback.beginBlock();
+		player.process(context);
+		playback.endBlock();
+	};
+
+	Playback::Cue exact;
+	exact.window = blockSize;
+	playback.cue(exact);
+	REQUIRE(playback.waitUntilBuffered(timeout));
+	// The voice plays up to clip frame 1124 (project position 1024), where the chain takes its next block.
+	for (int64_t position = 0; position < 1024; position += blockSize)
+		processBlock(position);
+	constexpr int64_t slowPosition = 1024;
+	constexpr int64_t slowFrame = slowPosition + 100;
+	gnubase::time::Samples lead = 0;
+	Playback::Voice* voice = nullptr;
+	playback.beginBlock();
+	voice = playback.take(channel, media, slowFrame, blockSize, lead);
+	REQUIRE(voice != nullptr);
+	REQUIRE(lead == 0);
+	playback.endBlock();
+	// Two audio blocks play on from the ring while the chain is still in the block it took.
+	for (int i = 0; i < 2; ++i)
+	{
+		playback.beginBlock();
+		playback.endBlock();
+	}
+	disk.arm();
+	int64_t chainPosition = slowPosition;
+	playback.setReadAhead({{channel, {[&chainPosition] { return chainPosition; }, 8448, blockSize}}});
+	std::vector<float> skipped(blockSize);
+	bool read = false;
+	playback.whileCueing = [&]
+	{
+		// The chain finishes the block while the cue is under way, and then tells where it got to.
+		read = voice->stream->read(skipped.data(), blockSize) == blockSize;
+		voice->next.store(slowFrame + blockSize, std::memory_order_relaxed);
+		chainPosition = slowPosition + blockSize;
+	};
+	Playback::Cue playing;
+	playing.position = 0;
+	playing.playing = true;
+	playing.window = blockSize;
+	playback.cue(playing);
+	CHECK(read);
+	// The chain's next block finds its voice where the finished block left it.
+	processBlock(slowPosition + blockSize);
+	CHECK(playback.dropouts() == 0);
+	size_t wrong = 0;
+	for (uint32_t i = 0; i < blockSize; ++i)
+		if (output[i] != ramp(slowFrame + blockSize + static_cast<int64_t>(i), 0))
+			++wrong;
+	CHECK(wrong == 0);
 }
 
 TEST_CASE("a cue leaves both voices alone of a track that reads a clip twice at once ahead", "[integration]")

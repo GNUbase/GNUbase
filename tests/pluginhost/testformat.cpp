@@ -1965,9 +1965,11 @@ namespace gnubase::testformat
 				XStoreName(m_display, m_window, title.c_str());
 				if (!floating)
 					XMapWindow(m_display, m_window);
-				XFlush(m_display);
+				// Tests look for the window over a connection of their own, whose requests can overtake this one's.
+				XSync(m_display, False);
 				if (m_host != nullptr)
 					m_host->registerFileDescriptor(ConnectionNumber(m_display), FileDescriptorRead);
+				handleEvents(); // that came with the answer: the file descriptor no longer tells of them
 			}
 			~X11View()
 			{

@@ -231,6 +231,7 @@ namespace gnubase::engine
 		settings::registerProfileCommands(*this, m_profileDirectory);
 		m_audio = std::make_unique<AudioEngine>(
 			m_project->snapshots(), *m_settings, std::move(backends), std::move(midiBackends));
+		m_audio->setExtensionPreview(m_project->extensionEditors().preview());
 		m_audio->registerCommands(*this);
 		m_project->setQuickControlRemoteInput(
 			[this](const std::string& key) { m_audio->setQuickControlRemoteInput(key); });
