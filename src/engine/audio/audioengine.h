@@ -421,6 +421,17 @@ namespace gnubase::engine
 			int control = 0;
 		};
 
+		// A track's input from the control room (reference manual p. 522, Channel::controlRoomInput): the device
+		// channel each of the node's channels reads, from the channel's ports, and the gain that the channel's input
+		// applied in the last block, which glides to this one's as the control room's levels do.
+		struct RoomInput
+		{
+			int node = -1; // the node the device input is written into
+			ControlRoomInput channel;
+			std::vector<int> ports;
+			mutable float gain = 1.0f; // audio thread
+		};
+
 		// A channel of the audio the graph feeds a track's input, which the recorder records (Recorder::g_graphChannels
 		// of them, after the device's inputs).
 		struct GraphFeed
@@ -438,6 +449,7 @@ namespace gnubase::engine
 			int base = -1;            // the first of Recorder::g_graphChannels it takes, or -1 if there was no room
 			int channels = 0;         // how many of them it takes
 			bool deviceInput = false; // input bus feeds already arrived through the device latency
+			bool controlRoom = false; // the track's input is a control room channel's, which no channel id names
 		};
 
 		// The notes of a MIDI track that left an instrument track, for the audio thread to end
@@ -501,6 +513,7 @@ namespace gnubase::engine
 			graph::CompiledGraph graph;
 			std::map<ObjectId, uint32_t> faderDelays;
 			std::vector<BusLink> inputs;
+			std::vector<RoomInput> roomInputs; // the inputs from the control room, by track
 			std::vector<BusLink> outputs;
 			std::vector<ExternalEffect*> externalSlots; // the external effects in the graph's slots, in node order
 			std::vector<ExternalInstrument*> externalInstruments; // the external instruments the tracks play

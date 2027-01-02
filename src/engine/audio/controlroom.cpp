@@ -644,6 +644,12 @@ namespace gnubase::engine
 		const Json& externals = m_state.at("externals");
 		for (size_t external = 0; external < std::min(externals.size(), levels.externals.size()); ++external)
 			levels.externals[external] = inputGain(externals[external]);
+		// The same gains for the tracks that record the channels (input()).
+		for (size_t external = 0; external < m_externalGains.size(); ++external)
+			m_externalGains[external].store(
+				external < externals.size() ? inputGain(externals[external]) : 1.0f, std::memory_order_relaxed);
+		m_talkbackGain.store(
+			m_state.at("talkbacks").empty() ? 1.0f : inputGain(m_state.at("talkbacks")[0]), std::memory_order_relaxed);
 		const Json& monitors = m_state.at("monitors");
 		if (const auto selected = m_state.at("monitor").get<size_t>(); selected >= 1 && selected <= monitors.size())
 			levels.monitors.at(selected - 1) = inputGain(monitors[selected - 1]);
@@ -683,6 +689,53 @@ namespace gnubase::engine
 			++m_number;
 		}
 		return std::exchange(m_synced, m_number) != m_number;
+	}
+
+	bool ControlRoom::input(const ControlRoomInput& which, const std::vector<std::string>& deviceInputs,
+		ChannelFormat& format, std::vector<int>& ports) const
+	{
+		format = ChannelFormat::None;
+		ports.clear();
+		const Json* channel = nullptr;
+		switch (which.kind)
+		{
+		case ControlRoomInput::Kind::External:
+			if (const Json& externals = m_state.at("externals"); which.number >= 1 && which.number <= externals.size())
+				channel = &externals[static_cast<size_t>(which.number) - 1];
+			break;
+		case ControlRoomInput::Kind::Talkback:
+			if (const Json& talkbacks = m_state.at("talkbacks"); !talkbacks.empty())
+				channel = &talkbacks[0];
+			break;
+		case ControlRoomInput::Kind::None:
+			break;
+		}
+		if (channel == nullptr)
+			return false;
+		format = formatOf(*channel);
+		ports.assign(static_cast<size_t>(channelCount(format)), -1);
+		const Json& wanted = channel->at("ports");
+		for (size_t c = 0; c < std::min(ports.size(), wanted.size()); ++c)
+			if (const auto at = std::find(deviceInputs.begin(), deviceInputs.end(), wanted[c]);
+				at != deviceInputs.end())
+				ports[c] = static_cast<int>(at - deviceInputs.begin());
+		return true;
+	}
+
+	float ControlRoom::inputControl(const ControlRoomInput& which) const noexcept
+	{
+		switch (which.kind)
+		{
+		case ControlRoomInput::Kind::External:
+			if (which.number >= 1 && which.number <= m_externalGains.size())
+				return m_externalGains[which.number - 1].load(std::memory_order_relaxed);
+			return 1.0f;
+		case ControlRoomInput::Kind::Talkback:
+			return m_talkbackGain.load(std::memory_order_relaxed);
+		case ControlRoomInput::Kind::None:
+			break;
+		}
+		return 1.0f;
 	}
 
 	Json ControlRoom::users(const std::string& port, bool input) const

@@ -431,6 +431,122 @@ TEST_CASE("input bus sections are printed into recordings while track sections a
 	}
 }
 
+TEST_CASE("a track records an external input of the control room after its input gain and phase", "[integration]")
+{
+	// The dummy device's inputs all carry the same sine; the external input reads the first of them.
+	Setup setup({{"blockSize", 64}, {"captureSeconds", 1}, {"input", sineInput()}});
+	Client& client = setup.client;
+	run(client, "controlRoom.addChannel",
+		{{"type", "external"}, {"name", "CD"}, {"format", "mono"}, {"ports", {"Input 1"}}});
+	run(client, "channel.set",
+		{{"channel", setup.channel}, {"controlRoomInput", {{"type", "external"}, {"number", 1}}}});
+	// No bus takes the device port: the control room's channel does.
+	CHECK(run(client, "project.get").at("channels")[0].at("input") == 0);
+
+	// The graph that plays takes the channel's ports, which the recorder's setup reads.
+	run(client, "audio.render", {{"frames", 64}});
+	run(client, "audio.render", {{"frames", 64}});
+	CHECK(run(client, "transport.record").at("recording") == true);
+	run(client, "audio.render", {{"frames", 4800}});
+	REQUIRE(setup.stop().is_object());
+	const std::vector<Json> events = eventsOn(client, setup.track);
+	REQUIRE(events.size() == 1);
+	const std::vector<float> samples = channelOf(pathOf(client, events[0]), 0);
+	const std::vector<float> raw = recorded(client, 0, 0, 4800);
+	REQUIRE(samples.size() == raw.size());
+	for (size_t i = 0; i < samples.size(); ++i)
+		if (samples[i] != raw[i])
+			FAIL("frame " << i << ": " << samples[i] << " != " << raw[i]);
+
+	// Its input gain and phase are the channel's: -6 dB turned around, which the next take records.
+	run(client, "controlRoom.setChannel", {{"type", "external"}, {"number", 1}, {"gain", -6.0}, {"phase", true}});
+	run(client, "history.undo"); // the take, still the one step to take back
+	const Json take = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}});
+	run(client, "channel.set",
+		{{"channel", take.at("channel").at("id")}, {"controlRoomInput", {{"type", "external"}, {"number", 1}}},
+			{"recordEnable", true}});
+	run(client, "transport.record");
+	run(client, "audio.render", {{"frames", 4800}});
+	REQUIRE(setup.stop().is_object());
+	const std::vector<Json> second = eventsOn(client, idOf(take, "track"));
+	REQUIRE(second.size() == 1);
+	const std::vector<float> turned = channelOf(pathOf(client, second[0]), 0);
+	const float gain = static_cast<float>(-std::pow(10.0, -6.0 / 20.0));
+	REQUIRE(turned.size() == raw.size());
+	for (size_t i = 0; i < turned.size(); ++i)
+		if (turned[i] != raw[i] * gain)
+			FAIL("frame " << i << ": " << turned[i] << " != " << raw[i] * gain);
+}
+
+TEST_CASE("a track records the talkback of the control room", "[integration]")
+{
+	Setup setup({{"blockSize", 64}, {"captureSeconds", 1}, {"input", sineInput()}});
+	Client& client = setup.client;
+	run(client, "controlRoom.addChannel", {{"type", "talkback"}, {"ports", {"Input 1"}}});
+	run(client, "channel.set",
+		{{"channel", setup.channel}, {"controlRoomInput", {{"type", "talkback"}, {"number", 1}}}});
+
+	// Neither talk nor a cue channel is needed: the track records the talkback's microphone.
+	run(client, "audio.render", {{"frames", 64}});
+	run(client, "audio.render", {{"frames", 64}});
+	CHECK(run(client, "transport.record").at("recording") == true);
+	run(client, "audio.render", {{"frames", 4800}});
+	REQUIRE(setup.stop().is_object());
+	const std::vector<Json> events = eventsOn(client, setup.track);
+	REQUIRE(events.size() == 1);
+	const std::vector<float> samples = channelOf(pathOf(client, events[0]), 0);
+	const std::vector<float> raw = recorded(client, 0, 0, 4800);
+	REQUIRE(samples.size() == raw.size());
+	for (size_t i = 0; i < samples.size(); ++i)
+		if (samples[i] != raw[i])
+			FAIL("frame " << i << ": " << samples[i] << " != " << raw[i]);
+}
+
+TEST_CASE("a track keeps the control room input its project saves while the channel is gone", "[integration]")
+{
+	Setup setup({{"blockSize", 64}, {"captureSeconds", 1}, {"input", sineInput()}});
+	Client& client = setup.client;
+	// External 1 exists, external 2 does not: the track's input is silent, and keeps the choice.
+	run(client, "controlRoom.addChannel", {{"type", "external"}, {"format", "mono"}, {"ports", {"Input 1"}}});
+	run(client, "channel.set",
+		{{"channel", setup.channel}, {"controlRoomInput", {{"type", "external"}, {"number", 2}}}});
+	const std::string path = (setup.dir.path() / "room.dawproject").u8string();
+	CHECK(run(client, "project.save", {{"path", path}}).is_object());
+	const Json choice = {{"type", "external"}, {"number", 2}};
+	const auto stored = [&client, &choice]
+	{
+		REQUIRE(run(client, "project.get").at("channels").size() == 1);
+		const Json channel = run(client, "project.get").at("channels")[0];
+		CHECK(channel.at("controlRoomInput") == choice);
+		CHECK(channel.at("input") == 0);
+		return channel;
+	};
+	stored();
+
+	// The project file keeps it.
+	run(client, "project.new");
+	run(client, "project.load", {{"path", path}});
+	REQUIRE(stored().at("recordEnable") == true);
+
+	// The channel that comes back is the track's input again.
+	run(client, "controlRoom.addChannel", {{"type", "external"}, {"format", "mono"}, {"ports", {"Input 1"}}});
+	run(client, "audio.render", {{"frames", 64}});
+	run(client, "audio.render", {{"frames", 64}});
+	CHECK(run(client, "transport.record").at("recording") == true);
+	run(client, "audio.render", {{"frames", 4800}});
+	REQUIRE(setup.stop().is_object());
+	REQUIRE(stored().at("id").is_number());
+	const std::vector<Json> events =
+		eventsOn(client, run(client, "project.get").at("tracks")[0].at("id").get<ObjectId>());
+	REQUIRE(events.size() == 1);
+	const std::vector<float> samples = channelOf(pathOf(client, events[0]), 0);
+	const std::vector<float> raw = recorded(client, 0, 0, 4800);
+	REQUIRE(samples.size() == raw.size());
+	for (size_t i = 0; i < samples.size(); ++i)
+		if (samples[i] != raw[i])
+			FAIL("frame " << i << ": " << samples[i] << " != " << raw[i]);
+}
+
 TEST_CASE("an input bus's inserts are recorded with their effect, and their latency is compensated", "[integration]")
 {
 	const bool adjust = GENERATE(true, false);

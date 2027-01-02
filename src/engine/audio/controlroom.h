@@ -36,7 +36,7 @@ namespace gnubase::engine
 	// the audio thread.
 	struct ControlRoomRouting
 	{
-		static constexpr size_t g_externals = 6;
+		static constexpr size_t g_externals = g_maxExternalInputs;
 		static constexpr size_t g_monitors = 4;
 		static constexpr size_t g_sources =
 			1 + g_maxCueMixes + g_externals; // the mix, the cue mixes, the external inputs
@@ -146,6 +146,16 @@ namespace gnubase::engine
 
 		// Command thread: the names of its enabled channels that use the device port.
 		Json users(const std::string& port, bool input) const;
+
+		// Command thread: what a track that records this channel plays instead of an input bus (reference manual
+		// p. 522): the channel's format and the device channel each of its channels reads, from the ports it names;
+		// false when the control room has no such channel, which leaves the track's input silent.
+		bool input(const ControlRoomInput& which, const std::vector<std::string>& deviceInputs, ChannelFormat& format,
+			std::vector<int>& ports) const;
+
+		// Audio thread: the gain such a track's input applies, the channel's input gain and its phase, which
+		// inverts it.
+		float inputControl(const ControlRoomInput& which) const noexcept;
 
 		// Any thread: whether it is enabled, and whether its listen bus taps the listening channels before their
 		// fader and pan (PFL) instead of after them (AFL). PFL only while the control room is enabled: disabled, it
@@ -287,6 +297,10 @@ namespace gnubase::engine
 		ControlRoomSolo m_solo;       // for this session only, as talk
 		bool m_phonesPreview = false; // audio.controlRoomPhonesPreview, as the routing plays it
 		rt::TripleBuffer<Levels> m_levels;
+		// The gains of the inputs that tracks record from, by number: the external inputs, and the talkback in
+		// m_talkbackGain. They reach the audio thread without the graph, as the levels do.
+		std::array<std::atomic<float>, g_maxExternalInputs> m_externalGains{};
+		std::atomic<float> m_talkbackGain{1.0f};
 		std::atomic<bool> m_enabled{false};  // any thread: meters()
 		std::atomic<bool> m_preFader{false}; // any thread: the graph build reads it
 		LevelMeter m_roomMeter;              // audio thread: the control room channel's signal meter

@@ -626,6 +626,31 @@ namespace gnubase::engine
 		}
 	};
 
+	// The most external inputs the control room has (reference manual p. 522).
+	inline constexpr uint8_t g_maxExternalInputs = 6;
+
+	// The control room's channel that an audio track records and monitors instead of an input bus (reference manual
+	// p. 522): one of its external inputs or its talkback, by type and number, so that the device ports belong to the
+	// control room channel and no input bus needs them (docs/features/control-room.md).
+	struct ControlRoomInput
+	{
+		enum class Kind : uint8_t
+		{
+			None,
+			External,
+			Talkback,
+		};
+
+		Kind kind = Kind::None;
+		uint8_t number = 1; // external inputs: 1 to 6; the talkback: 1
+
+		bool operator==(const ControlRoomInput& other) const
+		{
+			return kind == other.kind && (kind == Kind::None || number == other.number);
+		}
+		bool operator!=(const ControlRoomInput& other) const { return !(*this == other); }
+	};
+
 	// The mixer channel of a track. MIDI tracks have a MIDI channel: no audio channels, and their output is an
 	// instrument track's or standalone rack instrument's channel.
 	// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map allocates when moved; only out of memory throws
@@ -646,6 +671,9 @@ namespace gnubase::engine
 		// Mono audio tracks: the one channel of their input bus that they take (reference manual p. 472), counted from
 		// 0, or none: the whole input. singleInputChannel says whether it applies.
 		std::optional<int> inputChannel = std::nullopt;
+		// Audio tracks: the control room's channel whose device ports they record instead of an input bus's, or
+		// none, which is input's (reference manual p. 522).
+		ControlRoomInput controlRoomInput;
 		// MIDI channels: the MIDI volume (CC 7) and pan (CC 10, 64 is the center) sent to the instrument, 0 to 127;
 		// none sends nothing, which leaves the instrument's own.
 		std::optional<int> midiVolume = std::nullopt;
@@ -3604,22 +3632,22 @@ namespace gnubase::engine
 		const bool sameOtherState = a.otherInstrumentState == b.otherInstrumentState ||
 			(a.otherInstrumentState && b.otherInstrumentState && *a.otherInstrumentState == *b.otherInstrumentState);
 		return sameInstrumentState && sameOtherState &&
-			std::tie(a.id, a.track, a.format, a.input, a.output, a.instrument, a.volume, a.pan, a.panner, a.panLeft,
-				a.panRight, a.panBypass, a.inputChannel, a.midiVolume, a.midiPan, a.program, a.bank, a.midiChannel,
-				a.device, a.midiPort, a.modifiers, a.midiInserts, a.midiSends, a.inputTransformer, a.noteExpression,
-				a.instrumentParameters, a.sample, a.settingsB, a.otherParameters, a.pads, a.monitor, a.recordEnable,
-				a.midiInput, a.latencyCompensation, a.delay, a.mute, a.solo, a.soloDefeat, a.listen, a.slots,
-				a.preFaderSlots, a.notes, a.sections, a.sends, a.cueSends, a.cueSendsBypass, a.directRouting,
-				a.instrumentActive, a.instrumentBypass, a.instrumentSideChain, a.instrumentSideChainEnabled,
-				a.stripSideChain, a.instrumentOutput) ==
-			std::tie(b.id, b.track, b.format, b.input, b.output, b.instrument, b.volume, b.pan, b.panner, b.panLeft,
-				b.panRight, b.panBypass, b.inputChannel, b.midiVolume, b.midiPan, b.program, b.bank, b.midiChannel,
-				b.device, b.midiPort, b.modifiers, b.midiInserts, b.midiSends, b.inputTransformer, b.noteExpression,
-				b.instrumentParameters, b.sample, b.settingsB, b.otherParameters, b.pads, b.monitor, b.recordEnable,
-				b.midiInput, b.latencyCompensation, b.delay, b.mute, b.solo, b.soloDefeat, b.listen, b.slots,
-				b.preFaderSlots, b.notes, b.sections, b.sends, b.cueSends, b.cueSendsBypass, b.directRouting,
-				b.instrumentActive, b.instrumentBypass, b.instrumentSideChain, b.instrumentSideChainEnabled,
-				b.stripSideChain, b.instrumentOutput);
+			std::tie(a.id, a.track, a.format, a.input, a.controlRoomInput, a.output, a.instrument, a.volume, a.pan,
+				a.panner, a.panLeft, a.panRight, a.panBypass, a.inputChannel, a.midiVolume, a.midiPan, a.program,
+				a.bank, a.midiChannel, a.device, a.midiPort, a.modifiers, a.midiInserts, a.midiSends,
+				a.inputTransformer, a.noteExpression, a.instrumentParameters, a.sample, a.settingsB, a.otherParameters,
+				a.pads, a.monitor, a.recordEnable, a.midiInput, a.latencyCompensation, a.delay, a.mute, a.solo,
+				a.soloDefeat, a.listen, a.slots, a.preFaderSlots, a.notes, a.sections, a.sends, a.cueSends,
+				a.cueSendsBypass, a.directRouting, a.instrumentActive, a.instrumentBypass, a.instrumentSideChain,
+				a.instrumentSideChainEnabled, a.stripSideChain, a.instrumentOutput) ==
+			std::tie(b.id, b.track, b.format, b.input, b.controlRoomInput, b.output, b.instrument, b.volume, b.pan,
+				b.panner, b.panLeft, b.panRight, b.panBypass, b.inputChannel, b.midiVolume, b.midiPan, b.program,
+				b.bank, b.midiChannel, b.device, b.midiPort, b.modifiers, b.midiInserts, b.midiSends,
+				b.inputTransformer, b.noteExpression, b.instrumentParameters, b.sample, b.settingsB, b.otherParameters,
+				b.pads, b.monitor, b.recordEnable, b.midiInput, b.latencyCompensation, b.delay, b.mute, b.solo,
+				b.soloDefeat, b.listen, b.slots, b.preFaderSlots, b.notes, b.sections, b.sends, b.cueSends,
+				b.cueSendsBypass, b.directRouting, b.instrumentActive, b.instrumentBypass, b.instrumentSideChain,
+				b.instrumentSideChainEnabled, b.stripSideChain, b.instrumentOutput);
 	}
 
 	inline bool operator==(const Slot& a, const Slot& b)

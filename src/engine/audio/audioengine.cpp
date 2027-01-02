@@ -272,6 +272,15 @@ namespace gnubase::engine
 			return result;
 		}
 
+		// The node that plays a track's input from the control room, or -1 (graph::describe).
+		int roomInputNode(const graph::GraphDesc& desc, ObjectId channel)
+		{
+			for (size_t n = 0; n < desc.nodes.size(); ++n)
+				if (desc.nodes[n].kind == graph::NodeKind::ControlRoomInput && desc.nodes[n].object == channel)
+					return static_cast<int>(n);
+			return -1;
+		}
+
 		const processors::BuiltinInfo& generatorInfo(const std::string& id)
 		{
 			const processors::BuiltinInfo* info = processors::findBuiltin(id);
@@ -1465,6 +1474,8 @@ namespace gnubase::engine
 		if (recordsAudio())
 			for (RecordSource held : m_recordSources)
 			{
+				if (held.controlRoom)
+					continue; // the snapshot gives the control room's again, with this graph's node
 				if (std::any_of(sources.begin(), sources.end(),
 						[&held](const RecordSource& previous) { return previous.source == held.source; }))
 					continue; // tracks that share it
@@ -1483,14 +1494,25 @@ namespace gnubase::engine
 		{
 			const RenderChannel& channel = snapshot.channels[i];
 			if (channel.type != TrackType::Audio || !channel.recordEnable ||
-				(channel.input < 0 && channel.inputMix.kind == RenderTarget::Kind::None) ||
+				(channel.input < 0 && channel.inputMix.kind == RenderTarget::Kind::None &&
+					channel.controlRoomInput.kind == ControlRoomInput::Kind::None) ||
 				(channel.input >= 0 && !processedInput(snapshot, channel.input)))
 				continue;
 			RecordSource source;
 			source.channel = channel.id;
 			source.deviceInput = channel.input >= 0;
 			int channels = 0;
-			if (channel.input >= 0 || channel.inputMix.kind == RenderTarget::Kind::Bus)
+			if (channel.controlRoomInput.kind != ControlRoomInput::Kind::None)
+			{
+				// A track's input from the control room records its input node, after the channel's input gain and
+				// phase and before its inserts (reference manual p. 522): the node is the graph's, which the build
+				// looks up once the graph is described.
+				source.controlRoom = true;
+				source.deviceInput = true;
+				source.source = channel.id;              // per track: two tracks on one channel record it twice
+				channels = channelCount(channel.format); // its input node has the track's format
+			}
+			else if (channel.input >= 0 || channel.inputMix.kind == RenderTarget::Kind::Bus)
 			{
 				// Input and output busses are recorded after their sections and faders.
 				source.node = channel.input >= 0 ? channel.input : channel.inputMix.index;
@@ -1804,7 +1826,8 @@ namespace gnubase::engine
 				if (program->recordSources.size() <= slot)
 					program->recordSources.resize(slot + 1);
 				program->recordInputs.set(slot, source.deviceInput);
-				program->recordSources[slot] = {source.node, c};
+				program->recordSources[slot] = {
+					source.controlRoom ? roomInputNode(desc, source.channel) : source.node, c};
 				program->recordLatencies[slot] =
 					m_adjustRecordLatency && source.node >= 0 ? program->graph.pathLatency(source.node) : 0;
 			}
@@ -1954,6 +1977,23 @@ namespace gnubase::engine
 				for (BusLink& link : hardware[b])
 					program->outputs.push_back(std::move(link));
 			}
+		}
+		// A track that records an external input of the control room or its talkback reads that channel's device
+		// ports at its own input node, with the channel's input gain and phase (reference manual p. 522).
+		for (const RenderChannel& channel : snapshot.channels)
+		{
+			if (channel.controlRoomInput.kind == ControlRoomInput::Kind::None)
+				continue;
+			const int node = roomInputNode(desc, channel.id);
+			if (node < 0)
+				continue;
+			RoomInput link;
+			link.node = node;
+			link.channel = channel.controlRoomInput;
+			ChannelFormat roomFormat = ChannelFormat::None;
+			m_controlRoom.input(channel.controlRoomInput, m_inputPorts, roomFormat, link.ports);
+			link.gain = m_controlRoom.inputControl(channel.controlRoomInput);
+			program->roomInputs.push_back(std::move(link));
 		}
 		for (size_t n = 0; n < desc.nodes.size(); ++n)
 			if (desc.nodes[n].kind == graph::NodeKind::ListenBus)
@@ -3999,11 +4039,12 @@ namespace gnubase::engine
 				? channel.output.kind == RenderTarget::Kind::Bus
 				: channel.outputs.size() == 1 && channel.outputs.front().kind == RenderTarget::Kind::Bus &&
 					channel.outputs.front().index == channel.output.index;
+			const bool roomInput = channel.controlRoomInput.kind != ControlRoomInput::Kind::None;
 			for (int inputBus = channel.input; inputBus >= 0;
 				inputBus = snapshot.busses[static_cast<size_t>(inputBus)].parent)
 				if (!snapshot.busses[static_cast<size_t>(inputBus)].slots.empty())
 					return false; // an input bus with inserts is monitored through the graph
-			return channel.type == TrackType::Audio && channel.input >= 0 &&
+			return channel.type == TrackType::Audio && (channel.input >= 0 || roomInput) &&
 				channel.output.kind == RenderTarget::Kind::Bus && mainOnly && !switchesDirectRoutes(channel) &&
 				std::none_of(channel.automation.begin(), channel.automation.end(),
 					[](const RenderAutomationLane& lane) { return lane.target.type == AutomationTargetType::Mute; });
@@ -4041,9 +4082,10 @@ namespace gnubase::engine
 			if (!monitoredDirectly(channel, snapshot))
 				continue;
 			const int node = sourceNode(channel.id);
-			desc.audio.erase(std::remove_if(desc.audio.begin(), desc.audio.end(),
-								 [&channel, node](const graph::Connection& connection)
-								 { return connection.from == channel.input && connection.to == node; }),
+			const int from = channel.input >= 0 ? channel.input : roomInputNode(desc, channel.id);
+			desc.audio.erase(
+				std::remove_if(desc.audio.begin(), desc.audio.end(), [from, node](const graph::Connection& connection)
+					{ return connection.from == from && connection.to == node; }),
 				desc.audio.end());
 		}
 		routeDirectly(snapshot, ports);
@@ -4060,9 +4102,18 @@ namespace gnubase::engine
 			if (!monitoredDirectly(channel, snapshot) || channel.silent ||
 				!monitoring.active(m_transport.playing(), m_transport.recording()))
 				continue;
-			std::vector<int> inputs = ports[static_cast<size_t>(channel.input)];
-			if (channel.busChannel >= 0) // a mono track that takes one channel of the bus
-				inputs = {inputs.at(static_cast<size_t>(channel.busChannel))};
+			std::vector<int> inputs;
+			if (channel.input >= 0)
+			{
+				inputs = ports[static_cast<size_t>(channel.input)];
+				if (channel.busChannel >= 0) // a mono track that takes one channel of the bus
+					inputs = {inputs.at(static_cast<size_t>(channel.busChannel))};
+			}
+			else
+			{
+				ChannelFormat format = ChannelFormat::None;
+				m_controlRoom.input(channel.controlRoomInput, m_inputPorts, format, inputs);
+			}
 			const std::vector<int>& outputs = ports[static_cast<size_t>(channel.output.index)];
 			const bool panned = inputs.size() == 1 && outputs.size() > 1;
 			for (size_t c = 0; c < inputs.size() && !outputs.empty(); ++c)
@@ -4302,6 +4353,39 @@ namespace gnubase::engine
 					std::memcpy(bus[c], block.inputs[port], bytes);
 				else
 					std::memset(bus[c], 0, bytes);
+			}
+		}
+		// The tracks' inputs from the control room, through the channel's input gain and phase, which glide over
+		// the block as the control room's own gains do: the take and the monitoring hear them (p. 522).
+		for (const RoomInput& link : program.roomInputs)
+		{
+			float* const* node = program.graph.audio(link.node);
+			const int channels = program.graph.outputChannels(link.node);
+			const float to = m_controlRoom.inputControl(link.channel);
+			const float from = link.gain;
+			link.gain = to;
+			for (int c = 0; c < channels; ++c)
+			{
+				const int port =
+					link.ports.empty() ? -1 : link.ports[std::min(static_cast<size_t>(c), link.ports.size() - 1)];
+				if (port < 0 || port >= format.inputChannels)
+				{
+					std::memset(node[c], 0, bytes);
+					continue;
+				}
+				if (from == 1.0f && to == 1.0f)
+				{
+					std::memcpy(node[c], block.inputs[port], bytes);
+					continue;
+				}
+				const float step = block.frames != 0 ? (to - from) / static_cast<float>(block.frames) : 0.0f;
+				float gain = from;
+				const float* const in = block.inputs[port];
+				for (uint32_t i = 0; i < block.frames; ++i)
+				{
+					node[c][i] = in[i] * gain;
+					gain += step;
+				}
 			}
 		}
 		m_playback.beginBlock(renew);

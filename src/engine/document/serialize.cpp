@@ -1122,6 +1122,21 @@ namespace gnubase::engine
 			{"routes", std::move(routes)}};
 	}
 
+	// A control room input as a project file holds it (reference manual p. 522): its type and number, or null.
+	Json controlRoomInputToJson(const ControlRoomInput& input)
+	{
+		switch (input.kind)
+		{
+		case ControlRoomInput::Kind::External:
+			return {{"type", "external"}, {"number", input.number}};
+		case ControlRoomInput::Kind::Talkback:
+			return {{"type", "talkback"}, {"number", 1}};
+		case ControlRoomInput::Kind::None:
+			break;
+		}
+		return nullptr;
+	}
+
 	Json toJson(const Channel& channel)
 	{
 		const auto list = [](const std::map<uint32_t, double>& values)
@@ -1135,10 +1150,10 @@ namespace gnubase::engine
 		Json json = {{"id", channel.id}, {"track", channel.track}, {"format", formatName(channel.format)},
 			{"channels", channelCount(channel.format)}, {"input", channel.input},
 			{"inputChannel", channel.inputChannel ? Json(*channel.inputChannel) : Json(nullptr)},
-			{"output", channel.output}, {"instrument", channel.instrument},
-			{"instrumentActive", channel.instrumentActive}, {"instrumentBypass", channel.instrumentBypass},
-			{"instrumentParameters", std::move(parameters)}, {"sample", channel.sample},
-			{"settingsB", channel.settingsB},
+			{"controlRoomInput", controlRoomInputToJson(channel.controlRoomInput)}, {"output", channel.output},
+			{"instrument", channel.instrument}, {"instrumentActive", channel.instrumentActive},
+			{"instrumentBypass", channel.instrumentBypass}, {"instrumentParameters", std::move(parameters)},
+			{"sample", channel.sample}, {"settingsB", channel.settingsB},
 			{"otherParameters", channel.otherParameters ? list(*channel.otherParameters) : Json(nullptr)},
 			{"volume", channel.volume}, {"pan", channel.pan},
 			{"panner", channel.panner == StereoPanner::Combined ? "combined" : "balance"}, {"panLeft", channel.panLeft},
@@ -2398,6 +2413,25 @@ namespace gnubase::engine
 		}
 
 		// A bus's or channel's format; files from before formats have only a channel count.
+		// A control room input that a project file gives: none for null, and for a type or a number that this build
+		// doesn't have, which leaves the track without an input from the control room.
+		ControlRoomInput controlRoomInputFromJson(const Json& json)
+		{
+			ControlRoomInput input;
+			if (!json.is_object())
+				return input;
+			const std::string type = json.value("type", std::string());
+			const int number = json.value("number", 0);
+			if (type == "external" && number >= 1 && number <= static_cast<int>(g_maxExternalInputs))
+			{
+				input.kind = ControlRoomInput::Kind::External;
+				input.number = static_cast<uint8_t>(number);
+			}
+			else if (type == "talkback" && number == 1)
+				input.kind = ControlRoomInput::Kind::Talkback;
+			return input;
+		}
+
 		ChannelFormat formatFromJson(const Json& json)
 		{
 			if (json.contains("format"))
@@ -4493,6 +4527,8 @@ namespace gnubase::engine
 			if (const Json single = item.value("inputChannel", Json()); single.is_number_integer())
 				channel.inputChannel = single.get<int>();
 			channel.inputChannel = singleInputChannel(project, channel);
+			// Files from before a track recorded a control room input have none.
+			channel.controlRoomInput = controlRoomInputFromJson(item.value("controlRoomInput", Json()));
 			// Files from before the combined panner and pan bypass have the defaults.
 			channel.panner =
 				item.value("panner", "balance") == "combined" ? StereoPanner::Combined : StereoPanner::Balance;

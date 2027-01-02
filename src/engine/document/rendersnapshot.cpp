@@ -2667,6 +2667,7 @@ namespace gnubase::engine
 		for (RenderChannel& render : snapshot->channels)
 		{
 			const Channel& channel = project.channels.at(render.id);
+			render.controlRoomInput = channel.controlRoomInput;
 			if (const auto input = busIndex.find(channel.input); input != busIndex.end())
 			{
 				// An input bus brings its audio from the device; an output bus's reaches the track's input in the

@@ -6,8 +6,9 @@ transport's record state and the record mode setting.
 
 - **What records.** An audio track records while the transport records (`transport.record`, the transport bar's and the
   Transport menu's Record) if its record enable button is on (`channel.set` with `recordEnable`), the track is enabled
-  and it has an input that plays: an input bus, or an output bus, group or effect channel, whose audio it records to
-  record a downmix ([routing.md](routing.md)). It records what its input plays, not its channel, so monitoring, the
+  and it has an input that plays: an input bus, an external input or the talkback of the control room
+  ([control-room.md](control-room.md)), or an output bus, group or effect channel, whose audio it records to record a
+  downmix ([routing.md](routing.md)). It records what its input plays, not its channel, so monitoring, the
   fader and plugins never change what is recorded. Each channel of the track's file records the channel of what its
   input plays with the same number, the source's after its fader, or a mono track the one channel of its input bus that
   it takes (`inputChannel`, #2912); input-bus Pre/EQ/Strip settings and its inserts are printed into the file (#636,

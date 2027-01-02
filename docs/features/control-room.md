@@ -16,6 +16,15 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
   (pp. 529–530). They are addressed by type and number; removing one moves the later ones up, with what plays them. A
   port belongs to one channel: setting it takes it from the others, except that monitors can share theirs (p. 521),
   unless the user setting `audio.controlRoomExclusiveMonitorPorts` is on, which makes monitor ports exclusive too.
+- **A track's input from the control room** (p. 522, `channel.set`'s `controlRoomInput`). An audio track records and
+  monitors one of the external inputs or the talkback instead of an input bus when `controlRoomInput` names it: an
+  object with the `type`, `external` or `talkback`, and the `number`, 1 to 6 for an external input and 1 for the
+  talkback, or null for none, which leaves `input`'s. Setting an input clears it, and it clears the input. The track's
+  input node reads that channel's device ports, so no bus needs them (p. 522), and the channel's `gain` and `phase`
+  apply to what it plays before the take: the take is the signal after them and before any insert, so no plug-in
+  delays it. A change of them glides over a block without a new graph. Recording, monitoring and direct monitoring go
+  the ways an input bus's do. The project saves the type and the number. A computer without the channel, or with the
+  control room's channel gone, plays silence and keeps the choice, which plays again when the channel comes back.
 - **What they play** (`controlRoom.set` for the control room channel, `controlRoom.setChannel` for the phones and, with
   the type `cue` and the slot as its number, the cue channels, pp. 524–528). Each has `on`, a `level` and a `source`:
   `mix` (the main mix), `cue1` to `cue8` or `external1` to `external6`. A cue channel plays its own cue mix by default.
@@ -289,12 +298,11 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
 
 ## Not yet
 
-Of the control room (#191): inserts of its channels and the presets that save them (pp. 528–530), and recording an
-external input or the talkback as a track's input (p. 522). The panel leaves to the Control Room window the downmix
-presets' Add and Remove with the preset's output configuration and levels, the cue mix context menu, Auto Disable
-Talkback (pp. 522, 528), the Input Gain and Phase of the monitors and the phones (pp. 521, 529–530), and the Talk
-button's momentary mode, which a held click gives in the window. A cue send's On, pre/post switch and pan have no
-lanes: the reference automates the cue send's level (p. 888).
+Of the control room (#191): inserts of its channels and the presets that save them (pp. 528–530). The panel leaves
+to the Control Room window the downmix presets' Add and Remove with the preset's output configuration and levels,
+the cue mix context menu, Auto Disable Talkback (pp. 522, 528), the Input Gain and Phase of the monitors and the
+phones (pp. 521, 529–530), and the Talk button's momentary mode, which a held click gives in the window. A cue
+send's On, pre/post switch and pan have no lanes: the reference automates the cue send's level (p. 888).
 A modulator cannot move a cue send's level: `modulator.set` takes the fader's, pan's, sends', channel strip's,
 instrument's and plugins' parameters, and a cue send's level lane is none of them.
 
@@ -352,6 +360,10 @@ instrument's and plugins' parameters, and a cue send's level lane is none of the
   `tests/mixerwindow_tests.cpp` has a mixer window's right zone showing it, opened by the toolbar's Show/Hide Right
   Zone, and its switches setting the control room.
   `tests/localizeddialogs_ui_tests.cpp` audits the window and the panel in pseudo mode.
+- `tests/recording_tests.cpp`: a track recording an external input of the control room, whose take is the device
+  input after the channel's input gain and phase and before its inserts; the talkback as a track's input, which
+  needs neither talk nor a cue channel; and a project that saves the choice, a channel that is not there leaving the
+  input silent while the choice stays, and the channel coming back playing it again.
 - `tests/cuemixes_tests.cpp`: eight cue mixes render on their own hardware outputs while the main mix stays the track
   alone; a cue send's level lane plays through its send while the main mix stays the track alone, and its static level
   plays again while the lane doesn't read; a cue send level set during a write pass lands in its lane, at the position

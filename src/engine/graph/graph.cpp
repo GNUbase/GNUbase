@@ -65,6 +65,8 @@ namespace gnubase::engine::graph
 			return "clickBus";
 		case NodeKind::ClipPlayer:
 			return "clipPlayer";
+		case NodeKind::ControlRoomInput:
+			return "controlRoomInput";
 		}
 		return "unknown";
 	}
@@ -279,6 +281,17 @@ namespace gnubase::engine::graph
 					single.at(static_cast<size_t>(channel.busChannel)) = 0;
 					graph.channelMaps.push_back({channel.input, entry[i], std::move(single)});
 				}
+			}
+			// A track that records an external input of the control room or its talkback reads that channel's device
+			// ports, which no bus needs then (reference manual p. 522): a node of its own, which the engine fills from
+			// the device and which reaches the track's first node as an input bus's does. Without the channel the
+			// node has no ports and stays silent.
+			if (channel.controlRoomInput.kind != ControlRoomInput::Kind::None)
+			{
+				const int input = static_cast<int>(graph.nodes.size());
+				graph.nodes.push_back({NodeKind::ControlRoomInput, channel.id, channel.format, nullptr});
+				graph.nodes.back().deviceInput = true;
+				graph.audio.push_back({input, entry[i], -1, true});
 			}
 			// The player and the internal feed or a modulator's side-chain input must reach the strip at the same
 			// time. Keep the clips on a separate input so the strip can still apply the monitor gain to the internal

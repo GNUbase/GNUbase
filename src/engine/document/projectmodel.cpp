@@ -2045,6 +2045,32 @@ namespace gnubase::engine
 			requireInstrumentPlugin(manager, hosts, id);
 		}
 
+		// The control room input that a channel.set or track.add parameter gives (reference manual p. 522): an object
+		// with its type, "external" or "talkback", and its number, 1 to 6 for an external input, or null for none.
+		ControlRoomInput controlRoomInputFromParameters(const Json& parameter)
+		{
+			ControlRoomInput input;
+			if (parameter.is_null())
+				return input;
+			require(parameter.is_object(), "controlRoomInput must be null or an object with a type and a number");
+			const std::string type = parameter.value("type", std::string());
+			const int number = parameter.value("number", 0);
+			if (type == "talkback")
+			{
+				require(number == 1, "the control room has one talkback, number 1");
+				input.kind = ControlRoomInput::Kind::Talkback;
+			}
+			else
+			{
+				require(type == "external", "controlRoomInput type must be external or talkback");
+				require(number >= 1 && number <= static_cast<int>(g_maxExternalInputs),
+					"the control room has external inputs 1 to " + std::to_string(g_maxExternalInputs));
+				input.kind = ControlRoomInput::Kind::External;
+				input.number = static_cast<uint8_t>(number);
+			}
+			return input;
+		}
+
 		// The input, output and instrument in the parameters, if any, for channel.set and track.add.
 		void route(const Project& project, const Channel& channel, Channel& changed, const Json& parameters)
 		{
@@ -2058,6 +2084,22 @@ namespace gnubase::engine
 				require(changed.input == 0 || isInputSource(project, changed.input),
 					"input must be an input bus, an output bus, a group or an effect channel");
 				changed.inputChannel.reset(); // the whole input, unless the command says a channel of it
+				if (changed.input != 0)
+					changed.controlRoomInput = {};
+			}
+			if (const auto room = parameters.find("controlRoomInput"); room != parameters.end())
+			{
+				// An audio track records an external input of the control room or its talkback instead of an input
+				// bus, whose device ports then need no bus (reference manual p. 522). The channel may be gone: the
+				// track's input is silent then, and keeps the choice for the channel that comes back.
+				changed.controlRoomInput = controlRoomInputFromParameters(*room);
+				require(type == TrackType::Audio || changed.controlRoomInput.kind == ControlRoomInput::Kind::None,
+					"only audio tracks have an input");
+				if (changed.controlRoomInput.kind != ControlRoomInput::Kind::None)
+				{
+					changed.input = 0;
+					changed.inputChannel.reset();
+				}
 			}
 			if (const auto single = parameters.find("inputChannel"); single != parameters.end())
 			{
@@ -9320,6 +9362,10 @@ namespace gnubase::engine
 		const Json directions = enumSchema({"input", "output"});
 		const Json portNames = arraySchema(stringSchema);
 		const Json inputChannelSchema = {{"type", {"integer", "null"}}, {"minimum", 0}, {"maximum", 7}};
+		// A track's input from the control room (reference manual p. 522): an external input or the talkback,
+		// by its type and number, or null for none.
+		const Json controlRoomInputSchema = {{"type", {"object", "null"}},
+			{"properties", {{"type", enumSchema({"external", "talkback"})}, {"number", integerSchema}}}};
 		const Json presetName =
 			objectSchema({{"direction", directions}, {"name", stringSchema}}, {"direction", "name"});
 		add(engine,
@@ -9666,14 +9712,15 @@ namespace gnubase::engine
 				"A VCA track's channel is a VCA fader (reference manual p. 153): no audio, input or output, a fader "
 				"that controls a link group (linkGroup.add). eventType is a MIDI or instrument track's Event Type "
 				"(see track.set).",
-				objectSchema({{"type", trackTypes}, {"name", stringSchema}, {"color", color}, {"parent", idSchema},
-								 {"index", integerSchema}, {"format", formats}, {"channels", integerSchema},
-								 {"timeBase", timeBases}, {"groupChannel", booleanSchema}, {"input", idSchema},
-								 {"inputChannel", inputChannelSchema}, {"output", idSchema},
-								 {"outputSideChainInput", integerSchema}, {"instrument", stringSchema},
-								 {"timeFormat", timeFormats}, {"timeOffset", positionSchema},
-								 {"timeOffsetOn", booleanSchema}, {"tracks", arraySchema(idSchema)},
-								 {"send", integerSchema}, {"projectFolder", booleanSchema}, {"eventType", eventTypes}},
+				objectSchema(
+					{{"type", trackTypes}, {"name", stringSchema}, {"color", color}, {"parent", idSchema},
+						{"index", integerSchema}, {"format", formats}, {"channels", integerSchema},
+						{"timeBase", timeBases}, {"groupChannel", booleanSchema}, {"input", idSchema},
+						{"inputChannel", inputChannelSchema}, {"controlRoomInput", controlRoomInputSchema},
+						{"output", idSchema}, {"outputSideChainInput", integerSchema}, {"instrument", stringSchema},
+						{"timeFormat", timeFormats}, {"timeOffset", positionSchema}, {"timeOffsetOn", booleanSchema},
+						{"tracks", arraySchema(idSchema)}, {"send", integerSchema}, {"projectFolder", booleanSchema},
+						{"eventType", eventTypes}},
 					{"type"}),
 				{{"type", "object"},
 					{"properties", {{"track", {{"type", "object"}}}, {"channel", {{"type", {"object", "null"}}}}}},
@@ -9890,7 +9937,11 @@ namespace gnubase::engine
 				"(the one channel of its input bus that a mono audio track records and monitors, counted from 0 in the "
 				"bus's speakers, or null for the whole bus: the track then monitors the bus's downmix and records its "
 				"first "
-				"channel; an input without an inputChannel takes the whole bus) or output "
+				"channel; an input without an inputChannel takes the whole bus), controlRoomInput (an audio track's "
+				"input from the control room instead of an input bus, which takes the channel's device ports: an "
+				"object with type, external or talkback, and number, 1 to 6 for an external input, or null for none; "
+				"the channel need not exist, and the input is silent and keeps the choice until it does, reference "
+				"manual p. 522) or output "
 				"(an output bus or a group channel; for MIDI tracks an instrument channel). 0 disconnects. Audio "
 				"converts "
 				"between formats where a channel feeds a destination of another one: speakers both formats have "
@@ -10169,8 +10220,8 @@ namespace gnubase::engine
 				"preset's sound (instrument.setDefaultPreset), in the same undo step.",
 				objectSchema(
 					{{"channel", idSchema}, {"format", formats}, {"channels", integerSchema}, {"input", idSchema},
-						{"inputChannel", inputChannelSchema}, {"output", idSchema},
-						{"outputSideChainInput", integerSchema}, {"instrument", stringSchema},
+						{"inputChannel", inputChannelSchema}, {"controlRoomInput", controlRoomInputSchema},
+						{"output", idSchema}, {"outputSideChainInput", integerSchema}, {"instrument", stringSchema},
 						{"panner", enumSchema({"balance", "combined"})}, {"panLeft", numberSchema},
 						{"panRight", numberSchema}, {"panBypass", booleanSchema},
 						{"midiVolume", {{"type", {"integer", "null"}}}}, {"midiPan", {{"type", {"integer", "null"}}}},

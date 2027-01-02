@@ -56,6 +56,9 @@ namespace gnubase::engine::graph
 		BusFader,    // the equalizer, dynamics and fader of an output bus with post-fader slots, before those
 		ClickBus,    // the metronome's click, lined up with the device's output busses; the control room reads it
 		ClipPlayer,  // an audio track's playlist, on an input of its own when a feed or side-chain makes it wait
+		// An audio track's input from the control room: the device ports of an external input or of the talkback,
+		// with the channel's input gain and phase, written into the node's buffer before processing (p. 522).
+		ControlRoomInput,
 	};
 
 	const char* toString(NodeKind kind);
