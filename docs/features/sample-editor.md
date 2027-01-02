@@ -29,6 +29,7 @@ regions that aren't sections of the clip's media file. Each command is one undo 
 | `clip.addRegion` | A region from `start` to `end`, named `name` or Region and a number no other region of the clip has | pp. 620, 624-625 |
 | `clip.setRegion` | Renames it or moves its start or end | p. 625 |
 | `clip.removeRegion` | Removes it | p. 626 |
+| `event.setToRegion` | An event of the clip plays the region: its start and length, from the event's position ([comping.md](comping.md)) | p. 226 |
 
 Snap to zero crossing reads the file on the command thread with `zeroCrossingFrame` (`snap.h`), which `event.split` and
 `event.resize` use too ([snap.md](snap.md)). The snap point is the event's (`event.setSnapPoint`, snap.md).

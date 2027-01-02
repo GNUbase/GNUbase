@@ -44,6 +44,7 @@ add_library(gnubase-ui STATIC
 	colormenu.cpp
 	colormenu.h
 	colorwidgets.cpp
+	comptool.cpp
 	controlroompanel.cpp
 	controlroompanel.h
 	controllerlanes.cpp
