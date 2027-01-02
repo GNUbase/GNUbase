@@ -516,9 +516,9 @@ TEST_CASE("the OSC server listens on the port the head tracking setting gives", 
 	run(client, "headTracking.set", {{"port", held}});
 	waitFor(client, [&](const Json& state) { return state.at("port") == held && state.at("listening") == false; });
 	closeSocket(socket);
-	// The port is free again, and the device is asked for it once more.
-	run(client, "headTracking.set", {{"port", second}});
-	waitFor(client, [&](const Json& state) { return state.at("listening") == true; });
+	// The port is free again, and the device is asked for it once more: the server listens on that port now.
+	CHECK(run(client, "headTracking.set", {{"port", held}}).at("port") == held);
+	waitFor(client, [&](const Json& state) { return state.at("port") == held && state.at("listening") == true; });
 }
 
 TEST_CASE("the OSC server announces the orientation it receives", "[integration]")

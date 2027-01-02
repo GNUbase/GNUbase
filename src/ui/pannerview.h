@@ -112,7 +112,7 @@ namespace gnubase::ui
 		void radius(double share, int gesture = 0);
 
 		// The distance that the Field Size puts the source at, shown below the listener's head while the mouse is on
-		// the Field Size knob (p. 857); an empty text hides it again.
+		// the Field Size knob or drags it, in an Ambisonics destination only (p. 857); an empty text hides it again.
 		void setDistance(const std::string& text);
 
 	protected:
@@ -212,7 +212,7 @@ namespace gnubase::ui
 		void clickSpeaker(Rml::Element& button, const Rml::Event& event);
 		void toggleObjectZone(const std::string& zone);
 		void setRestriction(const std::string& restriction);
-		void showDistance(bool shown); // the views show the Field Size's distance while the mouse is on its knob
+		void showDistance(); // the views show the Field Size's distance while the mouse is on its knob, or drags it
 
 		EngineBinding& m_binding;
 		const StringTable& m_strings;
@@ -229,7 +229,9 @@ namespace gnubase::ui
 		bool m_channelSurround = false; // the channel has the surround panner itself, for its linked sends
 		bool m_objectMode = false;
 		bool m_stale = true;
-		bool m_distanceShown = false; // the mouse is on the Field Size knob, so the views show the distance
+		bool m_distanceShown = false; // the views show the Field Size's distance
+		bool m_overFieldSize = false; // the mouse is on the Field Size knob
+		bool m_fieldSizeHeld = false; // the Field Size knob is being dragged, which the mouse leaves at once
 		std::string m_distanceText;   // how far the Field Size plays the source, with its unit
 		uint64_t m_loads = 0;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);

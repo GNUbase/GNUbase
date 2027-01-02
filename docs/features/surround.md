@@ -209,10 +209,14 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   they play on its wall, and a mark for each side that plays elsewhere. The panner window's Orbit Center puts the
   source at the angle its knob shows around the room's center and, for a stereo source, turns its sides with it;
   Counter Shot turns it by 180 degrees, and Radius sets its distance from the center. At the room's center a view
-  shows the listener's head, as big as the Field Size makes the field (p. 857): a tenth of the room across at 0 % and
-  nearly a third at 100 %, so that a smaller field shows a smaller head, whose sources play farther away. While the
-  mouse is on the Field Size knob, both views show that distance below the head in metres, following the knob as it
-  moves, and the room alone again once the mouse leaves it.
+  shows the listener's head in an Ambisonics destination, as big as the Field Size makes the field (p. 857): a tenth of
+  the room across at 0 % and nearly a third at 100 %, so that a smaller field shows a smaller head, whose sources play
+  farther away. A speaker destination has no head: Field Size does nothing there and its knob is disabled, so a circle
+  in the room's middle would show a distance nothing plays at, and the mixers', the channel settings window's, the
+  inspector's and the sends' miniatures show none either. While the mouse is on the Field Size knob, both views show
+  that distance below the head in metres, following the knob as it moves, and while the knob is dragged, whose drag
+  takes the mouse off it at once, so that the text can be read; the room alone shows again once the mouse leaves the
+  knob with the button up. The head keeps its share of the room in `overview` mode, where the room is drawn smaller.
 - **Miniature views** (p. 820). At the top of a `.surround` strip's fader section in the mixers and the channel settings
   window (`panner.mixer-panner-view`), and in the inspector's Surround Pan section (`panner.inspector-panner`, the
   `section="surround"` section, available where the channel has the surround panner). The mixers' and the channel
@@ -336,8 +340,9 @@ settings (the manual does not exclude it).
   disabled from the channel and the destination and following the output, and the extended display hiding Bottom-Top Pan
   and Height Divergence; the Object Mode panel's speaker zones, Speaker Snap and Object Size for an ADM object's source
   track, its zone squares, the last active zone staying on and the panel leaving Object Mode when the object is removed;
-  the listener's head that both views shrink with the Field Size and the distance they show while the mouse is on the
-  Field Size knob; a send's and a cue send's miniature, there only with a surround destination, a drag in it that
+  the listener's head that both views shrink with the Field Size, show below it in an Ambisonics destination only and
+  keep its share of the room in overview mode, and the distance they show while the mouse is on the Field Size knob or
+  drags it; a send's and a cue send's miniature, there only with a surround destination, a drag in it that
   changes the send alone in one undo step, a miniature removed during a middle-button drag, and the window for the send:
   its name, its own speaker buttons and settings, Reset, no Bypass, following the channel and its automation unchanged
   while linked, and empty once the destination is stereo or the cue mix is gone.

@@ -38,8 +38,9 @@ panner .panner-handle.hidden, panner .panner-side.hidden, panner .panner-effecti
 }
 
 /* The listener's head at the room's centre, its size the Field Size's (reference manual p. 857): a smaller field shows
-   a smaller head, and the sources play farther away. Under it, the distance appears while the mouse is on the Field
-   Size knob. */
+   a smaller head, and the sources play farther away. Only an Ambisonics destination has one, as only it plays at a
+   distance from the listener. Under it, the distance appears while the mouse is on the Field Size knob or drags it; its
+   top edge, a little below the head's bottom edge (ui/pannerview.cpp places it there), keeps the letters off the head. */
 panner .panner-head
 {
 	position: absolute;
@@ -49,10 +50,15 @@ panner .panner-head
 	pointer-events: none;
 }
 
+panner .panner-head.hidden
+{
+	display: none;
+}
+
 panner .panner-distance
 {
 	position: absolute;
-	transform: translate(-50%, -50%);
+	transform: translate(-50%, 0);
 	pointer-events: none;
 	white-space: nowrap;
 }

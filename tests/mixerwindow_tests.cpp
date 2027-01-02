@@ -2383,6 +2383,87 @@ TEST_CASE("the panner window's knobs, Reset and Bypass change the panner's setti
 	REQUIRE(app.waitUntil([&] { return channelJson(app, channel).at("panBypass") == true; }));
 }
 
+TEST_CASE("the panner's head and the Field Size's distance are for an Ambisonics destination only", "[ui]")
+{
+	test::UiApp app({1200, 900});
+	app.appUi().showProject();
+	const Json added = app.call("track.add", {{"type", "audio"}, {"name", "Voice"}, {"format", "stereo"}});
+	const uint64_t channel = added.at("channel").at("id").get<uint64_t>();
+	const uint64_t room = app.call("bus.add", {{"direction", "output"}, {"name", "Room"}, {"format", "5.1"}})
+							  .at("bus")
+							  .at("id")
+							  .get<uint64_t>();
+	app.call("channel.set", {{"channel", channel}, {"output", room}});
+	REQUIRE(app.appUi().openPanner(channel) != nullptr);
+	const Window pannerWindow = app.shell().windows().back()->id();
+	const auto head = [&](const std::string& view) { return element(app, pannerWindow, view + " .panner-head"); };
+	const auto distance = [&](const std::string& view)
+	{ return element(app, pannerWindow, view + " .panner-distance"); };
+	REQUIRE(app.waitUntil([&] { return elements(app, pannerWindow, "#panner-top .panner-speaker").size() == 6; }));
+
+	// A speaker destination has no listener's head: Field Size does nothing there and its knob is disabled, so the
+	// circle in the room's middle and the distance it would name are a distance nothing plays at (p. 857). Both views
+	// have the elements, and neither shows them.
+	REQUIRE(app.waitUntil([&]
+		{ return !head("#panner-top").at("visible").get<bool>() && !head("#panner-rear").at("visible").get<bool>(); }));
+	CHECK(elements(app, pannerWindow, ".panner-head").size() == 2);
+	app.ui().move(pannerWindow, {"#panner-fieldSize", 0, std::nullopt});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(!distance("#panner-top").at("visible").get<bool>());
+	CHECK(!distance("#panner-rear").at("visible").get<bool>());
+
+	// The channel plays into an Ambisonics bus, which is where a field and its head mean something: both views show
+	// the head, and the distance the Field Size sets, the mouse still being on its knob.
+	const uint64_t field = app.call("bus.add", {{"direction", "output"}, {"name", "Field"}, {"format", "3OA"}})
+							   .at("bus")
+							   .at("id")
+							   .get<uint64_t>();
+	app.call("channel.set", {{"channel", channel}, {"output", field}});
+	REQUIRE(app.waitUntil([&]
+		{ return head("#panner-top").at("visible").get<bool>() && head("#panner-rear").at("visible").get<bool>(); }));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return distance("#panner-top").at("visible").get<bool>() &&
+				distance("#panner-rear").at("visible").get<bool>();
+		}));
+	CHECK(distance("#panner-top").at("text") == "10.0 m");
+
+	// A source that sticks out of the room makes overview mode draw the room smaller, and the head keeps its share of
+	// it: a third of the room across at 100 %, as much smaller as the room is.
+	app.call("channel.set", {{"channel", channel}, {"pan", 0.5}, {"surround", {{"width", 100.0}, {"rotation", 0.0}}}});
+	const auto headAcross = [&] { return head("#panner-top").at("box").at("width").get<int>(); };
+	// The room's outline is a Curve, its points across the view from 0 to 1.
+	const auto roomAcross = [&]
+	{
+		auto* outline = dynamic_cast<ui::Curve*>(findElement(app, pannerWindow, "#panner-top curve.panner-room"));
+		REQUIRE(outline != nullptr);
+		double left = 1.0;
+		double right = 0.0;
+		for (const ui::CurvePoint& point : outline->points())
+		{
+			left = std::min(left, point.position);
+			right = std::max(right, point.position);
+		}
+		return right - left;
+	};
+	const auto headShare = [&]
+	{
+		const int view = element(app, pannerWindow, "#panner-top").at("box").at("width").get<int>();
+		REQUIRE(roomAcross() > 0.0);
+		return headAcross() / (roomAcross() * view);
+	};
+	const double share = headShare();
+	const int widest = headAcross();
+	click(app, pannerWindow, "[control=overview]");
+	REQUIRE(
+		app.waitUntil([&] { return element(app, pannerWindow, "#panner-top").at("attributes").contains("overview"); }));
+	REQUIRE(app.waitUntil([&] { return headAcross() < widest; }));
+	CHECK(headShare() == Approx(share).margin(0.01));
+	click(app, pannerWindow, "[control=overview]");
+	REQUIRE(app.waitUntil([&] { return headAcross() == widest; }));
+}
+
 TEST_CASE("the panner's views shrink the head symbol with the Field Size and show its distance", "[ui]")
 {
 	test::UiApp app({1200, 900});
@@ -2441,8 +2522,20 @@ TEST_CASE("the panner's views shrink the head symbol with the Field Size and sho
 	CHECK(element(app, pannerWindow, "#panner-top .panner-head").at("box").at("x").get<int>() ==
 		middle.at("x").get<int>());
 	REQUIRE(app.waitUntil([&] { return distance("#panner-rear").at("text") == "10.0 m"; }));
-	// Off the knob, the views show the room alone again.
+	// The text sits below the head, its top edge below the head's bottom edge, so that none of its letters lies on the
+	// head. The boxes leave the stylesheets' transforms out, so the head's starts where its center is.
+	const Json headBox = element(app, pannerWindow, "#panner-top .panner-head").at("box");
+	const double headBottom = headBox.at("y").get<double>() + (headBox.at("height").get<double>() / 2.0);
+	const Json distanceBox = element(app, pannerWindow, "#panner-top .panner-distance").at("box");
+	CHECK(distanceBox.at("y").get<double>() >= headBottom);
+	// A knob is turned by dragging it, and the mouse leaves the knob at once: the distance stays while the button is
+	// down, for the user to read it.
+	app.ui().press(pannerWindow, {"#panner-fieldSize", 0, std::nullopt}, ui::MouseButton::Left);
 	app.ui().move(pannerWindow, {"#panner-top", 0, std::nullopt});
+	REQUIRE(app.waitUntil([&] { return distance("#panner-top").at("visible").get<bool>(); }));
+	CHECK(distance("#panner-rear").at("visible").get<bool>());
+	// Off the knob, with the button up, the views show the room alone again.
+	app.ui().release(pannerWindow, {}, ui::MouseButton::Left);
 	REQUIRE(app.waitUntil([&] { return !distance("#panner-top").at("visible").get<bool>(); }));
 	CHECK(!distance("#panner-rear").at("visible").get<bool>());
 }

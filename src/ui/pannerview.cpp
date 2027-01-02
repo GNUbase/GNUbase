@@ -37,6 +37,12 @@ namespace gnubase::ui
 		constexpr std::array<Rml::EventId, 6> g_events = {Rml::EventId::Mousedown, Rml::EventId::Drag,
 			Rml::EventId::Dragend, Rml::EventId::Mouseup, Rml::EventId::Dblclick, Rml::EventId::Mousemove};
 
+		// What the panner's window hears: its buttons, its knobs' and views' changes, the mouse coming onto and off
+		// the Field Size knob, and the buttons of its drag.
+		constexpr std::array<Rml::EventId, 7> g_panelEvents = {Rml::EventId::Click, Rml::EventId::Change,
+			Rml::EventId::Mouseover, Rml::EventId::Mouseout, Rml::EventId::Mousedown, Rml::EventId::Mouseup,
+			Rml::EventId::Dragend};
+
 		bool rearView(const Rml::Element& element)
 		{
 			return element.GetAttribute<Rml::String>("view", "top") == "rear";
@@ -685,15 +691,22 @@ namespace gnubase::ui
 		const auto mapY = [&](double anchor)
 		{ return topBand + (((1.0 - anchor) / 2.0) * (height - topBand - bottomBand)); };
 		// The listener's head sits at the room's center, and is as big as the field: a tenth of the room across at
-		// 0 %, nearly a third at 100 % (p. 857). The distance a Field Size sets appears below it (setDistance).
+		// 0 %, nearly a third at 100 % (p. 857), and as much of the room again while overview mode draws it smaller.
+		// Only an Ambisonics destination plays its sources at a distance from the listener, so only there do the head
+		// and, below it, the distance the Field Size sets show (setDistance); on a speaker destination the Field Size
+		// has no effect and its knob is disabled, so a head would be a circle of the room's middle that nothing means.
 		const double roomSpan =
 			std::min((m_roomRight - m_roomLeft) * width, (m_roomBottom - m_roomTop) * height) / dpRatio;
 		const double field = std::clamp(m_state.settings.fieldSize, 0.0, 100.0) / 100.0;
-		const double headSize = roomSpan * (0.1 + (0.2 * field));
+		const double headSize = roomSpan * (0.1 + (0.2 * field)) * overviewScale();
+		const bool headShown = ambisonics(m_state.destination);
+		m_head->SetClass("hidden", !headShown);
+		m_distance->SetClass("hidden", !headShown || m_distanceText.empty());
 		const Rml::Vector2<double> middle = screenOf(0.0, 0.0);
 		m_head->SetProperty("width", std::to_string(headSize) + "dp");
 		m_head->SetProperty("height", std::to_string(headSize) + "dp");
 		placeAt(m_head, middle.x, middle.y);
+		// The distance's top edge, a little below the head's bottom edge, which the stylesheet puts it under.
 		placeAt(m_distance, middle.x, middle.y + ((((headSize * dpRatio) / 2.0) + (4.0 * dpRatio)) / height));
 		for (size_t i = 0; i < m_speakers.size() && i < layout.size(); ++i)
 		{
@@ -1127,7 +1140,8 @@ namespace gnubase::ui
 		if (m_distance == nullptr || text == m_distanceText)
 			return;
 		m_distanceText = text;
-		m_distance->SetClass("hidden", text.empty());
+		// A speaker destination plays no distance from the listener (layout).
+		m_distance->SetClass("hidden", text.empty() || !ambisonics(m_state.destination));
 		if (!text.empty())
 			widgets::showText(*m_distance, text);
 	}
@@ -1206,8 +1220,7 @@ namespace gnubase::ui
 					  fill();
 			  }))
 	{
-		for (const Rml::EventId id :
-			{Rml::EventId::Click, Rml::EventId::Change, Rml::EventId::Mouseover, Rml::EventId::Mouseout})
+		for (const Rml::EventId id : g_panelEvents)
 			root.AddEventListener(id, this, true);
 		setRestriction("none");
 	}
@@ -1216,8 +1229,7 @@ namespace gnubase::ui
 	{
 		*m_alive = false;
 		if (m_root)
-			for (const Rml::EventId id :
-				{Rml::EventId::Click, Rml::EventId::Change, Rml::EventId::Mouseover, Rml::EventId::Mouseout})
+			for (const Rml::EventId id : g_panelEvents)
 				m_root->RemoveEventListener(id, this, true);
 	}
 
@@ -1421,7 +1433,7 @@ namespace gnubase::ui
 				fieldSize->SetAttribute("title", tip);
 		}
 		if (m_distanceShown)
-			showDistance(true);
+			showDistance();
 		Rml::ElementList zoneButtons;
 		root.QuerySelectorAll(zoneButtons, ".panner-zone-toggle");
 		for (Rml::Element* button : zoneButtons)
@@ -1440,14 +1452,24 @@ namespace gnubase::ui
 		Rml::Element* target = event.GetTargetElement();
 		if (target == nullptr || !m_root || !m_root->Contains(target))
 			return;
-		if (event.GetId() == Rml::EventId::Mouseover || event.GetId() == Rml::EventId::Mouseout)
+		const Rml::EventId kind = event.GetId();
+		if (kind == Rml::EventId::Mouseover || kind == Rml::EventId::Mouseout)
 		{
 			// The Field Size knob shows how far the field plays the source, in the top view and the rear view
 			// (p. 857), and the room alone again once the mouse leaves it.
-			showDistance(event.GetId() == Rml::EventId::Mouseover && overFieldSize(*target, *m_root.get()));
+			m_overFieldSize = kind == Rml::EventId::Mouseover && overFieldSize(*target, *m_root.get());
+			showDistance();
 			return;
 		}
-		switch (event.GetId())
+		if (kind == Rml::EventId::Mousedown || kind == Rml::EventId::Mouseup || kind == Rml::EventId::Dragend)
+		{
+			// A knob is turned by dragging it, and the mouse leaves the knob at once: the distance stays while the
+			// button is down, for the user to read it, and goes once it is up and the mouse is off the knob.
+			m_fieldSizeHeld = kind == Rml::EventId::Mousedown && overFieldSize(*target, *m_root.get());
+			showDistance();
+			return;
+		}
+		switch (kind)
 		{
 		case Rml::EventId::Change:
 			if (target->GetTagName() == "panner")
@@ -1523,12 +1545,13 @@ namespace gnubase::ui
 		}
 	}
 
-	void PannerPanel::showDistance(bool shown)
+	void PannerPanel::showDistance()
 	{
 		if (!m_root)
 			return;
-		m_distanceShown = shown;
-		const std::string text = shown ? m_distanceText : std::string();
+		// The mouse on the knob, or the knob's drag, whose mouse leaves the knob while the button is down.
+		m_distanceShown = m_overFieldSize || m_fieldSizeHeld;
+		const std::string text = m_distanceShown ? m_distanceText : std::string();
 		for (const char* id : {"panner-top", "panner-rear"})
 			if (auto* view = dynamic_cast<PannerView*>(m_root->QuerySelector(std::string("#") + id)))
 				view->setDistance(text);
