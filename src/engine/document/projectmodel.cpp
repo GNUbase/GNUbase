@@ -2148,6 +2148,8 @@ namespace gnubase::engine
 					if (!changed.instrument.empty())
 						changed.instrumentActive = true;
 					changed.instrumentBypass = false;
+					changed.program.reset(); // a patch of the external instrument it replaces
+					changed.bank.reset();
 					changed.instrumentParameters.clear();
 					changed.clearInstrumentSideChain();
 					changed.instrumentState.reset();
@@ -3965,7 +3967,11 @@ namespace gnubase::engine
 			{
 				if (!parameters.contains(key))
 					continue;
-				require(type == TrackType::Midi, std::string("only MIDI channels have ") + key);
+				if (std::string_view(key) == "midiChannel")
+					require(type == TrackType::Midi, "only MIDI channels have midiChannel");
+				else
+					require(type == TrackType::Midi || externalInstrumentName(changed.instrument).has_value(),
+						std::string("only MIDI channels and those that play an external instrument have ") + key);
 				const Json& given = parameters.at(key);
 				if (given.is_null())
 				{
@@ -10006,7 +10012,9 @@ namespace gnubase::engine
 				"to 127) and bank (0 to 16383, null for none, the default) are a MIDI channel's patch: the program "
 				"change, after bank select MSB (CC 0) and LSB (CC 32) if bank is set, goes to the instrument on its "
 				"midiChannel whenever they change and when playback starts or jumps; without a program nothing is "
-				"sent. midiChannel is the MIDI channel they go out on, 0 to 15, or null (Any, the default) for MIDI "
+				"sent. A channel that plays an external instrument (externalInstrument.add) has them too: they go to "
+				"its MIDI device on MIDI channel 1, and another instrument clears them. midiChannel is the MIDI "
+				"channel they go out on, 0 to 15, or null (Any, the default) for MIDI "
 				"channel 1. A MIDI track set to a channel also plays its parts' notes and controller events, what its "
 				"input plays and its MIDI automation on it; Any keeps their own channels. device names the "
 				"installed MIDI device (midiDevice.install) whose patches choose them, or is empty. midiPort is the "

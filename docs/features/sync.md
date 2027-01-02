@@ -197,7 +197,9 @@ Online and the armed tracks last until GNUbase quits or the output or the device
   Synchronization Setup (`window.syncSetup`), the transport bar's gear, or a Ctrl- or Cmd-click on its Sync. The pages
   Sources, Destinations and Machine Control set what is above; the output's MMC Device ID 127 shows as All. Each change
   counts at once, and Transport Start/Stop tests the system. A value the engine refuses goes back to the one before,
-  with the reason below. A chosen port that isn't connected stays in the lists.
+  with the reason below. A chosen port that isn't connected stays in the lists. The rows of external effects and
+  instruments in the Audio Connections add and remove their hardware's port as a clock or timecode destination too
+  ([external-hardware.md](external-hardware.md)).
 - **The transport bar's External Sync section**, hidden by default as the transport panel's is, has Sync (Activate
   External Sync), the status and the gear. The status is Waiting until playback locks, then Lock and the frame rate (p.
   1514). Transport > Activate External Sync (`sync.toggleExternal`) is the same switch.

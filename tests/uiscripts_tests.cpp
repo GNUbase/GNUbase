@@ -41,6 +41,35 @@ TEST_CASE("a document's Lua event handler draws what it changed in the step the 
 	CHECK(drawn == 1);
 }
 
+TEST_CASE("the UI goes on stepping while a Lua handler causes its own event again", "[ui]")
+{
+	// As a faulty script may: every step returns after one more event and draws, and none waits for input.
+	test::UiApp app;
+	Rml::ElementDocument& document = app.show("lua-event.rml");
+	Rml::Element* resets = document.GetElementById("resets");
+	REQUIRE(resets != nullptr);
+	REQUIRE_FALSE(app.lua()
+			.run(R"(
+		local count = 0
+		gnubase.on("meter.reset", function()
+			count = count + 1
+			if count < 20 then gnubase.meter.reset() end
+		end)
+	)",
+				"again")
+			.has_value());
+	app.call("meter.reset");
+	int shown = 0;
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const int now = std::stoi(resets->GetInnerRML());
+			CHECK(now <= shown + 1);
+			shown = now;
+			return shown == 20;
+		}));
+}
+
 TEST_CASE("a document may rebuild a control within the event that the control sends", "[ui]")
 {
 	// The list's onchange sends a command, whose event the document's handler gets before the command returns: it

@@ -99,9 +99,17 @@
 	width: 90dp;
 }
 
-#audio-connections .external-midi-device
+#audio-connections .external-midi-device, #audio-connections .external-midi-output
 {
 	width: 240dp;
+}
+
+#audio-connections .external-values > label
+{
+	display: flex;
+	align-items: center;
+	column-gap: 6dp;
+	margin-left: 6dp;
 }
 
 #audio-connections .bus-port
@@ -165,6 +173,11 @@
 #add-bus.external .connections-row.external-only, #add-bus.instrument .connections-row.instrument-only
 {
 	display: flex;
+}
+
+#add-bus.external, #add-bus.instrument
+{
+	width: 500dp;
 }
 
 #add-bus #child-mapping

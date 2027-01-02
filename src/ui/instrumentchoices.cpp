@@ -3,6 +3,7 @@
 
 #include "engine/audio/externalinstruments.h"
 #include "ui/collectionmenu.h"
+#include "ui/midipatches.h"
 #include "ui/stringtable.h"
 
 #include <algorithm>
@@ -55,9 +56,23 @@ namespace gnubase::ui
 				  const Json& values = event.data.at("values");
 				  if (values.contains("audio.externalInstruments"))
 					  readExternals();
+				  if (const auto devices = values.find("midi.devices"); devices != values.end())
+				  {
+					  m_devices = *devices;
+					  m_devicesKnown = true;
+					  m_changed();
+				  }
 			  }))
 	{
 		read();
+		m_binding.send("settings.get", {{"key", "midi.devices"}},
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok() || m_devicesKnown) // gone, or newer changes win
+					return;
+				m_devices = result.value.at("value");
+				m_changed();
+			});
 	}
 
 	void InstrumentChoices::read()
@@ -96,14 +111,17 @@ namespace gnubase::ui
 				// Each step of a value's drag in the External Instruments page changes the setting, so the names come
 				// back the same: only new ones change the selectors, not every step.
 				std::vector<OfferedInstrument> externals;
+				std::map<std::string, std::string> devices;
 				for (const Json& instrument : result.value.at("instruments"))
 				{
 					const auto name = instrument.at("name").get<std::string>();
 					externals.push_back({g_external + name, name});
+					devices[g_external + name] = instrument.at("midiDevice").get<std::string>();
 				}
-				if (externals == m_externals)
+				if (externals == m_externals && devices == m_externalDevices)
 					return;
 				m_externals = std::move(externals);
+				m_externalDevices = std::move(devices);
 				offer();
 			});
 	}
@@ -163,6 +181,23 @@ namespace gnubase::ui
 		for (const OfferedInstrument& external : m_externals)
 			tags[external.id] = strings.text("plugin.external");
 		return tags;
+	}
+
+	bool InstrumentChoices::external(const Json& channel)
+	{
+		return engine::externalInstrumentName(channel.value("instrument", std::string())).has_value();
+	}
+
+	bool InstrumentChoices::showPatches(Rml::Element& select, const Json& channel, const StringTable& strings) const
+	{
+		const auto device = m_externalDevices.find(channel.value("instrument", std::string()));
+		const bool installed = device != m_externalDevices.end() && m_devices.contains(device->second);
+		Json patched = {{"program", channel.at("program")}, {"bank", channel.at("bank")},
+			{"device", installed ? device->second : std::string()}};
+		// Programs by number wait for a MIDI device too, as nothing else says where they go.
+		const Json none = {{"", {{"banks", Json::array()}}}};
+		midipatches::show(select, installed ? m_devices : none, patched, strings);
+		return installed;
 	}
 
 	std::pair<widgets::Options, std::string> InstrumentChoices::programs(const Json& channel) const
