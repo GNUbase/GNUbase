@@ -1039,6 +1039,7 @@ namespace gnubase::app
 		std::map<ui::WindowId, std::unique_ptr<ui::MainMenu>> m_windowMenus;
 		Rml::ObserverPtr<Rml::Element> m_audioConnections;
 		Rml::ObserverPtr<Rml::Element> m_addBus;
+		Rml::ObserverPtr<Rml::Element> m_createMidiDevice;
 
 		Rml::ObserverPtr<Rml::Element> m_studioSetup; // the open studio setup dialog's document
 		uint64_t m_quickControlRemoteFocus = 0;       // the track last sent to quickControl.remoteFocus

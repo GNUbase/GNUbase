@@ -6852,6 +6852,18 @@ namespace gnubase::app
 			[addExternal](const engine::Json& parameters) { return addExternal("external", parameters); });
 		m_lua.addFunction("ui.addExternalInstrument",
 			[addExternal](const engine::Json& parameters) { return addExternal("instrument", parameters); });
+		// Create Device (reference manual pp. 38, 46): a MIDI device for the external effect or instrument named, or,
+		// without one, for the one that the Add dialog adds.
+		m_lua.addFunction("ui.createMidiDevice",
+			[this](const engine::Json& parameters)
+			{
+				std::vector<std::pair<std::string, std::string>> attributes;
+				for (const char* target : {"effect", "instrument"})
+					if (const auto name = parameters.find(target); name != parameters.end())
+						attributes.emplace_back(target, name->get<std::string>());
+				openOnce(callingWindow(), "create-midi-device.rml", m_createMidiDevice, attributes);
+				return engine::Json::object();
+			});
 		m_lua.addFunction("ui.connectionOutputs",
 			[this](const engine::Json& project)
 			{
