@@ -1009,7 +1009,9 @@ TEST_CASE("the surround panner's parameters are listed where it is, and its auto
 				++count;
 		return count;
 	};
-	CHECK(surroundParameters() == 11);
+	// The panner's eleven settings of g_pannerFieldCount, and the Field Size 114 that only an Ambisonics
+	// destination hears (p. 857).
+	CHECK(surroundParameters() == 12);
 
 	// From the front to the rear over half a second, on the left side.
 	const Json target = {{"type", "strip"}, {"parameter", StripParameter::SurroundFront}};
