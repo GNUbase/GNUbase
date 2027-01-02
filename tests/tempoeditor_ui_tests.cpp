@@ -10,6 +10,7 @@
 #include "ui/tempotrack.h"
 #include "uiapp.h"
 
+#include <RmlUi/Core/ComputedValues.h>
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/Element.h>
@@ -520,6 +521,9 @@ TEST_CASE("the tempo track editor's auto-scroll keeps the project cursor in view
 	// An edit suspends it until the project stops.
 	f.app.ui().click(f.window, f.inArea(0.5, 0.5), ui::MouseButton::Left, 1, {});
 	CHECK(f.element("#tempo-auto-scroll").IsClassSet("suspended"));
+	// Shown in a color of its own, unlike a button that is off.
+	const auto color = [&f](const char* button) { return f.element(button).GetComputedValues().color(); };
+	CHECK(color("#tempo-auto-scroll") != color("#tempo-recording-open"));
 	const std::pair<double, double> shown = f.editor().shown();
 	const auto position = [&f] { return f.app.call("transport.get").at("position").get<double>() / 48000.0; };
 	f.wait([&] { return position() > shown.second + 0.2; });

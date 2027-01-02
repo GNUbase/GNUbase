@@ -60,6 +60,14 @@
 	display: none;
 }
 
+/* The generators' buttons, such as 2nd, 3rd and 4th, side by side. */
+.pattern-inspector .inspector-buttons button
+{
+	min-width: 0;
+	padding-left: 6dp;
+	padding-right: 6dp;
+}
+
 .pattern-editor-body
 {
 	flex: 1 1 0;

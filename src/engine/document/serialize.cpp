@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/document/serialize.h"
 
+#include "engine/audio/externalinstruments.h"
 #include "engine/audio/fades.h"
 #include "engine/document/admstructure.h"
 #include "engine/document/chordpads.h"
@@ -1121,8 +1122,9 @@ namespace gnubase::engine
 			{"channels", channelCount(channel.format)}, {"input", channel.input},
 			{"inputChannel", channel.inputChannel ? Json(*channel.inputChannel) : Json(nullptr)},
 			{"output", channel.output}, {"instrument", channel.instrument},
-			{"instrumentActive", channel.instrumentActive}, {"instrumentParameters", std::move(parameters)},
-			{"sample", channel.sample}, {"settingsB", channel.settingsB},
+			{"instrumentActive", channel.instrumentActive}, {"instrumentBypass", channel.instrumentBypass},
+			{"instrumentParameters", std::move(parameters)}, {"sample", channel.sample},
+			{"settingsB", channel.settingsB},
 			{"otherParameters", channel.otherParameters ? list(*channel.otherParameters) : Json(nullptr)},
 			{"volume", channel.volume}, {"pan", channel.pan},
 			{"panner", channel.panner == StereoPanner::Combined ? "combined" : "balance"}, {"panLeft", channel.panLeft},
@@ -4486,6 +4488,8 @@ namespace gnubase::engine
 			channel.sample = channel.instrument == "sampler" ? item.value("sample", ObjectId{0}) : 0;
 			// Files from before activation and A/B settings have an active instrument and A alone.
 			channel.instrumentActive = item.value("instrumentActive", true);
+			channel.instrumentBypass =
+				item.value("instrumentBypass", false) && externalInstrumentName(channel.instrument).has_value();
 			channel.settingsB = !channel.instrument.empty() && item.value("settingsB", false);
 			channel.otherParameters.reset();
 			if (const Json other = item.value("otherParameters", Json());
