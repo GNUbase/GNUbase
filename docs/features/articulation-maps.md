@@ -86,6 +86,8 @@ removed).
   one place, `ui::shownArticulation`: the Articulations lane's labels and a collapsed group's rows, and the editors'
   Articulations menus, the info line's, the key editor's and the list editor's, show it beside the name, which stays
   the tooltip, as the setup's combinations and its articulations list do.
+  The setup's row has a control for each, the text to type and the symbols to choose among, and the display shows
+  one of them: the hidden one changes nothing, since only the one the display shows says what the user typed.
 - **Muted articulations** (#1684, p. 1289). A direction with `muted` (`controller.add`, `controller.set`; other
   controller events have it too, #719) and the attributes in a note's `mutedArticulations` (`note.add`, `note.set`: only
   attributes the note has, each once, and an attribute that goes is no longer muted; a loaded project's too, #1762)
