@@ -660,7 +660,13 @@ namespace gnubase::ui
 							modules("limiter") + reduction("limiter"))) +
 				section("surround", strings.text("mixer.section.surround"), hasSends ? surroundPan : std::string()) +
 				section("decoder", strings.text("mixer.section.decoder"), hasSends ? decoderPan : std::string()) +
-				section("sends", strings.text("mixer.section.sends"), hasSends ? sends : "");
+				section("sends", strings.text("mixer.section.sends"), hasSends ? sends : "") +
+				// The Modulators section (pp. 188, 1068): a track's modulator slots, which Mixer::updateStrip fills
+				// from ui::ModulatorSlots as the project changes. Only a channel that takes modulators gets it, and Set
+				// up Sections shows it.
+				R"(<div class="mixer-section mixer-modulators)" + std::string(audio ? " filled" : "") +
+				R"(" section="modulators" data-i18n-help="help.mixer.modulators" label=")" +
+				encode(strings.text("mixer.section.modulators")) + R"(" default="hidden"/>)";
 			if (cueSends)
 			{
 				// A row for each slot; updateStrip shows those that have a cue mix, with its name.
@@ -1812,6 +1818,7 @@ namespace gnubase::ui
 			m_binding, m_strings, root, "mixer", m_stepOwner, [this] { requestProject(); });
 		m_insertRack->setModulatorActions(m_actions.modulators);
 		m_insertRack->setOpenRemoteControlEditor(m_actions.openRemoteControlEditor);
+		m_modulatorSlots.setActions(m_actions.modulators);
 		if (!settings)
 		{
 			requestView();
@@ -3033,12 +3040,16 @@ namespace gnubase::ui
 	std::string Mixer::stripSections(const MixerChannel& channel, std::map<std::string, std::string>& contents) const
 	{
 		const bool audio = channel.channel != nullptr && channel.channel->at("format") != "none";
-		return sectionsRml(m_strings, audio || channel.bus != nullptr, m_kind == MixerKind::ChannelSettings, audio,
-			m_kind != MixerKind::LowerZone, m_strings.text("inserts.title"),
+		std::string rml = sectionsRml(m_strings, audio || channel.bus != nullptr, m_kind == MixerKind::ChannelSettings,
+			audio, m_kind != MixerKind::LowerZone, m_strings.text("inserts.title"),
 			audio || hasInserts(channel.bus) ? R"(<div class="mixer-inserts-header">)" +
 					encode(m_strings.text("inserts.title")) + "</div>" + m_insertRack->rowsRml()
 											 : std::string(),
 			contents);
+		// The Modulators section's content is its rows, which updateStrip keeps current (reference manual p. 1068).
+		if (audio && channel.track != 0)
+			contents["modulators"] = " ";
+		return rml;
 	}
 
 	bool Mixer::sectionsWait() const
@@ -3782,6 +3793,12 @@ namespace gnubase::ui
 			if (Rml::Element* section = strip.QuerySelector("[section=inserts]");
 				section != nullptr && section->HasChildNodes())
 				m_insertRack->show(m_project, *values, *section, m_binding.handed());
+		// The Modulators section (pp. 188, 1068): the slots of a track whose channel takes modulators, which the
+		// inspector shows from the same code. A MIDI channel takes none.
+		if (channel.track != 0 && channel.channel != nullptr && channel.channel->at("format") != "none")
+			if (Rml::Element* section = strip.QuerySelector("[section=modulators]");
+				section != nullptr && !section->IsClassSet("hidden"))
+				m_modulatorSlots.show(*section, m_project, channel.track, "mixer");
 		const Json& json = *values;
 		// The display line (reference manual p. 458): the number and the name of the channel's link group.
 		if (Rml::Element* link = strip.QuerySelector(".mixer-link"); link != nullptr && !link->IsClassSet("editing"))
@@ -5626,6 +5643,11 @@ namespace gnubase::ui
 			}
 			break;
 		case Rml::EventId::Click:
+			// The strip's modulator slots (pp. 188, 1068): a modulator's name opens its control panel, its Bypass
+			// button switches it off, and a free slot lists the types that add one there.
+			if (const MixerChannel* channel = channelOf(target);
+				channel != nullptr && channel->track != 0 && m_modulatorSlots.click(*target, channel->track))
+				break;
 			if (attribute(*target, "control") == "sendPanning")
 			{
 				Rml::Element* section = target->GetParentNode();

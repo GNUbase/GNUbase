@@ -9,6 +9,7 @@
 #include "ui/meterpanel.h"
 #include "ui/mixersnapshots.h"
 #include "ui/modulation.h"
+#include "ui/modulatorslots.h"
 #include "ui/stringtable.h"
 #include "ui/widgetutils.h"
 
@@ -672,6 +673,8 @@ namespace gnubase::ui
 		// The toolbar's snapshot buttons and the Snapshots tab (#542), except in the channel settings window.
 		std::unique_ptr<MixerSnapshots> m_snapshots;
 		std::unique_ptr<InsertRack> m_insertRack;
+		// The Modulators section's slots (reference manual p. 1068), which the inspector shows from the same code.
+		ModulatorSlots m_modulatorSlots{m_binding, m_strings, [this] { requestProject(); }};
 		std::map<std::string, std::unique_ptr<ModulatorMenu>> m_modulatorMenus; // by the context menu they are in
 		DevicePanels m_devicePanels{m_binding, m_strings, [this](const std::string& device, const std::string& panel)
 			{

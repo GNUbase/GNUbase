@@ -9,6 +9,7 @@
 #include "ui/extensionchoices.h"
 #include "ui/instrumentchoices.h"
 #include "ui/mixer.h"
+#include "ui/modulatorslots.h"
 
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/ObserverPtr.h>
@@ -164,9 +165,6 @@ namespace gnubase::ui
 		// Assign to Modulator (reference manual p. 1072) in the context menu of the control pressed.
 		void showModulatorMenu(const Rml::Element& pressed);
 		bool hasAudio() const; // the shown channel, so that its track can have modulators
-		// The rows of the Modulators section (pp. 475-476, 1068): the track's slots, each used one with a modulator's
-		// name and its bypass, and each free one with the types that add a modulator of them.
-		std::string modulatorSlotsRml() const;
 		// The Note Expression section (pp. 1300-1302): shows the channel's noteExpression with the expression selected
 		// (m_expression) in Parameter Details, and sends a change of that one's input (noteExpression.set).
 		void showNoteExpression(const engine::Json& setup);
@@ -408,17 +406,13 @@ namespace gnubase::ui
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_modulatedControls; // those controls
 		std::unique_ptr<ModulatorMenu> m_modulatorMenu;                  // in m_parameterMenu
 		std::unique_ptr<ModulatorMenu> m_sendModulatorMenu;              // in m_sendMenu
-		ModulatorActions m_modulatorActions;
 		DevicePanels m_devicePanels{m_binding, m_strings, [this](const std::string& device, const std::string& panel)
 			{
 				if (m_openDevicePanel)
 					m_openDevicePanel(device, panel);
 			}};
-		engine::Json m_modulatorTypes = engine::Json::array(); // modulator.types, which the free slots list
-		bool m_modulatorTypesAsked = false;
-		std::string
-			m_modulatorRows;      // what the Modulators section's body shows, so that it is built only when it changes
-		int m_modulatorSlot = -1; // the free slot whose types are listed, -1 for none
+		// The Modulators section's slots (pp. 475-476, 1068), which the mixer's strips show from the same code.
+		ModulatorSlots m_modulatorSlots{m_binding, m_strings, [this] { m_stale = true; }};
 		InstrumentChoices m_instruments{m_binding, [this] { m_stale = true; }}; // an instrument track's lists
 		ExtensionChoices m_extensions{m_binding, [this] { m_stale = true; }};   // an audio track's Select Extension
 		std::function<void(uint64_t track, const std::string& choice)> m_chooseExtension;

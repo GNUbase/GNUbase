@@ -257,16 +257,22 @@ step with `modulator.add`'s `connections`, or connects one that the track has. T
 Remote Mapping, is in [controller-surfaces.md](controller-surfaces.md).
 
 **The inspector's Modulators section** (pp. 475-476, 1068): a track whose channel takes modulators has it in the
-inspector (`[section=modulators]`, `ui::Inspector::modulatorSlotsRml`), which lists the track's 8 slots. A used
-slot shows the modulator's name, which the tab lets the user change (`data-i18n-user`), and its Bypass button,
-whose short text `inserts.bypassShort` the tab's slots have too; a click on the name opens the modulator's
-control panel (`ModulatorActions::openModulator`) and a click on the button switches it off and on with
-`modulator.set`, taking the state the button shows, so that two clicks before the engine answers end where they
-began. A click on a free slot lists the types that `modulator.types` has, in a row of buttons of their own, and a
-click on one adds a modulator of it with `modulator.add` (p. 1070); a click on the slot again closes the list. The
-rows are built again only when what they show changes, so a change elsewhere in the project keeps a button, with
-the focus that a click gave it. The Channel tab and the mixer's strips are to show the same slots (pp. 188, 1068).
-A MIDI track's channel takes no modulators, so its section is unavailable.
+inspector (`[section=modulators]`, `ui::ModulatorSlots`), which lists the track's 8 slots. A used slot shows the
+modulator's name, which the tab lets the user change (`data-i18n-user`), and its Bypass button, whose short text
+`inserts.bypassShort` the tab's slots have too; a click on the name opens the modulator's control panel
+(`ModulatorActions::openModulator`) and a click on the button switches it off and on with `modulator.set`, taking the
+state the button shows, so that two clicks before the engine answers end where they began. A click on a free slot lists
+the types that `modulator.types` has, in a row of buttons of their own, and a click on one adds a modulator of it with
+`modulator.add` (p. 1070); a click on the slot again closes the list. The rows are built again only when what they show
+changes, so a change elsewhere in the project keeps a button, with the focus that a click gave it. A MIDI track's
+channel takes no modulators, so its section is unavailable.
+
+**The mixer's Modulators section** (p. 1068) shows the same slots in every strip, from the same `ui::ModulatorSlots`:
+Set up Sections adds it to a strip (p. 477), and a click on a free slot lists the types in it, a click on a modulator's
+name opens its control panel, and a click on its Bypass button switches it off and on, as in the inspector. The rows it
+builds carry the mixer's classes (`mixer-row mixer-modulator` and the classes within them), so that a strip's look
+follows its style sheet, and the types wrap in the strip's narrow column. A bus, an input or output channel and a MIDI
+channel have no modulators, so their strips keep the section empty. The Channel tab is to show the slots too (p. 188).
 
 **Modulation connections on control panels** (pp. 1073-1074, `ui::ModulationConnections`): the panels of insert effects,
 instruments and modulators have Modulation Connections, which is lit while modulators move one of the panel's
@@ -293,8 +299,8 @@ chosen or learned.
 - The time frame that a click in a waveform display chooses for all of them (pp. 1054-1056): a waveform display still
   shows one cycle of its modulator's speed, four for Random.
 
-- The modulator slots of the mixer's strips and its channel strip (p. 1068), and of the Channel tab (p. 188): the
-  inspector has them, the mixer's strips and the Channel tab don't yet.
+- The modulator slots of the Channel tab (p. 188): the inspector's Modulators section and the mixer's strips have them,
+  the Channel tab doesn't yet.
 
 - Notes played live don't retrigger a modulator; the notes of the parts do.
 
@@ -327,10 +333,12 @@ Modulator's levels, one undo step a press and its drag, and resets them, draws a
 that Slope and Slope Amount give the steps, and adds and deletes a Shaper's nodes, bends a falling segment upwards,
 straightens a segment and drags a node onto its neighbour, Reverse, Shift Left and Shift Right, Snap to Grid on both
 editors and a symmetric ramp, a Shaper's Grid Resolution, and its curve types, and learn mode on the channel strip's
-sections, and `tests/modulation_ui_tests.cpp`
-the parameters' context menus, the modulators' control panels and
-the connections on control panels, including choosing another destination from the list or by learning it, and a list
-that follows inserts added or removed while it is open. `tests/pluginpresets_tests.cpp` checks that presets, copied
+sections, `tests/modulatorslots_ui_tests.cpp` a mixer strip's Modulators section, which lists the track's slots, adds a
+modulator of a type in a free one, opens the control panel from its name and switches it off with its Bypass button,
+which leaves a MIDI channel's strip without slots, and audits the rows' texts in pseudo mode, and
+`tests/modulation_ui_tests.cpp` the parameters' context menus, the modulators' control panels and the connections on
+control panels, including choosing another destination from the list or by learning it, and a list that follows inserts
+added or removed while it is open. `tests/pluginpresets_tests.cpp` checks that presets, copied
 settings and FX chain presets of hosted and built-in effects and hosted instruments keep a moved parameter's own value,
 also while the audio device runs in simulated real time with a macro or a flat lane, and that a lane step during a save
 gives the plugin the stepped value afterwards; `tests/pluginparameters_tests.cpp` checks that a hosted plugin's values
