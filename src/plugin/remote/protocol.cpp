@@ -622,27 +622,41 @@ namespace gnubase::plugin::remote
 		return true;
 	}
 
-	void write(Writer& writer, const AudioSource& source)
+	void write(Writer& writer, const std::vector<AudioSource>& sources)
 	{
-		writer.string(source.id);
-		writer.string(source.name);
-		writer.string(source.path);
-		writer.f64(source.sampleRate);
-		writer.u32(source.channelCount);
-		writer.u64(source.frames);
+		writer.u32(static_cast<uint32_t>(sources.size()));
+		for (const AudioSource& source : sources)
+		{
+			writer.string(source.id);
+			writer.string(source.name);
+			writer.string(source.path);
+			writer.f64(source.sampleRate);
+			writer.u32(source.channelCount);
+			writer.u64(source.frames);
+		}
 	}
 
-	bool read(Reader& reader, AudioSource& source)
+	bool read(Reader& reader, std::vector<AudioSource>& sources)
 	{
-		source.id = reader.string();
-		source.name = reader.string();
-		source.path = reader.string();
-		source.sampleRate = reader.f64();
-		source.channelCount = reader.u32();
-		source.frames = reader.u64();
-		// Comparisons with a value that is no number are false.
-		return reader.ok() && source.sampleRate >= 1.0 && source.sampleRate <= 10'000'000.0 &&
-			source.channelCount >= 1 && source.channelCount <= 64;
+		const uint32_t count = reader.count((4 * sizeof(uint32_t)) + sizeof(double) + sizeof(uint64_t));
+		if (!reader.ok() || count == 0 || count > g_maxAudioSources)
+			return false;
+		sources.resize(count);
+		for (AudioSource& source : sources)
+		{
+			source.id = reader.string();
+			source.name = reader.string();
+			source.path = reader.string();
+			source.sampleRate = reader.f64();
+			source.channelCount = reader.u32();
+			source.frames = reader.u64();
+			// Comparisons with a value that is no number are false.
+			const bool valid = source.sampleRate >= 1.0 && source.sampleRate <= 10'000'000.0 &&
+				source.channelCount >= 1 && source.channelCount <= 64;
+			if (!reader.ok() || !valid)
+				return false;
+		}
+		return true;
 	}
 
 	void write(Writer& writer, const MusicalContent& content)
@@ -678,6 +692,9 @@ namespace gnubase::plugin::remote
 		}
 		writer.f64(content.concertPitch);
 		writer.f64(content.startSeconds);
+		writer.u32(static_cast<uint32_t>(content.places.size()));
+		for (const double place : content.places)
+			writer.f64(place);
 	}
 
 	bool read(Reader& reader, MusicalContent& content)
@@ -728,7 +745,15 @@ namespace gnubase::plugin::remote
 		}
 		content.concertPitch = static_cast<float>(reader.f64());
 		content.startSeconds = reader.f64();
-		return reader.ok() && content.concertPitch > 0.0f && std::isfinite(content.startSeconds);
+		count = reader.count(sizeof(double));
+		if (!reader.ok() || count > g_maxAudioSources)
+			return false;
+		content.places.resize(count);
+		for (double& place : content.places)
+			place = reader.f64();
+		return reader.ok() && content.concertPitch > 0.0f && std::isfinite(content.startSeconds) &&
+			std::all_of(
+				content.places.begin(), content.places.end(), [](double place) { return std::isfinite(place); });
 	}
 
 	void write(Writer& writer, const PlaybackRequest& request)

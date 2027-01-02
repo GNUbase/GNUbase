@@ -7,6 +7,7 @@
 #include "plugin/extensions.h"
 #include "plugin/plugin.h"
 #include "plugin/remote/proxy.h"
+#include "plugin/sourceedits.h"
 #include "pluginhost/clap/clapformat.h"
 #include "pluginhost/formats.h"
 #include "pluginhost/vst3/vst3format.h"
@@ -256,8 +257,8 @@ TEST_CASE("an ARA plugin edits, saves, restores and plays an audio file through 
 		const std::unique_ptr<plugin::Plugin> plugin = make();
 		auto* access = plugin::extension<plugin::RandomAccess>(*plugin);
 		REQUIRE(access != nullptr);
-		REQUIRE(access->openAudioSource(source));
-		CHECK(!access->openAudioSource(source)); // only once
+		REQUIRE(access->openAudioSources({source}, false));
+		CHECK(!access->openAudioSources({source}, false)); // only once
 		plugin->onMainThread();
 		host.dirty = 0;
 		checkPlays(*plugin, source, 1.0f);
@@ -270,7 +271,7 @@ TEST_CASE("an ARA plugin edits, saves, restores and plays an audio file through 
 
 		const std::vector<uint8_t> edits = stateOf(*plugin);
 		const std::unique_ptr<plugin::Plugin> other = make();
-		REQUIRE(plugin::extension<plugin::RandomAccess>(*other)->openAudioSource(source));
+		REQUIRE(plugin::extension<plugin::RandomAccess>(*other)->openAudioSources({source}, false));
 		auto* state = plugin::extension<plugin::State>(*other);
 		host.dirty = 0;
 		REQUIRE(state->loadState(edits.data(), edits.size(), plugin::StateContext::Project));
@@ -287,10 +288,10 @@ TEST_CASE("an ARA plugin edits, saves, restores and plays an audio file through 
 		// Audio that isn't there, or isn't what the engine says.
 		plugin::AudioSource wrong = source;
 		wrong.frames += 1;
-		CHECK(!plugin::extension<plugin::RandomAccess>(*make())->openAudioSource(wrong));
+		CHECK(!plugin::extension<plugin::RandomAccess>(*make())->openAudioSources({wrong}, false));
 		wrong = source;
 		wrong.path += ".missing";
-		CHECK(!plugin::extension<plugin::RandomAccess>(*make())->openAudioSource(wrong));
+		CHECK(!plugin::extension<plugin::RandomAccess>(*make())->openAudioSources({wrong}, false));
 	}
 	CHECK_THAT(test::readText(log), !Catch::Matchers::ContainsSubstring("refuses a call"));
 }
@@ -310,7 +311,7 @@ TEST_CASE("an ARA plugin reads musical content through its format's adapter and 
 	REQUIRE(plugin->init());
 	auto* access = plugin::extension<plugin::RandomAccess>(*plugin);
 	REQUIRE(access != nullptr);
-	REQUIRE(access->openAudioSource(source));
+	REQUIRE(access->openAudioSources({source}, false));
 	const plugin::MusicalContent content = musicalContent();
 	REQUIRE(access->setMusicalContent(content));
 	plugin->onMainThread();
@@ -354,6 +355,116 @@ TEST_CASE("an ARA plugin reads musical content through its format's adapter and 
 	CHECK(!access->setMusicalContent(invalid));
 }
 
+TEST_CASE("an ARA plugin edits several files in one document and keeps each one's edits apart", "[integration]")
+{
+	const std::string formatName = GENERATE("clap", "vst3");
+	CAPTURE(formatName);
+	const test::TempDir dir;
+	const plugin::AudioSource first = writeSource(dir.path() / "first.wav");
+	plugin::AudioSource second = writeSource(dir.path() / "second.wav");
+	second.id = "other";
+	const std::filesystem::path log = dir.path() / "host.log";
+	{
+		const logging::Session session(log);
+		const std::unique_ptr<pluginhost::Format> format =
+			formatName == "clap" ? pluginhost::makeClapFormat() : pluginhost::makeVst3Format();
+		const std::unique_ptr<plugin::Factory> factory = format->load(pluginFile(formatName));
+		DirtyHost host;
+		const auto make = [&](const std::vector<plugin::AudioSource>& sources, bool editing)
+		{
+			std::unique_ptr<plugin::Plugin> made = factory->create(factory->descriptor(0).id, host);
+			REQUIRE(made != nullptr);
+			REQUIRE(made->init());
+			REQUIRE(plugin::extension<plugin::RandomAccess>(*made)->openAudioSources(sources, editing));
+			return made;
+		};
+		const auto load = [](plugin::Plugin& plugin, const std::vector<uint8_t>& state)
+		{
+			return plugin::extension<plugin::State>(plugin)->loadState(
+				state.data(), state.size(), plugin::StateContext::Project);
+		};
+		const std::unique_ptr<plugin::Plugin> editor = make({first, second}, true);
+		auto* access = plugin::extension<plugin::RandomAccess>(*editor);
+		plugin::MusicalContent content = musicalContent();
+		content.startSeconds = 1.0;
+		content.places = {1.0};
+		CHECK(!access->setMusicalContent(content)); // one place is missing
+		content.places = {1.0, 1.0 + (500.0 / 48000.0)};
+		REQUIRE(access->setMusicalContent(content));
+		editor->onMainThread();
+
+		// The plugin edits the first file. Each one's edits work in a document of its own.
+		host.dirty = 0;
+		setGain(*editor, 0.5);
+		editor->onMainThread();
+		CHECK(host.dirty == 1);
+		const std::vector<uint8_t> state = stateOf(*editor);
+		const auto edits =
+			plugin::unpackEdits(state.data(), state.size(), 2).value_or(std::vector<std::vector<uint8_t>>());
+		REQUIRE(edits.size() == 2);
+		plugin::AudioSource alone = second;
+		alone.id = "audio";
+		const std::unique_ptr<plugin::Plugin> player = make({alone}, false);
+		REQUIRE(load(*player, edits[0]));
+		checkPlays(*player, alone, 0.5f);
+		CHECK(stateOf(*player) == edits[0]); // nobody edited them
+		REQUIRE(load(*player, edits[1]));
+		checkPlays(*player, alone, 1.0f);
+
+		// Edits of documents that both had their file under the same id go together.
+		setGain(*player, 0.25);
+		player->onMainThread();
+		const std::vector<uint8_t> quarter = stateOf(*player);
+		const std::vector<uint8_t> both = plugin::packEdits({quarter, quarter});
+		host.dirty = 0;
+		REQUIRE(load(*editor, both));
+		editor->onMainThread();
+		CHECK(host.dirty == 0);
+		CHECK(stateOf(*editor) == both);
+		// A file without edits in the state keeps those it has.
+		REQUIRE(load(*editor, plugin::packEdits({edits[0], {}})));
+		CHECK(stateOf(*editor) == plugin::packEdits({edits[0], quarter}));
+		CHECK(!load(*editor, quarter));
+		CHECK(!load(*editor, plugin::packEdits({quarter, {'x', 0}})));
+		CHECK(!load(*editor, plugin::packEdits({quarter})));
+
+		// For editing it plays no audio, only its previews, which the test plugin has where each file's region is.
+		const auto preview = [&](int64_t position, bool playing)
+		{
+			std::array<std::vector<float>, 2> input;
+			std::array<std::vector<float>, 2> output;
+			input.fill(std::vector<float>(g_block, 1.0f));
+			output.fill(std::vector<float>(g_block));
+			std::array<float*, 2> inputs = {input[0].data(), input[1].data()};
+			std::array<float*, 2> outputs = {output[0].data(), output[1].data()};
+			const plugin::AudioBuffer in{inputs.data(), 2, 0};
+			plugin::AudioBuffer out{outputs.data(), 2, 0};
+			const plugin::EventList none(1);
+			plugin::EventList events(16);
+			plugin::TransportSegment segment;
+			segment.transport.flags = playing ? uint32_t{plugin::Transport::Playing} : 0U;
+			segment.transport.position = position;
+			const plugin::Process process{
+				g_block, 0, plugin::ProcessMode::Realtime, &in, 1, &out, 1, none, events, &segment, 1};
+			REQUIRE(editor->process(process) != plugin::ProcessStatus::Error);
+			return output[1].front() - 1.0f; // on top of the input
+		};
+		REQUIRE(editor->activate(48000.0, 1, g_block));
+		REQUIRE(editor->startProcessing());
+		CHECK(preview(0, false) == 0.5f);
+		CHECK(preview(10, true) == 0.125f);
+		CHECK(preview(600, true) == 0.375f);
+		CHECK(preview(1200, true) == 0.25f);
+		CHECK(preview(2000, true) == 0.0f);
+		content.places.back() = 3.0;
+		REQUIRE(access->setMusicalContent(content)); // while it plays
+		CHECK(preview(600, true) == 0.125f);
+		editor->stopProcessing();
+		editor->deactivate();
+	}
+	CHECK_THAT(test::readText(log), !Catch::Matchers::ContainsSubstring("refuses a call"));
+}
+
 TEST_CASE("an ARA plugin asks the host to control playback through its format's adapter", "[integration]")
 {
 	const std::string formatName = GENERATE("clap", "vst3");
@@ -369,7 +480,7 @@ TEST_CASE("an ARA plugin asks the host to control playback through its format's 
 	REQUIRE(plugin->init());
 	auto* access = plugin::extension<plugin::RandomAccess>(*plugin);
 	REQUIRE(access != nullptr);
-	REQUIRE(access->openAudioSource(source));
+	REQUIRE(access->openAudioSources({source}, false));
 	const plugin::MusicalContent content = musicalContent();
 	REQUIRE(access->setMusicalContent(content));
 	plugin->onMainThread();
@@ -429,8 +540,8 @@ TEST_CASE("an ARA plugin works in a plugin host process and moves to another one
 	REQUIRE(remote->init());
 	auto* access = plugin::extension<plugin::RandomAccess>(*remote);
 	REQUIRE(access != nullptr);
-	REQUIRE(access->openAudioSource(source));
-	CHECK(!access->openAudioSource(source));
+	REQUIRE(access->openAudioSources({source}, false));
+	CHECK(!access->openAudioSources({source}, false));
 	const plugin::MusicalContent content = musicalContent();
 	REQUIRE(access->setMusicalContent(content));
 	setGain(*remote, 0.25);

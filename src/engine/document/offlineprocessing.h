@@ -62,8 +62,14 @@ namespace gnubase::engine
 		const std::map<ObjectId, MediaFile>& media = {}, double progressBase = 0.0, double progressSpan = 0.95,
 		const OfflineRenderPrefix* rendered = nullptr, const plugin::MusicalContent* musical = nullptr);
 
-	// [job thread] The same, and makes the result the clip's file and processes with clip.applyProcessing, whose other
-	// parameters are given. Returns that command's result.
+	// [job thread] The same, and returns the parameters of the clip.applyProcessing that makes the result the clip's
+	// file and processes, with the others that are given. Adds the files that are left to written, also when it throws.
+	Json renderForClip(Engine& engine, JobContext& job, const MediaFile& source, std::vector<OfflineProcess> stack,
+		const std::filesystem::path& folder, Json parameters, const std::map<ObjectId, MediaFile>& media,
+		const OfflineRenderPrefix* rendered, const plugin::MusicalContent* musical, std::vector<std::string>& written,
+		double progressBase = 0.0, double progressSpan = 0.95);
+
+	// [job thread] The same with that command, whose result it returns. Deletes the files if it throws.
 	Json renderClip(Engine& engine, JobContext& job, const MediaFile& source, std::vector<OfflineProcess> stack,
 		const std::filesystem::path& folder, Json parameters, const std::map<ObjectId, MediaFile>& media = {},
 		const OfflineRenderPrefix* rendered = nullptr, const plugin::MusicalContent* musical = nullptr);

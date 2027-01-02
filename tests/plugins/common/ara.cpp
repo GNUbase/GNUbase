@@ -5,9 +5,12 @@
 // 1 start, 2 stop, 3 set the position to 1.5 s, 4 set the cycle range to 1 s + 2 s, 5 enable the cycle, 6 disable it);
 // with chords in the musical context, its editor does the same as it opens and closes. It reads the project's musical
 // context (tempo, bars, key signatures, chords and tuning) and records what it read in its archive. It plays the
-// edited audio at the project position; without ARA it is silent. The ARA library checks each call of the host and
-// reports a wrong one to it. It reads the audio with a margin on both sides, as plugins do for their analysis, and
-// stays silent if the host calls that an error or the margin isn't silent.
+// edited audio at the project position; without ARA it is silent. An instance that only edits, with the editor of one
+// or several files, plays previews instead, which tell what it got: while the transport is stopped, the gain that it
+// set last, from its first edit on, and while it plays, an eighth for the first file where its region is, two eighths
+// for the second and so on. Of several files it edits the first two when its editor is shown. The ARA library checks
+// each call of the host and reports a wrong one to it. It reads the audio with a margin on both sides, as plugins do
+// for their analysis, and stays silent if the host calls that an error or the margin isn't silent.
 #include "testplugin.h"
 
 #include <ARA_Library/PlugIn/ARAPlug.h>
@@ -193,7 +196,30 @@ namespace gnubase::testplugins
 			const Observed& observed() const { return m_observed; }
 			void markPlaybackRequested() { m_playbackRequested = true; }
 
+			// Audio thread: the preview at that time while the transport plays.
+			float regionAt(double seconds) const
+			{
+				float level = 0.0f;
+				for (size_t i = 0; i < m_regions.size(); ++i)
+					if (seconds >= m_regions[i].start.load() && seconds < m_regions[i].end.load())
+						level += 0.125f * static_cast<float>(i + 1);
+				return level;
+			}
+
 		protected:
+			void didEndEditing() noexcept override
+			{
+				size_t count = 0;
+				for (const auto* sequence : getDocument()->getRegionSequences())
+					for (const auto* region : sequence->getPlaybackRegions())
+						if (count < m_regions.size())
+						{
+							m_regions[count].start = region->getStartInPlaybackTime();
+							m_regions[count].end = region->getEndInPlaybackTime();
+							++count;
+						}
+			}
+
 			void doUpdateMusicalContextContent(ARA::PlugIn::MusicalContext* context,
 				const ARA::ARAContentTimeRange* range, ARA::ContentUpdateScopes /*scopes*/) noexcept override
 			{
@@ -381,6 +407,12 @@ namespace gnubase::testplugins
 			}
 
 		private:
+			struct Region
+			{
+				std::atomic<double> start{0.0};
+				std::atomic<double> end{0.0};
+			};
+			std::array<Region, 4> m_regions;
 			Observed m_observed;
 			bool m_playbackRequested = false;
 		};
@@ -418,8 +450,9 @@ namespace gnubase::testplugins
 
 			void editorShown() override
 			{
-				if (Modification* modification = edited())
-					edit(*modification, modification->gain * 0.5f);
+				const std::vector<Modification*> files = edited();
+				for (size_t i = 0; i < std::min<size_t>(files.size(), 2); ++i)
+					edit(*files[i], files[i]->gain * 0.5f);
 				auto* controller = m_extension.getDocumentController<Controller>();
 				if (controller == nullptr || controller->observed().chordCount == 0)
 					return;
@@ -446,9 +479,10 @@ namespace gnubase::testplugins
 			{
 				TestPlugin::activate(sampleRate, maxFrames);
 				m_audio.clear();
-				const Modification* modification = edited();
-				if (modification == nullptr)
+				m_sampleRate = sampleRate;
+				if (m_extension.getPlaybackRenderer() == nullptr || edited().empty())
 					return;
+				const Modification* modification = edited().front();
 				const auto* source = modification->getAudioSource();
 				const auto frames = static_cast<size_t>(source->getSampleCount());
 				// Not 0, so that what the host leaves out shows.
@@ -476,8 +510,12 @@ namespace gnubase::testplugins
 		protected:
 			void render(const ProcessBlock& block, uint32_t from, uint32_t to) override
 			{
-				const Modification* modification = edited();
-				const float gain = modification != nullptr ? modification->gain.load() : 0.0f;
+				if (m_extension.getEditorRenderer() != nullptr && m_extension.getPlaybackRenderer() == nullptr)
+				{
+					preview(block, from, to);
+					return;
+				}
+				const float gain = edited().empty() ? 0.0f : edited().front()->gain.load();
 				for (uint32_t c = 0; c < block.outputChannels; ++c)
 					for (uint32_t i = from; i < to; ++i)
 					{
@@ -496,8 +534,8 @@ namespace gnubase::testplugins
 					return;
 				if (id == g_gainId)
 				{
-					if (Modification* modification = edited())
-						edit(*modification, static_cast<float>(value));
+					if (const std::vector<Modification*> files = edited(); !files.empty())
+						edit(*files.front(), static_cast<float>(value));
 				}
 				else if (id == g_playbackId)
 				{
@@ -506,6 +544,20 @@ namespace gnubase::testplugins
 			}
 
 		private:
+			// An editor renderer adds to its input.
+			void preview(const ProcessBlock& block, uint32_t from, uint32_t to)
+			{
+				const auto* controller = m_extension.getDocumentController<Controller>();
+				for (uint32_t i = from; i < to; ++i)
+				{
+					const float level = block.playing
+						? controller->regionAt(static_cast<double>(block.position + i) / m_sampleRate)
+						: m_heard.load();
+					for (uint32_t c = 0; c < block.outputChannels; ++c)
+						block.outputs[c][i] = level + (c < block.inputChannels ? block.inputs[c][i] : 0.0f);
+				}
+			}
+
 			void requestPlayback(int action)
 			{
 				auto* controller = m_extension.getDocumentController<Controller>();
@@ -539,17 +591,23 @@ namespace gnubase::testplugins
 				}
 			}
 
-			Modification* edited() const
+			// The files it has, in the order the host gave them.
+			std::vector<Modification*> edited() const
 			{
-				const ARA::PlugIn::PlaybackRenderer* renderer = m_extension.getPlaybackRenderer();
-				if (renderer == nullptr || renderer->getPlaybackRegions().empty())
-					return nullptr;
-				return renderer->getPlaybackRegions().front()->getAudioModification<Modification>();
+				std::vector<Modification*> files;
+				if (const auto* playback = m_extension.getPlaybackRenderer())
+					for (const auto* region : playback->getPlaybackRegions())
+						files.push_back(region->getAudioModification<Modification>());
+				else if (const auto* editor = m_extension.getEditorRenderer())
+					for (const auto* region : editor->getPlaybackRegions())
+						files.push_back(region->getAudioModification<Modification>());
+				return files;
 			}
 
 			void edit(Modification& modification, float gain)
 			{
 				modification.gain = gain;
+				m_heard = gain;
 				m_extension.getDocumentController()->notifyAudioModificationContentChanged(
 					&modification, ARA::ContentUpdateScopes::samplesAreAffected());
 			}
@@ -578,6 +636,8 @@ namespace gnubase::testplugins
 			const std::thread::id m_mainThread = std::this_thread::get_id();
 			ARA::PlugIn::PlugInExtension m_extension;
 			std::vector<std::vector<float>> m_audio;
+			double m_sampleRate = 48000.0;
+			std::atomic<float> m_heard{0.0f}; // the gain it set last
 			int m_chordShows = 0;
 		};
 	}

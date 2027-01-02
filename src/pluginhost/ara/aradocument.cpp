@@ -3,11 +3,14 @@
 
 #include "engine/audiofile/audiofile.h"
 #include "platform/log.h"
+#include "plugin/sourceedits.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <exception>
+#include <optional>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -17,8 +20,18 @@ namespace gnubase::pluginhost::ara
 	{
 		constexpr ARA::ARAAPIGeneration g_oldestGeneration = ARA::kARAAPIGeneration_2_0_Final;
 		constexpr ARA::ARAAPIGeneration g_newestGeneration = ARA::kARAAPIGeneration_2_3_Final;
-		constexpr ARA::ARAPlugInInstanceRoleFlags g_roles =
-			ARA::kARAPlaybackRendererRole | ARA::kARAEditorRendererRole | ARA::kARAEditorViewRole;
+		constexpr ARA::ARAPlugInInstanceRoleFlags g_editingRoles =
+			ARA::kARAEditorRendererRole | ARA::kARAEditorViewRole;
+		constexpr ARA::ARAPlugInInstanceRoleFlags g_roles = ARA::kARAPlaybackRendererRole | g_editingRoles;
+
+		// The id of the audio in edits that don't name it: they are saved with the archive's id and a zero byte before
+		// them, or if the audio had another id, with a line feed and that between the two.
+		constexpr std::string_view g_usualSource = "audio";
+
+		std::string modificationOf(const std::string& source)
+		{
+			return source + "/edit";
+		}
 
 		// A plugin that checks its host's calls reports a wrong one here.
 		void ARA_CALL failedAssertion(
@@ -180,7 +193,22 @@ namespace gnubase::pluginhost::ara
 		};
 	}
 
-	// What the plugin calls: the audio file, the archives, the project's musical content and its change
+	struct Document::Source
+	{
+		explicit Source(plugin::AudioSource file) : audio(std::move(file)) {}
+
+		const plugin::AudioSource audio;
+		const std::string modificationId = modificationOf(audio.id);
+		ARA::ARAAudioSourceRef source = nullptr;
+		ARA::ARAAudioModificationRef modification = nullptr;
+		ARA::ARAPlaybackRegionRef region = nullptr;
+		// Edits that were loaded from a document that had the audio under another id, and what the plugin saves of
+		// them, which has the id it has here: as long as nobody edits them, save gives back those that were loaded.
+		std::vector<uint8_t> loaded;
+		std::vector<uint8_t> unchanged;
+	};
+
+	// What the plugin calls: the audio files, the archives, the project's musical content and its change
 	// notifications; the plugin's playback requests go to the host's transport.
 	class Document::Host final : public ARA::Host::AudioAccessControllerInterface,
 								 public ARA::Host::ArchivingControllerInterface,
@@ -189,10 +217,8 @@ namespace gnubase::pluginhost::ara
 								 public ARA::Host::PlaybackControllerInterface
 	{
 	public:
-		Host(plugin::AudioSource source, std::function<void()> edited,
-			std::function<void(const plugin::PlaybackRequest&)> playback)
-			: m_source(std::move(source)), m_onEdited(std::move(edited)), m_onPlayback(std::move(playback)),
-			  m_instance(this, this, this, this, this)
+		Host(std::function<void()> edited, std::function<void(const plugin::PlaybackRequest&)> playback)
+			: m_onEdited(std::move(edited)), m_onPlayback(std::move(playback)), m_instance(this, this, this, this, this)
 		{
 		}
 
@@ -204,15 +230,16 @@ namespace gnubase::pluginhost::ara
 
 		// AudioAccessControllerInterface, any thread
 		ARA::ARAAudioReaderHostRef createAudioReaderForSource(
-			ARA::ARAAudioSourceHostRef /*source*/, bool use64BitSamples) noexcept override
+			ARA::ARAAudioSourceHostRef source, bool use64BitSamples) noexcept override
 		{
 			try
 			{
+				const plugin::AudioSource& audio = objectOf<Source>(source).audio;
 				auto reader = std::make_unique<AudioReader>();
-				reader->file = engine::AudioFileReader::open(m_source.path);
+				reader->file = engine::AudioFileReader::open(audio.path);
 				reader->channels = static_cast<size_t>(reader->file->info().channels);
 				reader->doubles = use64BitSamples;
-				if (reader->channels != m_source.channelCount)
+				if (reader->channels != audio.channelCount)
 					return nullptr;
 				return refTo<ARA::ARAAudioReaderHostRef>(reader.release());
 			}
@@ -514,7 +541,6 @@ namespace gnubase::pluginhost::ara
 			}
 		}
 
-		const plugin::AudioSource m_source;
 		const std::function<void()> m_onEdited;
 		const std::function<void(const plugin::PlaybackRequest&)> m_onPlayback;
 		plugin::MusicalContent m_musical;
@@ -528,8 +554,9 @@ namespace gnubase::pluginhost::ara
 	{
 	}
 
-	std::unique_ptr<Document> Document::open(const ARA::ARAFactory& factory, const plugin::AudioSource& source,
-		const Bind& bind, std::function<void()> edited, std::function<void(const plugin::PlaybackRequest&)> playback)
+	std::unique_ptr<Document> Document::open(const ARA::ARAFactory& factory,
+		const std::vector<plugin::AudioSource>& sources, bool editing, const Bind& bind, std::function<void()> edited,
+		std::function<void(const plugin::PlaybackRequest&)> playback)
 	{
 		if (factory.lowestSupportedApiGeneration > g_newestGeneration ||
 			factory.highestSupportedApiGeneration < g_oldestGeneration)
@@ -538,22 +565,25 @@ namespace gnubase::pluginhost::ara
 			return nullptr;
 		}
 		std::unique_ptr<Document> document(
-			new Document(factory, std::make_unique<Host>(source, std::move(edited), std::move(playback))));
-		if (!document->create(source, bind))
+			new Document(factory, std::make_unique<Host>(std::move(edited), std::move(playback))));
+		if (sources.empty() || !document->create(sources, editing, bind))
 			return nullptr;
 		return document;
 	}
 
-	bool Document::create(const plugin::AudioSource& source, const Bind& bind)
+	bool Document::create(const std::vector<plugin::AudioSource>& sources, bool editing, const Bind& bind)
 	{
 		try
 		{
-			const engine::AudioFileInfo info = engine::AudioFileReader::open(source.path)->info();
-			if (info.channels != static_cast<int>(source.channelCount) || info.sampleRate != source.sampleRate ||
-				info.frames != static_cast<int64_t>(source.frames))
+			for (const plugin::AudioSource& source : sources)
 			{
-				logging::error("ARA: the audio file has another format than the engine says");
-				return false;
+				const engine::AudioFileInfo info = engine::AudioFileReader::open(source.path)->info();
+				if (info.channels != static_cast<int>(source.channelCount) || info.sampleRate != source.sampleRate ||
+					info.frames != static_cast<int64_t>(source.frames))
+				{
+					logging::error("ARA: the audio file has another format than the engine says");
+					return false;
+				}
 			}
 		}
 		catch (const std::exception& error)
@@ -571,7 +601,7 @@ namespace gnubase::pluginhost::ara
 		m_factoryUses = &factories;
 
 		const ARA::Host::Properties<ARA_STRUCT_MEMBER(ARADocumentProperties, name)> documentProperties = {
-			source.name.c_str()};
+			sources.front().name.c_str()};
 		const ARA::ARADocumentControllerInstance* controller =
 			m_factory.createDocumentControllerWithDocument(m_host->instance(), &documentProperties);
 		if (controller == nullptr)
@@ -580,66 +610,92 @@ namespace gnubase::pluginhost::ara
 			return false;
 		}
 		m_controller = std::make_unique<ARA::Host::DocumentController>(controller);
-		m_instance = bind(m_controller->getRef(), g_roles, g_roles);
-		if (m_instance == nullptr || m_instance->playbackRendererInterface == nullptr)
+		m_plays = !editing;
+		m_instance = bind(m_controller->getRef(), g_roles, editing ? g_editingRoles : g_roles);
+		if (m_instance == nullptr || (m_plays && m_instance->playbackRendererInterface == nullptr))
 		{
 			logging::error("ARA: the plugin takes no document");
 			return false;
 		}
 
+		const char* const name = sources.front().name.c_str();
 		m_controller->beginEditing();
 		const ARA::Host::Properties<ARA_STRUCT_MEMBER(ARAMusicalContextProperties, color)> contextProperties = {
-			source.name.c_str(), 0, nullptr};
+			name, 0, nullptr};
 		m_context = m_controller->createMusicalContext(refTo<ARA::ARAMusicalContextHostRef>(this), &contextProperties);
 		const ARA::Host::Properties<ARA_STRUCT_MEMBER(ARARegionSequenceProperties, color)> sequenceProperties = {
-			source.name.c_str(), 0, m_context, nullptr};
+			name, 0, m_context, nullptr};
 		m_sequence =
 			m_controller->createRegionSequence(refTo<ARA::ARARegionSequenceHostRef>(this), &sequenceProperties);
-		const ARA::Host::Properties<ARA_STRUCT_MEMBER(ARAAudioSourceProperties, channelArrangement)> sourceProperties =
-			{source.name.c_str(), source.id.c_str(), static_cast<ARA::ARASampleCount>(source.frames), source.sampleRate,
-				static_cast<ARA::ARAChannelCount>(source.channelCount), ARA::kARAFalse,
-				ARA::kARAChannelArrangementUndefined, nullptr};
-		m_source = m_controller->createAudioSource(refTo<ARA::ARAAudioSourceHostRef>(this), &sourceProperties);
-		const std::string modificationId = source.id + "/edit";
-		const ARA::Host::Properties<ARA_STRUCT_MEMBER(ARAAudioModificationProperties, persistentID)>
-			modificationProperties = {source.name.c_str(), modificationId.c_str()};
-		m_modification = m_controller->createAudioModification(
-			m_source, refTo<ARA::ARAAudioModificationHostRef>(this), &modificationProperties);
-		const double seconds = static_cast<double>(source.frames) / source.sampleRate;
-		const ARA::Host::Properties<ARA_STRUCT_MEMBER(ARAPlaybackRegionProperties, color)> regionProperties = {
-			ARA::kARAPlaybackTransformationNoChanges, 0.0, seconds, 0.0, seconds, m_context, m_sequence,
-			source.name.c_str(), nullptr};
-		m_region = m_controller->createPlaybackRegion(
-			m_modification, refTo<ARA::ARAPlaybackRegionHostRef>(this), &regionProperties);
+		for (const plugin::AudioSource& audio : sources)
+		{
+			Source& made = *m_sources.emplace_back(std::make_unique<Source>(audio));
+			const ARA::Host::Properties<ARA_STRUCT_MEMBER(ARAAudioSourceProperties, channelArrangement)>
+				sourceProperties = {audio.name.c_str(), made.audio.id.c_str(),
+					static_cast<ARA::ARASampleCount>(audio.frames), audio.sampleRate,
+					static_cast<ARA::ARAChannelCount>(audio.channelCount), ARA::kARAFalse,
+					ARA::kARAChannelArrangementUndefined, nullptr};
+			made.source = m_controller->createAudioSource(refTo<ARA::ARAAudioSourceHostRef>(&made), &sourceProperties);
+			const ARA::Host::Properties<ARA_STRUCT_MEMBER(ARAAudioModificationProperties, persistentID)>
+				modificationProperties = {audio.name.c_str(), made.modificationId.c_str()};
+			made.modification = m_controller->createAudioModification(
+				made.source, refTo<ARA::ARAAudioModificationHostRef>(&made), &modificationProperties);
+			place(made, 0.0); // until the first musical content
+		}
 		m_controller->endEditing();
-		m_controller->enableAudioSourceSamplesAccess(m_source, true);
-
-		ARA::Host::PlaybackRenderer(m_instance).addPlaybackRegion(m_region);
-		if (ARA::Host::EditorRenderer renderer(m_instance); renderer.isProvided())
-			renderer.addPlaybackRegion(m_region);
+		std::vector<ARA::ARAPlaybackRegionRef> regions;
+		for (const std::unique_ptr<Source>& each : m_sources)
+		{
+			m_controller->enableAudioSourceSamplesAccess(each->source, true);
+			if (m_plays)
+				ARA::Host::PlaybackRenderer(m_instance).addPlaybackRegion(each->region);
+			if (ARA::Host::EditorRenderer renderer(m_instance); renderer.isProvided())
+				renderer.addPlaybackRegion(each->region);
+			regions.push_back(each->region);
+		}
 		if (ARA::Host::EditorView view(m_instance); view.isProvided())
 		{
 			const ARA::SizedStruct<ARA_STRUCT_MEMBER(ARAViewSelection, timeRange)> selection = {
-				1U, &m_region, 0U, nullptr, nullptr};
+				regions.size(), regions.data(), 0U, nullptr, nullptr};
 			view.notifySelection(&selection); // the editor shows the audio
 		}
 		return true;
+	}
+
+	void Document::place(Source& source, double seconds) const
+	{
+		const double length = static_cast<double>(source.audio.frames) / source.audio.sampleRate;
+		const ARA::Host::Properties<ARA_STRUCT_MEMBER(ARAPlaybackRegionProperties, color)> properties = {
+			ARA::kARAPlaybackTransformationNoChanges, 0.0, length, seconds, length, m_context, m_sequence,
+			source.audio.name.c_str(), nullptr};
+		if (source.region == nullptr)
+			source.region = m_controller->createPlaybackRegion(
+				source.modification, refTo<ARA::ARAPlaybackRegionHostRef>(&source), &properties);
+		else
+			m_controller->updatePlaybackRegionProperties(source.region, &properties);
 	}
 
 	Document::~Document()
 	{
 		if (m_controller)
 		{
-			if (m_region != nullptr)
+			if (!m_sources.empty())
 			{
-				ARA::Host::PlaybackRenderer(m_instance).removePlaybackRegion(m_region);
-				if (ARA::Host::EditorRenderer renderer(m_instance); renderer.isProvided())
-					renderer.removePlaybackRegion(m_region);
-				m_controller->enableAudioSourceSamplesAccess(m_source, false);
+				for (const std::unique_ptr<Source>& each : m_sources)
+				{
+					if (m_plays)
+						ARA::Host::PlaybackRenderer(m_instance).removePlaybackRegion(each->region);
+					if (ARA::Host::EditorRenderer renderer(m_instance); renderer.isProvided())
+						renderer.removePlaybackRegion(each->region);
+					m_controller->enableAudioSourceSamplesAccess(each->source, false);
+				}
 				m_controller->beginEditing();
-				m_controller->destroyPlaybackRegion(m_region);
-				m_controller->destroyAudioModification(m_modification);
-				m_controller->destroyAudioSource(m_source);
+				for (const std::unique_ptr<Source>& each : m_sources)
+				{
+					m_controller->destroyPlaybackRegion(each->region);
+					m_controller->destroyAudioModification(each->modification);
+					m_controller->destroyAudioSource(each->source);
+				}
 				m_controller->destroyRegionSequence(m_sequence);
 				m_controller->destroyMusicalContext(m_context);
 				m_controller->endEditing();
@@ -658,30 +714,96 @@ namespace gnubase::pluginhost::ara
 
 	bool Document::save(std::vector<uint8_t>& data)
 	{
+		std::vector<std::vector<uint8_t>> edits(m_sources.size());
+		for (size_t i = 0; i < m_sources.size(); ++i)
+		{
+			Source& source = *m_sources[i];
+			if (!store(source, edits[i]))
+				return false;
+			if (!source.loaded.empty() && edits[i] == source.unchanged)
+				edits[i] = source.loaded;
+		}
+		data = edits.size() == 1 ? std::move(edits.front()) : plugin::packEdits(edits);
+		return true;
+	}
+
+	bool Document::store(Source& source, std::vector<uint8_t>& data)
+	{
 		const std::string_view id = m_factory.documentArchiveID;
 		data.assign(id.begin(), id.end());
+		if (source.audio.id != g_usualSource)
+		{
+			data.push_back('\n');
+			data.insert(data.end(), source.audio.id.begin(), source.audio.id.end());
+		}
 		data.push_back(0);
 		m_host->setArchiveStart(data.size());
-		return m_controller->storeObjectsToArchive(refTo<ARA::ARAArchiveWriterHostRef>(&data), nullptr);
+		// Also what the plugin keeps for the document as a whole, as the clip's edits are a document of their own when
+		// they are played.
+		const ARA::SizedStruct<ARA_STRUCT_MEMBER(ARAStoreObjectsFilter, audioModificationRefs)> filter = {
+			ARA::kARATrue, 1U, &source.source, 1U, &source.modification};
+		return m_controller->storeObjectsToArchive(
+			refTo<ARA::ARAArchiveWriterHostRef>(&data), m_sources.size() == 1 ? nullptr : &filter);
+	}
+
+	bool Document::readable(const std::vector<uint8_t>& data) const
+	{
+		const auto end = std::find_if(data.begin(), data.end(), [](uint8_t each) { return each == 0 || each == '\n'; });
+		if (std::find(end, data.end(), uint8_t{0}) == data.end())
+			return false;
+		const std::string id(data.begin(), end);
+		bool known = id == m_factory.documentArchiveID;
+		for (ARA::ARASize i = 0; !known && i < m_factory.compatibleDocumentArchiveIDsCount; ++i)
+			known = id == m_factory.compatibleDocumentArchiveIDs[i];
+		return known;
+	}
+
+	bool Document::restore(Source& source, const std::vector<uint8_t>& data, bool document)
+	{
+		const auto header = std::find(data.begin(), data.end(), uint8_t{0});
+		const auto line = std::find(data.begin(), header, uint8_t{'\n'});
+		const std::string from = line == header ? std::string(g_usualSource) : std::string(line + 1, header);
+		ArchiveReader archive;
+		archive.id.assign(data.begin(), line);
+		const auto start = static_cast<size_t>(header - data.begin()) + 1;
+		archive.data = data.data() + start;
+		archive.size = data.size() - start;
+		const bool renamed = from != source.audio.id;
+		source.loaded = renamed ? data : std::vector<uint8_t>();
+		source.unchanged.clear();
+		const std::string fromModification = modificationOf(from);
+		const ARA::ARAPersistentID archivedSource = from.c_str();
+		const ARA::ARAPersistentID currentSource = source.audio.id.c_str();
+		const ARA::ARAPersistentID archivedModification = fromModification.c_str();
+		const ARA::ARAPersistentID currentModification = source.modificationId.c_str();
+		const ARA::SizedStruct<ARA_STRUCT_MEMBER(ARARestoreObjectsFilter, audioModificationCurrentIDs)> filter = {
+			document ? ARA::kARATrue : ARA::kARAFalse, 1U, &archivedSource, &currentSource, 1U, &archivedModification,
+			&currentModification};
+		return m_controller->restoreObjectsFromArchive(
+			refTo<ARA::ARAArchiveReaderHostRef>(&archive), m_sources.size() == 1 && !renamed ? nullptr : &filter);
 	}
 
 	bool Document::load(const uint8_t* data, size_t size)
 	{
-		const uint8_t* end = std::find(data, data + size, uint8_t{0});
-		if (end == data + size)
+		std::vector<std::vector<uint8_t>> edits;
+		if (m_sources.size() == 1)
+			edits.emplace_back(data, data + size);
+		else if (std::optional<std::vector<std::vector<uint8_t>>> each =
+					 plugin::unpackEdits(data, size, m_sources.size()))
+			edits = std::move(*each);
+		const auto missing = [this](const std::vector<uint8_t>& each) { return m_sources.size() > 1 && each.empty(); };
+		if (edits.empty() ||
+			!std::all_of(edits.begin(), edits.end(),
+				[&](const std::vector<uint8_t>& each) { return missing(each) || readable(each); }))
 			return false;
-		ArchiveReader archive;
-		archive.id.assign(data, end);
-		archive.data = end + 1;
-		archive.size = size - archive.id.size() - 1;
-		bool known = archive.id == m_factory.documentArchiveID;
-		for (ARA::ARASize i = 0; !known && i < m_factory.compatibleDocumentArchiveIDsCount; ++i)
-			known = archive.id == m_factory.compatibleDocumentArchiveIDs[i];
-		if (!known)
-			return false;
+		// What the plugin keeps for the document as a whole is that of the first file, and ARA wants it to come last.
+		// It stays as it is if only some files get other edits.
+		const bool whole = std::none_of(edits.begin(), edits.end(), missing);
+		bool restored = true;
 		m_controller->beginEditing();
-		const bool restored =
-			m_controller->restoreObjectsFromArchive(refTo<ARA::ARAArchiveReaderHostRef>(&archive), nullptr);
+		for (size_t i = m_sources.size(); i-- > 0;)
+			if (!missing(edits[i]))
+				restored = restore(*m_sources[i], edits[i], whole && i == 0) && restored;
 		// Restoring edits can replace the plugin's musical context with the one in the archive: give it the project's
 		// again in the same editing session.
 		if (m_host->hasMusicalContent())
@@ -691,12 +813,16 @@ namespace gnubase::pluginhost::ara
 		// What the plugin reports about the restored edits and the content is no edit.
 		m_controller->notifyModelUpdates();
 		static_cast<void>(m_host->takeEdited());
+		for (const std::unique_ptr<Source>& each : m_sources)
+			if (!each->loaded.empty() && each->unchanged.empty() && !store(*each, each->unchanged))
+				each->loaded.clear();
 		return restored;
 	}
 
 	bool Document::setMusicalContent(const plugin::MusicalContent& content)
 	{
-		if (!m_controller || m_context == nullptr || !validMusicalContent(content))
+		if (!m_controller || m_context == nullptr || !validMusicalContent(content) ||
+			(!content.places.empty() && content.places.size() != m_sources.size()))
 			return false;
 		// First pass on what the plugin reported before: that was a real edit, not one of the content below.
 		m_controller->notifyModelUpdates();
@@ -705,6 +831,8 @@ namespace gnubase::pluginhost::ara
 		m_host->setMusicalContent(content);
 		m_controller->beginEditing();
 		m_controller->updateMusicalContextContent(m_context, nullptr, ARA::ContentUpdateScopes::everythingIsAffected());
+		for (size_t i = 0; i < content.places.size(); ++i)
+			place(*m_sources[i], content.places[i] - content.startSeconds);
 		m_controller->endEditing();
 		// What the plugin reports about new content is no edit.
 		m_controller->notifyModelUpdates();

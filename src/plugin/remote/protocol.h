@@ -68,10 +68,10 @@ namespace gnubase::plugin::remote
 		SetLowLatency = 36,       // enabled; Reply: 1 if the plugin took the mode, 0 if not. Only while inactive
 		NoteExpressions = 37,     // port, channel; Reply: a count, then each NoteExpressionInfo
 		GuiCapture = 38,          // Reply: width, height and the pixels of the editor's frame (EditorImage)
-		OpenAudioSource = 39,     // AudioSource; Reply: 1 if the plugin took it, 0 if not. Only while inactive
-		HostMenuClosed = 40,      // popup id, chosen, action (MenuPopup::hostMenuClosed); Reply: nothing
-		GuiDock = 41,             // docked, then an EditorArea; Reply: 1 if the editor's frame is there now, 0 if not
-		SetMusicalContent = 42,   // MusicalContent; Reply: 1 if the plugin took it, 0 if not
+		OpenAudioSources = 39, // editing, AudioSources; Reply: 1 if the plugin took them, 0 if not. Only while inactive
+		HostMenuClosed = 40,   // popup id, chosen, action (MenuPopup::hostMenuClosed); Reply: nothing
+		GuiDock = 41,          // docked, then an EditorArea; Reply: 1 if the editor's frame is there now, 0 if not
+		SetMusicalContent = 42,       // MusicalContent; Reply: 1 if the plugin took it, 0 if not
 		GuiSetAllowWindowResize = 43, // allow; Reply: 1 if the plugin process took it, 0 if not
 		GuiFrameBounds = 44, // Reply: 1 if there is a frame window, then x (i32), y (i32), width, height; else 0
 
@@ -380,8 +380,8 @@ namespace gnubase::plugin::remote
 	bool read(Reader& reader, PresetInfo& preset);
 	void write(Writer& writer, const std::vector<RemoteControlsPage>& pages);
 	bool read(Reader& reader, std::vector<RemoteControlsPage>& pages);
-	void write(Writer& writer, const AudioSource& source);
-	bool read(Reader& reader, AudioSource& source);
+	void write(Writer& writer, const std::vector<AudioSource>& sources);
+	bool read(Reader& reader, std::vector<AudioSource>& sources);
 	void write(Writer& writer, const MusicalContent& content);
 	bool read(Reader& reader, MusicalContent& content);
 	void write(Writer& writer, const PlaybackRequest& request);

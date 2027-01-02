@@ -2223,7 +2223,7 @@ namespace gnubase::pluginhost::vst3
 	// ---- State and presets ----
 
 #ifdef GNUBASE_PLUGINHOST_ARA
-	bool Vst3Plugin::openAudioSource(const plugin::AudioSource& source)
+	bool Vst3Plugin::openAudioSources(const std::vector<plugin::AudioSource>& sources, bool editing)
 	{
 		if (!m_initialized || m_active || m_ara == nullptr || m_araEntry == nullptr || m_araDocument)
 			return false;
@@ -2231,7 +2231,7 @@ namespace gnubase::pluginhost::vst3
 		if (factory == nullptr)
 			return false;
 		m_araDocument = ara::Document::open(
-			*factory, source, [this](auto controller, auto known, auto assigned)
+			*factory, sources, editing, [this](auto controller, auto known, auto assigned)
 			{ return m_araEntry->bindToDocumentControllerWithRoles(controller, known, assigned); },
 			[this] { stateDirty(); },
 			[this](const plugin::PlaybackRequest& request)

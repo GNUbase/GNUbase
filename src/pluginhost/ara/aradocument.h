@@ -16,10 +16,11 @@
 namespace gnubase::pluginhost::ara
 {
 	// The host's side of ARA 2 for one plugin instance (docs/features/extensions.md), for the CLAP and VST3 adapters:
-	// a document with one audio source, an audio file, and one modification of it, which one region plays at 0 s on
-	// the plugin's timeline. Musical content's startSeconds is where that sits in the project: the plugin sees the
-	// tempo entries at times from there and its position and cycle requests come back in project time. The instance is
-	// the document's playback renderer, editor renderer and editor view.
+	// a document with an audio source for each audio file, one modification of it and one region that plays it. The
+	// first region is at 0 s on the plugin's timeline. Musical content's startSeconds is where that sits in the
+	// project: the plugin sees the tempo entries, and with several files the other regions, at times from there, and
+	// its position and cycle requests come back in project time. The instance is the document's playback renderer,
+	// editor renderer and editor view, or for editing only the last two, so that it plays nothing but its previews.
 	//
 	// Every method runs on the main thread. The plugin reads the file from any thread.
 	class Document
@@ -29,12 +30,12 @@ namespace gnubase::pluginhost::ara
 		using Bind = std::function<const ARA::ARAPlugInExtensionInstance*(ARA::ARADocumentControllerRef controller,
 			ARA::ARAPlugInInstanceRoleFlags known, ARA::ARAPlugInInstanceRoleFlags assigned)>;
 
-		// Opens the file as the instance's document. `edited` is called on the main thread, from update(), when the
+		// Opens the files as the instance's document. `edited` is called on the main thread, from update(), when the
 		// plugin changed what it plays or what it saves. `playback` receives the editor's transport requests on the
-		// main thread. Null if the plugin or the file can't be used; the log says why.
-		static std::unique_ptr<Document> open(const ARA::ARAFactory& factory, const plugin::AudioSource& source,
-			const Bind& bind, std::function<void()> edited,
-			std::function<void(const plugin::PlaybackRequest&)> playback = {});
+		// main thread. Null if the plugin or a file can't be used; the log says why.
+		static std::unique_ptr<Document> open(const ARA::ARAFactory& factory,
+			const std::vector<plugin::AudioSource>& sources, bool editing, const Bind& bind,
+			std::function<void()> edited, std::function<void(const plugin::PlaybackRequest&)> playback = {});
 		// Before the instance is destroyed, once it is inactive and without an editor.
 		~Document();
 		Document(const Document&) = delete;
@@ -42,9 +43,11 @@ namespace gnubase::pluginhost::ara
 		Document(Document&&) = delete;
 		Document& operator=(Document&&) = delete;
 
-		// The plugin's edits, with the id of their archive format, which the plugin needs to read them again.
+		// The plugin's edits, with the id of their archive format, which the plugin needs to read them again; of
+		// several files as plugin::packEdits puts them together, each as if it were a document's only one.
 		bool save(std::vector<uint8_t>& data);
-		// Replaces the edits by saved ones, which isn't an edit: `edited` isn't called for it.
+		// Replaces the edits by saved ones, which isn't an edit: `edited` isn't called for it. A file's edits may come
+		// from a document that had it under another id. Of several files, those without saved edits keep theirs.
 		bool load(const uint8_t* data, size_t size);
 		// Gives the plugin the project's musical context (tempo, bars, key signatures, chords, tuning) and tells it
 		// that the content changed. False for content that can't be a valid ARA timeline.
@@ -54,9 +57,16 @@ namespace gnubase::pluginhost::ara
 
 	private:
 		class Host;
+		struct Source;
 
 		Document(const ARA::ARAFactory& factory, std::unique_ptr<Host> host);
-		bool create(const plugin::AudioSource& source, const Bind& bind);
+		bool create(const std::vector<plugin::AudioSource>& sources, bool editing, const Bind& bind);
+		bool store(Source& source, std::vector<uint8_t>& data);
+		// Within an editing session.
+		bool restore(Source& source, const std::vector<uint8_t>& data, bool document);
+		bool readable(const std::vector<uint8_t>& data) const;
+		// Places the source's region at that time of the plugin's timeline, making it first if there is none.
+		void place(Source& source, double seconds) const;
 
 		const ARA::ARAFactory& m_factory;
 		std::unique_ptr<Host> m_host; // outlives the controller, which calls it
@@ -64,9 +74,8 @@ namespace gnubase::pluginhost::ara
 		const ARA::ARAPlugInExtensionInstance* m_instance = nullptr;
 		ARA::ARAMusicalContextRef m_context = nullptr;
 		ARA::ARARegionSequenceRef m_sequence = nullptr;
-		ARA::ARAAudioSourceRef m_source = nullptr;
-		ARA::ARAAudioModificationRef m_modification = nullptr;
-		ARA::ARAPlaybackRegionRef m_region = nullptr;
+		std::vector<std::unique_ptr<Source>> m_sources; // the plugin's references to them are their addresses
+		bool m_plays = false;                           // the instance is a playback renderer
 		std::map<const ARA::ARAFactory*, int>* m_factoryUses = nullptr;
 	};
 }
