@@ -32,6 +32,29 @@ equalizer and the strip's dynamics, and their controls in the mixer. The fader a
 - **Strip** (pp. 481–488): a noise `gate` (threshold, range, attack, release), a `compressor` (threshold, ratio,
   attack, release, makeup gain) and a brickwall `limiter` (threshold, the highest level any sample leaves at, and
   release; 1 ms of look-ahead), each with `on`; and the modules below.
+- **Compressor types** (#3370, pp. 482–484, 505–507): `compressor.type` chooses the `standard` compressor, the `tube` or
+  the `vintage` one, whose settings are in `tubeCompressor` and `vintageCompressor`. Those two have a fixed threshold of
+  -20 dB, over which their `input` gain pushes the signal, and an `output` gain, `attack`, `release`, a `mix` with the
+  input and a `ratio`: `low` (3:1) or `high` (10:1) for the tube compressor, `2:1`, `4:1`, `8:1` or `20:1` for the
+  vintage one. The tube compressor's `drive` bends the compressed signal along the tube's curve, not at all at 0 dB, and
+  `character` keeps the lows out of that and adds overtones to the highs. With the vintage compressor's `punch` the
+  reduction sets in over 10 ms more, so that the start of a sound passes even with a short attack.
+- **Automatic release and makeup** (#3370, pp. 482–488): with `autoRelease` the gate, each compressor and the limiters
+  (not the maximizer) find their release from the sound: the squared ratio of its average to its peak level over 200 ms,
+  from 10 ms after hits to 500 ms while a sound holds (`dsp::AutoRelease`). The standard compressor's `autoMakeup` gives
+  back half of what a signal at 0 dB loses, instead of the makeup gain.
+- **Detection filters** (#3370, pp. 482, 506): with `filter` the gate and the tube compressor detect what a filter at
+  `filterFrequency` with the Q `filterQ` lets through, a band-pass for the gate and `filterType` (`lowPass`, `bandPass`
+  or `highPass`) for the tube compressor; `listen` plays that instead of the module's output.
+- **Side-chains** (#3370, pp. 482–486): the gate, the compressor of any type and the tools have a side-chain input each.
+  `channel.setSideChain` gives a channel's strip their sources, a list as a plugin's
+  ([plugin-slots.md](plugin-slots.md#side-chain-sources-74)) with the inputs 0 for the gate, 1 for the compressor and 2
+  for the tools, and `channel.sideChainRouting` describes them. While a module's `sideChain` switch is on and it has a
+  source, it goes by that instead of the channel's own sound, with the gate's or tube compressor's filter on it. The
+  channel has them as `stripSideChain`; loops are refused, a removed channel's go, and the copy of a track has none. The
+  sources are sends into the channel's own node (`RenderChannel::stripSideChain`), which then is apart from its source's,
+  so that the graph lines them up with the audio that reaches the strip. Busses have no sources: their switches do
+  nothing.
 - **Tools** (#3370, pp. 485–486): `tools` has `on` and the `type` that plays, `deEsser` or `envelopeShaper`, whose
   settings are in objects of their own, so that they stay while the other one plays. The `deEsser` lowers the band from
   `lowFrequency` to `highFrequency` with a bell filter while that band is above the `threshold`, by the share of what is
@@ -44,10 +67,13 @@ equalizer and the strip's dynamics, and their controls in the mixer. The fader a
   (`lowFilter`, its gain), a cut of 12 dB per octave (`highFilter`, its frequency, off at 20 kHz) and the `output` gain.
   For tape, `dual` runs two machines one after the other, which share the drive, and `autoGain` takes half of the
   drive's decibels back.
-- **Limiter or maximizer** (pp. 487–488, 507–508): `limiter.type` chooses between the `brickwall` limiter and the
-  `maximizer`, whose settings are in `maximizer`: `optimize`, the gain into the limiting, `output`, the highest level,
-  `mix`, the limited signal's share, whose rest is the input, not limited, and `softClip`, which bends peaks from 3.5 dB
-  over the output down to it. Both are one core with the same 1 ms of look-ahead.
+- **Limiters and maximizer** (pp. 487–488, 507–508): `limiter.type` chooses between the `brickwall` limiter, the
+  `standard` limiter, whose settings are in `standardLimiter`: `input`, the gain into the limiting, `output`, the highest
+  level, and `release`, and the `maximizer`, whose settings are in `maximizer`: `optimize`, the gain into the limiting,
+  `output`, the highest level, `mix`, the limited signal's share, whose rest is the input, not limited, `softClip`, which
+  bends peaks from 3.5 dB over the output down to it, and the `mode`. The `classic` one releases over 50 ms; the `modern`
+  one has a `release` and `recover`, the share of the reduction that goes within 5 ms when the release begins. All of
+  them are one core with the same 1 ms of look-ahead.
 - **Signal flow**: the channel's source (what plays or the input), then the pre gain and phase and the cut filters, then
   the plugin slots, then the gate, the compressor, the equalizer, the tools, the saturation and the limiter or
   maximizer, then the fader and the panner. This is the reference's default order of the strip's modules (p. 504).
@@ -59,7 +85,8 @@ equalizer and the strip's dynamics, and their controls in the mixer. The fader a
 - **Processing**: `StripSections` (`src/engine/audio/stripsections.h`) runs the sections on the DSP cores of the
   built-in effects ([processors.md](processors.md)): one `dsp::Equalizer` for the cuts (its first and last band),
   another for the four bands, the gate, compressor and limiter cores, the drum chain's transient shaper as the envelope
-  shaper, and the de-esser and the saturation in `src/engine/dsp/stripmodules.h`. The channel keeps it across graph
+  shaper, and the tube and vintage compressors (`DrivenCompressor`), the detection filter (`StripDetector`), the de-esser
+  and the saturation in `src/engine/dsp/stripmodules.h`. The channel keeps it across graph
   rebuilds (`ChannelState`). Its values arrive as parameter events from the channel's `AutomationPlayer`, with the
   fader's (parameter `g_stripEvents` plus the parameter's id): the static values whenever they change, and the
   automation as it plays. It applies each one at its sample on the audio thread, splitting the block there, without
@@ -69,7 +96,7 @@ equalizer and the strip's dynamics, and their controls in the mixer. The fader a
   morph, so resending every band glides as sending only the one that changed (`dsp::Equalizer` ignores a value a band
   already has); dynamics start afresh when they come on, and the modules but the limiter crossfade with their input over
   5 ms when they switch on or off, so neither the compressor's reduction and makeup nor a closed gate jumps in or out;
-  the tools do so with each other when their type changes. The user setting `audio.eqTransition` switches that: soft,
+  the tools and the compressors do so with each other when their type changes. The user setting `audio.eqTransition` switches that: soft,
   the default, is this gliding; quick makes the cuts and the equalizer take their changes at once, as EQ/Filter
   Transition in the mixers' Functions menu sets it (pp. 461-462). Sections that are off cost nothing: an equalizer runs
   while a band is on and 100 ms after the last one went off, to glide out, and the output of a strip with everything off
@@ -94,10 +121,11 @@ equalizer and the strip's dynamics, and their controls in the mixer. The fader a
   with its range, unit and options, and a target of automation lanes ([automation.md](automation.md),
   [parameters.md](parameters.md)): the pre section 0 to 7 (gain, phase, then the low and the high cut's switch,
   frequency and slope), the EQ's bypass 10 and band n's switch, type (bands 1 and 4: bell, shelf, cut), frequency, gain
-  and Q at 10n+1 to 10n+5, the gate 50 to 54, the compressor 60 to 65, the limiter 70 to 72 and its type 73, the
-  maximizer 74 to 77, the tools 120 and 121, the de-esser 122 to 129, the envelope shaper 130 to 133 and the saturation
-  140 to 147, each switch first. `g_stripFields` in the same file has the keys of the modules' settings from the tools
-  on, from which the JSON, the schemas and the values of the parameters are made. Switches are 0 or 1, the slopes (6 to
+  and Q at 10n+1 to 10n+5, the gate 50 to 59, the compressor 60 to 68, the limiter 70 to 73 and 78, the maximizer 74 to
+  77, 79, 150 and 151, the standard limiter 152 to 155, the tube compressor 160 to 173, the vintage compressor 180 to
+  187, the side-chain switches 110 to 112, the tools 120 and 121, the de-esser 122 to 129, the envelope shaper 130 to 133
+  and the saturation 140 to 147, each switch first. `g_stripFields` in the same file has the keys of the settings in
+  `StripModules`, those that came with #3370, from which the JSON, the schemas and the values of the parameters are made. Switches are 0 or 1, the slopes (6 to
   48 dB per octave) and band types stepped choices, so their lanes are step curves. `automationLane.targets` groups them
   as Pre, Equalizer and Strip. `parameter.set` of the equalizer's and the dynamics' parameters passes the change on to
   the other channels of the channel's link group by as much as it moved, as `channel.set` does; the pre section's stays
@@ -159,12 +187,14 @@ changes, a press and its drag as one undo step, and it follows the engine's sett
 do. In the Strip section a bar under each module's controls (`.mixer-reduction`, #2925) shows its gain reduction, full
 at 30 dB, falling back by `meter.fallback` as the meters do and empty while the module is off.
 
-The tools, the saturation and the limiter have a list of their types beside their switch, and the section shows the
-controls of the type that plays: `ui::channelstrip::g_moduleControls` lists them for the mixer and the inspector, and an
-element's `strip-module` attribute (`tools.deEsser`) says with which type it shows. A right click on the section's header
-(`.mixer-strip-header`, in the inspector the section's own) opens the strip preset menu (p. 488): Save Strip Preset...,
-Load Strip Preset and Delete Strip Preset, the insert rack's chain menu ([plugin-slots.md](plugin-slots.md)) with the
-strip presets.
+The compressor, the tools, the saturation and the limiter have a list of their types beside their switch, and the section
+shows the controls of the type that plays: `ui::channelstrip::g_moduleControls` lists them for the mixer and the
+inspector, and an element's `strip-module` attribute (`tools.deEsser`) says with which type it shows. SC switches a
+module's side-chain, on channels but not on busses. A right click on the section's header (`.mixer-strip-header`, in the
+inspector the section's own) opens the strip preset menu (p. 488): Save Strip Preset..., Load Strip Preset and Delete
+Strip Preset, the insert rack's chain menu ([plugin-slots.md](plugin-slots.md)) with the strip presets, and Set up
+Side-Chain Routing, which opens the plugins' Side-Chain Routing panel for the strip: its list chooses the module, whose
+switch and sources it shows.
 
 Bus controls follow `bus.sections.changed` and `bus.volume.changed` in place, so each drag step needs no full project
 read. Bus strips have the same section defaults, cut slopes, EQ types and controls as audio channels. Their sends,
@@ -178,9 +208,9 @@ Sections shows them, with the same settings, ranges, choices and `channel.set` p
 
 ## Not yet
 
-The tube and vintage compressors, the standard limiter, the maximizer's Modern mode and the tape machine saturation
-with a frequency band of its own (p. 486), moving modules in the signal flow, side-chains, auto release and auto makeup,
-the gate's state LED, the EQ curve in the inspector, enlarged by a click and with a spectrum behind it, Invert EQ
+The tape machine saturation with a frequency band of its own (p. 486), moving modules in the signal flow, the standard
+compressor's details (soft knee, hold, analysis and dry mix, p. 505), sends, outputs and direct routes straight into a
+strip's side-chain, side-chains of a bus's strip, the gate's state LED, the EQ curve in the inspector, enlarged by a click and with a spectrum behind it, Invert EQ
 Settings, note names for frequencies, EQ presets, strip presets from the media rack, and pre-fader and post-fader insert
 slots. The channel settings window shows them for one channel
 ([channel-settings.md](channel-settings.md)). The mixers' Routing section is in [mixer-window.md](mixer-window.md). The
@@ -201,14 +231,18 @@ devices.
   its look-ahead; that a change takes effect at once, not glides, while the user setting `audio.eqTransition` is
   quick; that `engine::eqResponse` is what the bands and cuts do to sines from 50 Hz to 14 kHz; and the gain reductions
   that `meter.get` returns for a channel and an output bus.
-- `tests/stripmodules_tests.cpp`: the de-esser's band, reduction, automatic threshold, solo, diff and release; the
+- `tests/stripmodules_tests.cpp`: the tube and the vintage compressor's ratios, gains, mix, overtones, character and
+  punch; the automatic releases after a hit and a held sound and the automatic makeup; the detection filters and Listen;
+  each module's side-chain, on, off and without a source; the standard limiter and the maximizer's modern mode; that the
+  dynamics play the same in blocks of any size and as in their golden file `strip-dynamics.wav`; `channel.setSideChain`
+  with a source before and after its fader, refused, undone, saved, and gone with its channel; the de-esser's band, reduction, automatic threshold, solo, diff and release; the
   envelope shaper's attack, its length, release and output; the overtones of tape and tube, the drive, two machines,
   auto gain and the filters; the maximizer's level, output, mix and soft clip, apart from the brickwall limiter's
   settings; their gain reductions; that they switch without a click and leave no trace when they are off; their golden
   file `strip-modules.wav`; their settings on a channel and a bus, checked, undone, saved and off in older projects;
   their parameters, link groups and a lane of a switch; and the strip presets.
-- `tests/mixercontrols_ui_tests.cpp`: the modules' controls by their type, their lists, switches and knobs and the strip
-  preset menu; the knobs' values in their tooltips and typed; the curve display's clicks, drags
+- `tests/mixercontrols_ui_tests.cpp`: the modules' controls by their type, their lists, switches and knobs, the strip
+  preset menu and the strip's Side-Chain Routing panel; the knobs' values in their tooltips and typed; the curve display's clicks, drags
   with and without modifiers and double clicks, that it follows other clients also during a drag, and its golden image
   `equalizer-curve.png`; and the gain reduction bars.
 - `tests/busautomation_tests.cpp`: a bus's lanes: added, refused (twice, other targets, a track and a bus, no such bus,

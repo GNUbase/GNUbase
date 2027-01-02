@@ -616,6 +616,62 @@ TEST_CASE("the Strip section shows the controls of the types that play, and its 
 	CHECK(f.reduction("tools") == 0.0);
 }
 
+TEST_CASE("the Strip section's compressor and its side-chain are set up in the channel settings window", "[ui]")
+{
+	Settings f;
+	const auto control = [](const std::string& param) { return "[param=\"strip." + param + "\"]"; };
+	const auto shows = [&](const std::string& param) { return f.element(control(param)).value("visible", false); };
+	const auto strip = [&f] { return f.engineChannel().at("strip"); };
+	const auto click = [&f](const std::string& selector, ui::MouseButton button = ui::MouseButton::Left)
+	{ f.app.ui().click(f.window, {selector, 0, std::nullopt}, button, 1, {}); };
+	REQUIRE(f.app.waitUntil([&] { return shows("compressor.threshold") && !shows("tubeCompressor.input"); }));
+	const std::string type = control("compressor.type");
+	click(type);
+	f.app.ui().key(f.window, "Down");
+	click(type);
+	REQUIRE(f.app.waitUntil([&] { return strip().at("compressor").at("type") == "tube"; }));
+	REQUIRE(f.app.waitUntil([&] { return shows("tubeCompressor.input") && !shows("compressor.threshold"); }));
+	CHECK(!shows("vintageCompressor.input"));
+	click(control("tubeCompressor.filter"));
+	REQUIRE(f.app.waitUntil([&] { return strip().at("tubeCompressor").at("filter") == true; }));
+
+	// The header's menu opens the routing panel for the strip's modules.
+	REQUIRE(f.app.waitUntil([&] { return f.found(".mixer-strip-header[strip-channel]") == 1; }));
+	click(".mixer-strip-header", ui::MouseButton::Right);
+	const std::string item = "#mixer-chain-menu.open .strip-sidechain-routing";
+	REQUIRE(f.app.waitUntil([&] { return f.found(item) == 1; }));
+	click(item);
+	const std::string dialog = "#sidechain-routing-dialog";
+	const std::string input = dialog + " #sidechain-input";
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.found(input) == 1 && test::selectOptions(f.app, input, f.window).size() == 3; }));
+	CHECK(test::selectOptions(f.app, input, f.window)[1].at("text") == "Compressor");
+	const auto attribute = [&f](const std::string& selector, const char* name)
+	{ return f.element(selector).at("attributes").value(name, ""); };
+	CHECK(attribute(input, "title") == "Select the Strip Module");
+	CHECK(attribute(dialog + " #sidechain-enabled", "help") ==
+		"Turns the selected module's side-chain on or off while keeping its connections.");
+	f.app.ui().click(f.window, {input, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	f.app.ui().key(f.window, "Down");
+	f.app.ui().click(f.window, {input, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	REQUIRE(f.app.waitUntil([&] { return f.element(input).at("attributes").value("value", "") == "1"; }));
+	click(dialog + " #sidechain-enabled");
+	REQUIRE(f.app.waitUntil([&] { return strip().at("compressor").at("sideChain") == true; }));
+	CHECK(strip().at("gate").at("sideChain") == false);
+
+	const std::string add = dialog + " #sidechain-add";
+	click(add);
+	f.app.ui().key(f.window, "Down");
+	click(add);
+	const auto sources = [&f] { return f.engineChannel().value("stripSideChain", Json::array()); };
+	REQUIRE(f.app.waitUntil([&] { return sources().size() == 1; }));
+	CHECK(sources().at(0).at("input") == 1);
+	CHECK(sources().at(0).at("channel") == f.effect);
+	REQUIRE(f.app.waitUntil([&] { return f.found(dialog + " .sidechain-row[type=source]") == 1; }));
+	click(dialog + " .sidechain-row[type=source] button.sidechain-row-remove");
+	CHECK(f.app.waitUntil([&] { return sources().empty(); }));
+}
+
 TEST_CASE("the Strip section's header saves, loads and deletes strip presets", "[ui]")
 {
 	Settings f;

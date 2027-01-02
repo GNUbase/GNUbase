@@ -23,8 +23,14 @@
 
 		#studio-devices
 		{
-			width: 160dp;
+			width: 180dp;
 			margin-right: 12dp;
+		}
+
+		#studio-devices listitem
+		{
+			overflow: hidden;
+			text-overflow: ellipsis;
 		}
 
 		.page
@@ -48,7 +54,7 @@
 
 		.field .label
 		{
-			width: 160dp;
+			width: 184dp;
 		}
 
 		#midi-services-status

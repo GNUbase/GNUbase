@@ -11,6 +11,7 @@
 #include "platform/hosttime.h"
 #include "platform/midi/inputqueue.h"
 #include "platform/midi/port.h"
+#include "platform/midi/sysex.h"
 #include "platform/rt/spscqueue.h"
 #include "platform/rt/workerpool.h"
 
@@ -97,7 +98,8 @@ namespace gnubase::engine
 		// says (midi::PadVoices); its note-off ends them, or with latch its next note-on. With filter, the remote
 		// keys without a chord play nothing (#1089). pads also gets what playPads plays.
 		// pads has a buffer per player (ChordPadKeys::players): each player's voicings go into its own.
-		// ports gets what came in at the ports that tracks play on their own (#641), in all MIDI inputs or not.
+		// ports gets what came in at the ports that tracks play on their own (#641), in all MIDI inputs or not. SysEx
+		// goes there as one event each, whose bytes stay for a second at least (m_sysexBytes).
 		using PadBuffers = std::array<audio::MidiBuffer, ChordPadKeys::g_maxPlayers>;
 		void take(const audio::DeviceBlock& block, double sampleRate, graph::EventBuffer& allInputs, PadBuffers& pads,
 			const ChordPadKeys& padKeys, PortInputs& ports) noexcept;
@@ -503,7 +505,14 @@ namespace gnubase::engine
 		std::atomic<bool> m_padListen{false};
 		// Per input slot, chordPadPortHash of its port's key, for the MIDI input that the remote keys come from.
 		std::array<std::atomic<uint64_t>, g_maxInputs> m_slotHashes{};
-		graph::EventBuffer m_delivered{64};      // audio thread: one message's events (deliver)
+		graph::EventBuffer m_delivered{64}; // audio thread: one message's events (deliver)
+		// Audio thread: SysEx that comes in pieces, and the bytes of those that came in. Each second the bytes of the
+		// second before the last go: a track that was ahead of the device takes its input later than the block
+		// (docs/features/prefetch.md), but not by a second.
+		gnubase::midi::SysexAssembler m_sysex;
+		graph::SysexRing m_sysexBytes{size_t{1} << 20U, gnubase::midi::SysexAssembler::g_maxBytes};
+		uint64_t m_sysexSecond = 0;              // the device frame the last second started at
+		uint64_t m_sysexBefore = 0;              // m_sysexBytes.written() then
 		std::atomic<uint64_t> m_timecodePort{0}; // followTimecode's port, chordPadPortHash of its key
 		audio::MidiBuffer m_timecode{256};       // audio thread: the block's quarter frames from it
 		// The machine control inputs (machineControlInputs, #197): their keys, so that followSettings opens the ports

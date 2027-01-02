@@ -26,7 +26,7 @@
 
 		local function radio(mode, label, selected)
 			return '<label class="field"><input type="radio" name="count-in-signature" id="count-in-' .. mode ..
-				'"' .. (selected == mode and ' checked' or '') .. preview .. '/>' .. escape(label) .. '</label>'
+				'"' .. (selected == mode and ' checked' or '') .. preview .. '/><span>' .. escape(label) .. '</span></label>'
 		end
 
 		local function text(id, value)

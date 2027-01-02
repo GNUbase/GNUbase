@@ -8,6 +8,7 @@
 // passes them on (docs/features/link-groups.md). instrument.loadProgram loads a program of an instrument track's
 // instrument into its parameters. The quickControl.* commands (#195, docs/features/quick-controls.md) assign those
 // parameters to a track's quick control slots and change their values.
+#include "engine/audio/externalinstruments.h"
 #include "engine/document/document.h"
 #include "engine/document/midifader.h"
 #include "engine/document/projectmodel.h"
@@ -893,7 +894,7 @@ namespace gnubase::engine
 		}
 
 		// The parameter set of its group that a target is in, from 1, or 0 for the groups without sets: the equalizer's
-		// bands (the first with the bypass), the strip's modules by the tens of their ids, the sends, and the pan
+		// bands (the first with the bypass), the strip's modules by their switches' ids, the sends, and the pan
 		// before the combined panner's sides and the surround panner. The automation panel's Show options step through
 		// them (reference manual p. 893). Plugins' depend on the channel: see listAutomationTargets.
 		uint32_t automationSet(const AutomationTarget& target)
@@ -908,9 +909,9 @@ namespace gnubase::engine
 				return 0;
 			if (isSurroundPan(target.parameter))
 				return 3;
-			const uint32_t first =
-				target.parameter < StripParameter::GateOn ? StripParameter::EqBypass : StripParameter::GateOn;
-			return ((target.parameter - first) / 10) + 1;
+			if (target.parameter < StripParameter::GateOn)
+				return ((target.parameter - StripParameter::EqBypass) / 10) + 1;
+			return ((stripModuleOn(target.parameter) - StripParameter::GateOn) / 10) + 1;
 		}
 
 		// What a track's automation tracks can show (reference manual p. 880): its channel's parameters, a MIDI track's
@@ -1915,6 +1916,24 @@ namespace gnubase::engine
 			{
 				Channel& channel = instrumentChannel(project, context, true);
 				channel.instrumentActive = context.parameters().at("active").get<bool>();
+				return instrumentResult(channel, context);
+			});
+		addEdit(engine,
+			{"instrument.setBypass", 1,
+				"Bypasses an external instrument (externalInstrument.add) on an instrument track or rack return, or "
+				"ends its bypass (Bypass External Instrument, reference manual p. 50): all its returns are silent, "
+				"while its MIDI device still gets the track's MIDI and delay compensation stays, unlike with "
+				"instrument.setActive. Refused for other instruments. Another instrument starts without it. One undo "
+				"step; emits channel.changed and returns the channel, whose instrumentBypass it is.",
+				objectSchema({{"channel", idSchema}, {"bypass", {{"type", "boolean"}}}}, {"channel", "bypass"}),
+				instrumentResultSchema, false},
+			"Bypass instrument",
+			[](Project& project, CommandContext& context)
+			{
+				Channel& channel = instrumentChannel(project, context, true);
+				require(externalInstrumentName(channel.instrument).has_value(),
+					"only an external instrument can be bypassed");
+				channel.instrumentBypass = context.parameters().at("bypass").get<bool>();
 				return instrumentResult(channel, context);
 			});
 		addEdit(engine,

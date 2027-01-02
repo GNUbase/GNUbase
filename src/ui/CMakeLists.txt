@@ -163,6 +163,8 @@ add_library(gnubase-ui STATIC
 	partborders.h
 	patterneditor.cpp
 	patterneditor.h
+	performancemonitor.cpp
+	performancemonitor.h
 	pluginproblems.cpp
 	pluginproblems.h
 	poolpanel.cpp
@@ -250,6 +252,8 @@ target_link_libraries(gnubase-ui
 if(WIN32)
 	# SetWindowSubclass, for the system menu's Show Menu Bar, and a window's visible bounds
 	target_link_libraries(gnubase-ui PRIVATE comctl32 dwmapi)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+	target_sources(gnubase-ui PRIVATE displaywatch.cpp displaywatch.h)
 elseif(APPLE)
 	target_sources(gnubase-ui PRIVATE macmenubar.h macmenubar.mm macwindows.h macwindows.mm)
 	set_source_files_properties(macmenubar.mm macwindows.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
