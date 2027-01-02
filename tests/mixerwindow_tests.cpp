@@ -8047,11 +8047,18 @@ TEST_CASE("the Meter Bridge's Wave shows a steady tone across the whole width an
 	click(app, window, "#mixer-layout-pane [toggle=meterBridge]");
 	app.ui().key(window, "Escape");
 	REQUIRE(app.waitUntil([&] { return !has(element(app, window, ".mixer-meter-bridge"), "hidden"); }));
-	app.call("settings.set", {{"key", "mixer.meterBridgeType"}, {"value", "wave"}});
+	app.call("audio.render", {{"frames", 4800}});
+	// Its context menu picks Wave (p. 439), after the mixer has the settings it asks for when it opens.
+	app.ui().click(window, {".mixer-meter-bridge", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, "#mixer-meter-bridge-menu"), "open"); }));
+	click(app, window, "#mixer-meter-bridge-menu [bridge-type=wave]");
+	app.ui().key(window, "Escape");
+	REQUIRE(app.waitUntil(
+		[&] { return app.call("settings.get", {{"key", "mixer.meterBridgeType"}}).at("value") == "wave"; }));
 	const std::string cell = ".mixer-bridge-channel[bridge-channel=" + std::to_string(tone.channel) + "] ";
 	REQUIRE(app.waitUntil(
 		[&] { return elements(app, window, cell + ".mixer-bridge-meter curve.mixer-bridge-wave").size() == 2; }));
-	app.call("audio.render", {{"frames", 4800}});
 	const auto side = [&](int index) -> ui::Curve*
 	{
 		Rml::Element* box = findElement(app, window, cell + ".mixer-bridge-meter");
@@ -8072,20 +8079,31 @@ TEST_CASE("the Meter Bridge's Wave shows a steady tone across the whole width an
 			std::all_of(points.begin(), points.end(), [](const ui::CurvePoint& point) { return point.value > 0.5; });
 	};
 	// The steady tone fills the whole width after the two seconds the Wave shows, and keeps going while the level
-	// stays the same.
-	REQUIRE(app.waitUntil([&] { return full(0) && full(1); }));
+	// stays the same. The reader takes each frame's peak, so the tone keeps rendering while the clock samples it.
+	const auto render = [&app] { app.call("audio.render", {{"frames", 480}}); };
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			render();
+			return full(0) && full(1);
+		}));
 	const double before = side(0)->GetAttribute("end", 0.0);
-	REQUIRE(app.waitUntil([&] { return side(0) != nullptr && side(0)->GetAttribute("end", 0.0) >= before + 0.2; }));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			render();
+			return side(0) != nullptr && side(0)->GetAttribute("end", 0.0) >= before + 0.2;
+		}));
 	CHECK(full(0));
 
 	// Silence empties it again.
 	app.call("audio.setDevice",
 		{{"blockSize", 64},
 			{"input", {{"processor", "sine"}, {"parameters", {{"Frequency", 1000.0}, {"Level", 0.0}}}}}});
-	app.call("audio.render", {{"frames", 4800}});
 	REQUIRE(app.waitUntil(
 		[&]
 		{
+			render();
 			const ui::Curve* curve = side(0);
 			if (curve == nullptr || curve->points().size() < 40)
 				return false;
@@ -8094,8 +8112,8 @@ TEST_CASE("the Meter Bridge's Wave shows a steady tone across the whole width an
 			const std::vector<ui::CurvePoint>& points = curve->points();
 			return end - start >= 2.0 - 0.001 && points.front().position <= start + 0.06 &&
 				points.back().position >= end - 0.06 &&
-				std::all_of(points.begin(), points.end(),
-					[](const ui::CurvePoint& point) { return point.value < 0.05F; });
+				std::all_of(
+					points.begin(), points.end(), [](const ui::CurvePoint& point) { return point.value < 0.05F; });
 		}));
 }
 

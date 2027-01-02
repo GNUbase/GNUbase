@@ -71,13 +71,13 @@ namespace gnubase::ui
 			"gate", "compressor", "limiter", "tools", "saturation"};
 		// What a channel's meter strings (readMeters) end with: the peak level, the clipping and the reductions.
 		constexpr size_t g_meterTail = 2 + engine::StripModuleCount;
-		constexpr float g_meterEnd = 0.001f;       // -60 dB, where a channel meter's bar ends
-		constexpr int64_t g_bridgeWaveMilliseconds = 50;              // the Meter Bridge's Wave sample step
-		constexpr double g_bridgeWaveSeconds = 2.0;                  // how much of the past its Wave shows, in seconds
-		constexpr int g_sends = 16;                // engine::g_maxSends
-		constexpr int g_cueSends = 8;              // engine::g_maxCueMixes
-		constexpr int g_directRoutes = 8;          // engine::g_maxDirectRoutes
-		constexpr const char* g_addEffect = "add"; // a send destination list's Add Effect Track to Send
+		constexpr float g_meterEnd = 0.001f;             // -60 dB, where a channel meter's bar ends
+		constexpr int64_t g_bridgeWaveMilliseconds = 50; // the Meter Bridge's Wave sample step
+		constexpr double g_bridgeWaveSeconds = 2.0;      // how much of the past its Wave shows, in seconds
+		constexpr int g_sends = 16;                      // engine::g_maxSends
+		constexpr int g_cueSends = 8;                    // engine::g_maxCueMixes
+		constexpr int g_directRoutes = 8;                // engine::g_maxDirectRoutes
+		constexpr const char* g_addEffect = "add";       // a send destination list's Add Effect Track to Send
 		// The channel meters' +3 dB digital scale (reference manual pp. 467-468, 1614): -60 to +3 dB, and the marks
 		// beside its bars, each placed at its level's height on the bars.
 		const MeterScale& channelScale()
@@ -1908,7 +1908,7 @@ namespace gnubase::ui
 						return int64_t{0};
 					collectBridgeWavePeaks();
 					return std::chrono::duration_cast<std::chrono::milliseconds>(
-						std::chrono::steady_clock::now().time_since_epoch())
+							   std::chrono::steady_clock::now().time_since_epoch())
 							   .count() /
 						g_bridgeWaveMilliseconds;
 				},
@@ -3606,6 +3606,7 @@ namespace gnubase::ui
 			}
 			m_bridgeHistory.clear();
 			m_bridgePeaks.clear();
+			m_bridgeWaveTick = 0;
 			return;
 		}
 		// The cells follow the metered channels and their names, in the meter type the setting picks.
@@ -3625,6 +3626,7 @@ namespace gnubase::ui
 		m_bridgeKey = key;
 		m_bridgeHistory.clear();
 		m_bridgePeaks.clear();
+		m_bridgeWaveTick = 0;
 		std::string rml;
 		for (const uint64_t id : *m_metered)
 		{
@@ -3686,6 +3688,7 @@ namespace gnubase::ui
 				}
 				m_bridgeHistory.erase(id);
 				m_bridgePeaks.erase(id);
+				m_bridgeWaveTick = 0;
 			}
 			if (wave)
 				continue; // the clock watch draws the curves from the history
@@ -3726,8 +3729,13 @@ namespace gnubase::ui
 		Rml::Element* cells = panel != nullptr ? panel->QuerySelector(".mixer-bridge-channels") : nullptr;
 		if (cells == nullptr || panel->IsClassSet("hidden") || m_bridgeType != "wave")
 			return;
-		const double now = static_cast<double>(tick) * (static_cast<double>(g_bridgeWaveMilliseconds) / 1000.0);
+		const double step = static_cast<double>(g_bridgeWaveMilliseconds) / 1000.0;
+		const double now = static_cast<double>(tick) * step;
 		const double oldest = now - g_bridgeWaveSeconds;
+		int64_t first = m_bridgeWaveTick > 0 && m_bridgeWaveTick < tick ? m_bridgeWaveTick + 1 : tick;
+		const auto most = static_cast<int64_t>(std::llround(g_bridgeWaveSeconds / step));
+		first = std::max(first, tick - most);
+		m_bridgeWaveTick = tick;
 		for (size_t i = 0; i < m_metered->size(); ++i)
 		{
 			Rml::Element* cell = cells->GetChild(static_cast<int>(i));
@@ -3745,7 +3753,9 @@ namespace gnubase::ui
 			for (size_t c = 0; c < sides; ++c)
 			{
 				std::deque<BridgeSample>& samples = history[c];
-				samples.push_back({now, peaks[c]});
+				// A frame slower than the 50 ms tick skips ticks: each gets the peak collected since the last one.
+				for (int64_t at = first; at <= tick; ++at)
+					samples.push_back({static_cast<double>(at) * step, peaks[c]});
 				peaks[c] = 0.0F;
 				while (!samples.empty() && samples.front().time < oldest)
 					samples.pop_front();

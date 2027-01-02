@@ -695,6 +695,8 @@ namespace gnubase::ui
 		std::map<uint64_t, std::vector<std::deque<BridgeSample>>> m_bridgeHistory;
 		// Each side's highest level since the last 50 ms tick.
 		std::map<uint64_t, std::vector<float>> m_bridgePeaks;
+		// The last tick the history has a sample for, so that ticks a slow frame skipped still get one.
+		int64_t m_bridgeWaveTick = 0;
 
 		std::unique_ptr<TransportControls> m_transport;
 		std::vector<Subscription> m_subscriptions;
