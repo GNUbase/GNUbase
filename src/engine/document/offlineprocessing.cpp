@@ -851,7 +851,8 @@ namespace gnubase::engine
 					return;
 				}
 				m_remote = true;
-				const auto load = [this, ref = *ref] { m_plugin = m_hosts.loadHere(ref, &m_host, true); };
+				const auto load = [this, ref = *ref]
+				{ m_plugin = m_hosts.loadHere(ref, &m_host, plugins::BlockDeadlines::Patient); };
 				if (m_hosts.onJobThread())
 					load();
 				else
@@ -1677,6 +1678,42 @@ namespace gnubase::engine
 		return current;
 	}
 
+	Json renderForClip(Engine& engine, JobContext& job, const MediaFile& source, std::vector<OfflineProcess> stack,
+		const std::filesystem::path& folder, Json parameters, const std::map<ObjectId, MediaFile>& media,
+		const OfflineRenderPrefix* rendered, const plugin::MusicalContent* musical, std::vector<std::string>& written,
+		double progressBase, double progressSpan)
+	{
+		std::vector<std::string> files;
+		struct Keep // also when the rendering throws
+		{
+			std::vector<std::string>& all;
+			std::vector<std::string>& files;
+			~Keep() { all.insert(all.end(), files.begin(), files.end()); }
+		};
+		const Keep keep{written, files};
+		try
+		{
+			const MediaFile renderedFile = renderProcesses(
+				engine, job, source, stack, folder, files, media, progressBase, progressSpan, rendered, musical);
+			Json processes = Json::array();
+			for (const OfflineProcess& process : stack)
+				processes.push_back(toJson(process));
+			parameters["processes"] = std::move(processes);
+			if (!files.empty())
+				parameters["rendered"] = {{"path", renderedFile.path}, {"sampleRate", renderedFile.sampleRate},
+					{"channels", renderedFile.channels}, {"length", renderedFile.length}};
+			return parameters;
+		}
+		catch (const AudioFileError& error)
+		{
+			throw CommandError(error.what());
+		}
+		catch (const std::invalid_argument& error)
+		{
+			throw CommandError(error.what());
+		}
+	}
+
 	Json renderClip(Engine& engine, JobContext& job, const MediaFile& source, std::vector<OfflineProcess> stack,
 		const std::filesystem::path& folder, Json parameters, const std::map<ObjectId, MediaFile>& media,
 		const OfflineRenderPrefix* rendered, const plugin::MusicalContent* musical)
@@ -1684,26 +1721,9 @@ namespace gnubase::engine
 		std::vector<std::string> written;
 		try
 		{
-			const MediaFile renderedFile =
-				renderProcesses(engine, job, source, stack, folder, written, media, 0.0, 0.95, rendered, musical);
-			Json processes = Json::array();
-			for (const OfflineProcess& process : stack)
-				processes.push_back(toJson(process));
-			parameters["processes"] = std::move(processes);
-			if (!written.empty())
-				parameters["rendered"] = {{"path", renderedFile.path}, {"sampleRate", renderedFile.sampleRate},
-					{"channels", renderedFile.channels}, {"length", renderedFile.length}};
-			return job.command("clip.applyProcessing", parameters);
-		}
-		catch (const AudioFileError& error)
-		{
-			removeFiles(written);
-			throw CommandError(error.what());
-		}
-		catch (const std::invalid_argument& error)
-		{
-			removeFiles(written);
-			throw CommandError(error.what());
+			return job.command("clip.applyProcessing",
+				renderForClip(engine, job, source, std::move(stack), folder, std::move(parameters), media, rendered,
+					musical, written));
 		}
 		catch (...)
 		{

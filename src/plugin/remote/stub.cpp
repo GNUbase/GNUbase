@@ -979,6 +979,7 @@ namespace gnubase::plugin::remote
 			area.y = static_cast<int32_t>(request.u32());
 			area.width = request.u32();
 			area.height = request.u32();
+			area.window = request.u64();
 			if (gui == nullptr || !request.ok())
 			{
 				error = gui == nullptr ? "the plugin has no editor" : "invalid area";
@@ -1058,16 +1059,17 @@ namespace gnubase::plugin::remote
 			}
 			return true;
 		}
-		case Message::OpenAudioSource:
+		case Message::OpenAudioSources:
 		{
 			auto* access = gnubase::plugin::extension<RandomAccess>(plugin);
-			AudioSource source;
-			if (access == nullptr || m_active || !gnubase::plugin::remote::read(request, source))
+			const bool editing = request.u8() != 0;
+			std::vector<AudioSource> sources;
+			if (access == nullptr || m_active || !gnubase::plugin::remote::read(request, sources))
 			{
 				error = access == nullptr ? "the plugin has no random access to audio" : "invalid request";
 				return false;
 			}
-			reply.u8(access->openAudioSource(source) ? 1 : 0);
+			reply.u8(access->openAudioSources(sources, editing) ? 1 : 0);
 			return true;
 		}
 		case Message::SetMusicalContent:
