@@ -57,6 +57,16 @@ namespace
 			return !found.empty() && found[0].at("visible").get<bool>();
 		}
 
+		// Whether the element has the keyboard focus, which RmlUi marks as the pseudo class focus.
+		bool focused(const std::string& selector)
+		{
+			const Json found = elements(selector);
+			if (found.empty())
+				return false;
+			const Json classes = found.at(0).value("pseudoClasses", Json::array());
+			return std::find(classes.begin(), classes.end(), "focus") != classes.end();
+		}
+
 		void click(const std::string& selector)
 		{
 			INFO(selector);
@@ -1298,7 +1308,9 @@ TEST_CASE("the articulation map setup filters its maps, combines articulations a
 		}));
 
 	// The articulation combinations (pp. 1275-1276): Legato checked makes an add-on slot of it; the search shows
-	// the articulations with one of its terms.
+	// the articulations with one of its terms. A group whose articulations have no category has no heading for
+	// them, which would say nothing.
+	CHECK(f.elements("#articulation-combinations .combination-category").empty());
 	f.click("#articulation-combinations input[articulation=Legato]");
 	f.action("menuitem#articulation-slot-add-on-menu");
 	REQUIRE(f.app.waitUntil([&slots] { return slots().size() == 3; }));
@@ -1392,9 +1404,16 @@ TEST_CASE("a key switch or program change from the MIDI keyboard becomes the pic
 
 	// The picked slot's trigger field listens, and the key that comes sets its trigger.
 	f.click("input[name=articulation-pick-slot][index=\"2\"]");
-	f.click("#articulation-slots input[kind=slot][index=\"2\"][key=trigger]");
+	const std::string listening = "#articulation-slots input[kind=slot][index=\"2\"][key=trigger]";
+	f.click(listening);
+	// A change that comes while the field listens keeps listening, and keeps the field and its focus: the setup writes
+	// its rows again only once the field has left them (#3381).
+	f.app.call("articulationMap.set", {{"map", f.maps().at(0).at("id")}, {"name", "Strings 2"}});
+	REQUIRE(f.app.waitUntil([&f] { return f.maps().at(0).at("name") == "Strings 2"; }));
+	REQUIRE(f.app.waitUntil([&f, &listening] { return f.focused(listening); }));
 	REQUIRE(send({0x90, 60, 100}));
 	REQUIRE(f.app.waitUntil([&triggers] { return triggers() == std::vector<int>{36, 60}; }));
+	CHECK(f.focused(listening));
 	// A note-off is no key switch: the field that listens next around the first sets nothing.
 	f.click("#articulation-slots input[kind=slot][index=\"1\"][key=trigger]");
 	REQUIRE(send({0x80, 60, 0}));
@@ -2974,6 +2993,48 @@ TEST_CASE("the articulation map setup shows an articulation as text or as a symb
 	REQUIRE(f.app.waitUntil([&first] { return first().value("symbol", std::string()) == "staccato"; }));
 	REQUIRE(f.app.waitUntil([&f] { return f.elements("#articulation-list .articulation-symbol svg").size() == 2; }));
 
+	// Display Text and Symbol again: the symbol the map had is gone, so the list of symbols shows None, not the one it
+	// showed before, which choosing that again would have left as it was (p. 1277).
+	f.click(display);
+	f.app.ui().key(std::nullopt, "Up");
+	f.click(display);
+	REQUIRE(f.app.waitUntil(
+		[&first]
+		{
+			return first().value("display", std::string()) != "symbol" &&
+				first().value("symbol", std::string()).empty();
+		}));
+	f.click(display);
+	f.app.ui().key(std::nullopt, "Down");
+	f.click(display);
+	REQUIRE(f.app.waitUntil([&first] { return first().value("display", std::string()) == "symbol"; }));
+	const auto chosenSymbol = [&f]
+	{
+		const Json found = f.elements("#articulation-1-symbol-choice");
+		if (found.empty())
+			return std::string("no list of symbols");
+		for (const Json& option : found.at(0).at("options"))
+			if (option.at("selected").get<bool>())
+				return option.at("value").get<std::string>();
+		return std::string("nothing chosen");
+	};
+	CHECK(chosenSymbol().empty());
+	f.click("#articulation-1-symbol-choice");
+	f.app.ui().key(std::nullopt, "Down");
+	f.click("#articulation-1-symbol-choice");
+	REQUIRE(f.app.waitUntil([&first] { return first().value("symbol", std::string()) == "staccato"; }));
+
+	// An articulation without a text or a symbol shows its name once, beside its fields, not a second time (p. 1277).
+	CHECK(f.elements("#articulation-2-shown").at(0).value("text", std::string()).empty());
+
+	// Other articulations typed into a slot's field take the symbols of the ones it had with them (p. 1269): Tenuto
+	// shows nothing, so the symbol of the articulation the slot had goes.
+	REQUIRE(f.app.waitUntil([&f] { return f.elements("#slot-1-symbols svg").size() == 1; }));
+	f.write("#articulation-slots input[kind=slot][index=\"1\"][key=articulations]", "Tenuto");
+	REQUIRE(f.app.waitUntil(
+		[&f] { return f.maps().at(0).at("slots").at(0).at("articulations") == Json{"Tenuto"}; }));
+	REQUIRE(f.app.waitUntil([&f] { return f.elements("#slot-1-symbols svg").empty(); }));
+
 	// The combinations are sorted by category, a heading for each (p. 1276): Articulation and Bowing in the first
 	// group, Articulation and Length in the second.
 	const auto headings = [&f]
@@ -3084,4 +3145,31 @@ TEST_CASE("the articulation map setup adds custom articulations with their displ
 	CHECK(f.elements("#articulation-combinations .combination-category").at(0).value("text", std::string()) ==
 		"Technique");
 	REQUIRE(f.app.waitUntil([&f] { return !f.elements("#articulation-list .articulation-symbol svg").empty(); }));
+
+	// Two articulations checked for a sound slot stay checked when Add Articulation of the custom pane adds one: the
+	// combinations show what the picked slot has, and a change of the map shows them again (p. 1281).
+	f.app.call("articulationMap.set",
+		{{"map", map.at("id")},
+			{"articulations",
+				{{{"name", "Sul tasto"}, {"type", "attribute"}, {"group", 0}, {"category", "Technique"}},
+					{{"name", "Flautando"}, {"type", "attribute"}, {"group", 0}, {"category", "Technique"}}}}});
+	const auto combination = [&f](const std::string& name)
+	{
+		const Json found =
+			f.elements("#articulation-combinations .combination input[articulation=\"" + name + "\"]");
+		return !found.empty() && found.at(0).at("attributes").contains("checked");
+	};
+	REQUIRE(f.app.waitUntil([&f] { return f.elements("#articulation-combinations .combination").size() == 2; }));
+	f.click("#articulation-combinations .combination input[articulation=\"Sul tasto\"]");
+	f.click("#articulation-combinations .combination input[articulation=\"Flautando\"]");
+	REQUIRE(combination("Sul tasto"));
+	REQUIRE(combination("Flautando"));
+	f.click("#articulation-custom-toggle");
+	f.type("#custom-articulation-name", "Col legno");
+	f.click("#custom-articulation-add");
+	REQUIRE(f.app.waitUntil([&f] { return f.maps().at(0).at("articulations").size() == 3; }));
+	REQUIRE(f.app.waitUntil([&f] { return f.elements("#articulation-combinations .combination").size() == 3; }));
+	CHECK(combination("Sul tasto"));
+	CHECK(combination("Flautando"));
+	CHECK(!combination("Col legno"));
 }

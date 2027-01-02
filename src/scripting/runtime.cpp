@@ -307,8 +307,8 @@ namespace gnubase::scripting
 		lua_setfield(state, LUA_REGISTRYINDEX, g_handlersKey);
 
 		lua_newtable(state); // gnubase
-		const std::pair<const char*, lua_CFunction> helpers[] = {
-			{"on", &Runtime::on}, {"off", &Runtime::off}, {"waitFor", &Runtime::waitFor}, {"events", &Runtime::events}};
+		const std::pair<const char*, lua_CFunction> helpers[] = {{"on", &Runtime::on}, {"off", &Runtime::off},
+			{"waitFor", &Runtime::waitFor}, {"events", &Runtime::events}, {"later", &Runtime::later}};
 		for (const auto& [name, function] : helpers)
 		{
 			lua_pushlightuserdata(state, this);
@@ -671,6 +671,43 @@ namespace gnubase::scripting
 				dispatch(state, arrived);
 			}
 		}
+	}
+
+	int Runtime::later(lua_State* state)
+	{
+		luaL_checktype(state, 1, LUA_TFUNCTION);
+		Runtime& runtime = self(state);
+		lua_pushvalue(state, 1);
+		runtime.m_later.push_back(luaL_ref(state, LUA_REGISTRYINDEX));
+		return 0;
+	}
+
+	std::optional<std::string> Runtime::runLater(bool* ran)
+	{
+		if (ran != nullptr)
+			*ran = false;
+		if (m_later.empty())
+			return std::nullopt;
+		// The functions that are queued now: one that asks to run later again runs in the next call, so that a
+		// function that keeps asking can't hold the UI.
+		std::vector<int> queued;
+		queued.swap(m_later);
+		lua_State* state = m_state.get();
+		const int top = lua_gettop(state);
+		lua_pushcfunction(state, traceback);
+		std::optional<std::string> error;
+		for (const int reference : queued)
+		{
+			lua_rawgeti(state, LUA_REGISTRYINDEX, reference);
+			if (lua_pcall(state, 0, 0, top + 1) != LUA_OK && !error)
+				error = lua_tostring(state, -1) != nullptr ? lua_tostring(state, -1) : "(the error is not a string)";
+			lua_settop(state, top + 1);
+			luaL_unref(state, LUA_REGISTRYINDEX, reference);
+		}
+		lua_settop(state, top);
+		if (ran != nullptr)
+			*ran = true;
+		return error;
 	}
 
 	int Runtime::events(lua_State* state)

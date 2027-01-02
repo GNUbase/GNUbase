@@ -264,13 +264,19 @@ removed).
   While the setup waits for a key from the MIDI keyboard, the keys are highlighted (`.chord-pads-key.hover`). A click
   into a slot's Remote Trigger field assigns its trigger from the MIDI keyboard (pp. 1269, 1271): the setup listens to
   the MIDI inputs (`midi.activityListen`) until the next key switch, or program change for a map that triggers by those,
-  comes, says which key it waits for in its message, and gives it to that slot (`articulationMap.set`). The articulation
+  comes, says which key it waits for in its message, and gives it to that slot (`articulationMap.set`). A change that
+  comes while the field waits, or while a handler of the setup's elements runs, writes the rows in the next step of the
+  shell (`gnubase.later`), once the event is over: the field keeps its focus and keeps listening, and RmlUi's focus
+  change never holds a row that the setup took away ([ui-lua.md](ui-lua.md)). The articulation
   combinations (pp. 1275-1276) list a check box for each articulation of the map by group, the picked slot's checked,
   written again when a group or an articulation changes or the picked slot's articulations are typed (#1667), sorted by
-  category under a heading for each (`.combination-category`, the articulations of no category first under No Category),
+  category under a heading for each (`.combination-category`, the articulations of no category first, under No Category
+  unless the group has no other heading),
   each showing what its articulation shows instead of its name; a click on a heading collapses its articulations
   (`.combinations`, which then has the state class `hidden`) and shows the expand icon in place of the collapse icon,
-  and the buttons Expand All and Collapse All do so for every category of every group (p. 1276). Apply to Slot gives the
+  and the buttons Expand All and Collapse All do so for every category of every group (p. 1276). What the user checks
+  stays checked while the map changes, so that Add Articulation of the pane keeps what was chosen for a slot that is
+  still missing it (p. 1281). Apply to Slot gives the
   picked slot the checked ones, and the search shows only the articulations whose names have one of its terms, separated
   by `OR` or `|`, with the headings of the categories it leaves without articulations hidden (the state class
   `searched-out`). Add Custom Articulation shows the pane below them (pp. 1276-1278, `#custom-articulation`): the name

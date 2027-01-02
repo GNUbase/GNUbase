@@ -13,7 +13,11 @@
      lose the focus. A change the engine refuses shows its message and the field as it was, and an import or export
      that fails its reason (app::AppUi). While it is open it follows articulationMap.added, changed and removed and
      project.reset, so that it shows the maps as they are after an import, an undo or a change through MCP or Lua; it
-     selects a map that comes. It unsubscribes its handlers when it closes (gnubase.off). Opened again for another
+     selects a map that comes. Every gnubase.* call delivers the events that wait, so a change may arrive inside the
+     handler of one of the setup's elements, or while a trigger field waits for a key: the rows are written in the
+     next step of the UI's loop then (gnubase.later), once the handler and its event are over, since RmlUi sets the
+     focus after a focus event's handlers have run and a row that went inside one would leave it holding a field that
+     is no longer in the document. It unsubscribes its handlers when it closes (gnubase.off). Opened again for another
      track, or for none, app::AppUi sets or removes its attribute track and sends trackchange, which selects that
      track's map, if it has one, and shows Assign to Track only with a track. project.reset drops the track, since
      object ids are per project. The buttons are outside the rows that the Lua writes again, since an element must not
@@ -32,8 +36,11 @@
      combinations below the slots check
      the picked slot's articulations; Add Sound Slot and Add Sound Slot (Add-on) add a slot with the checked
      ones, Apply to Slot gives them to the picked slot, and the search shows only the articulations with one of its
-     terms (separated by OR or |). They are sorted by category under a heading for each, which a click collapses and
-     the buttons Expand All and Collapse All beside the search collapse and expand at once (p. 1276). Add Custom
+     terms (separated by OR or |). What the user checks stays checked while the map changes, so that Add Custom
+     Articulation keeps what was chosen for a slot that is still missing it (p. 1281). They are sorted by category
+     under a heading for each, which a click collapses and
+     the buttons Expand All and Collapse All beside the search collapse and expand at once (p. 1276). A group whose
+     articulations have no category at all has no heading. Add Custom
      Articulation opens the pane that adds an articulation of its own: its name, its display and what it shows, its
      type and its category (pp. 1276-1278). -->
 <rml>
@@ -212,10 +219,22 @@
 		local chosen = {1}
 		local keyboard = false -- Show Keyboard Preview in the Sound Slot Actions menu (pp. 1270, 1273)
 		local picked = {articulation = 1, slot = 1, output = 1} -- the rows picked with the radio buttons
+		-- The articulations the combinations have checked once the user checked or unchecked some there, which the
+		-- picked slot's are until then: a change of the map shows the combinations again without losing them (#3381,
+		-- p. 1281).
+		local checkedNames = nil
 		local track = nil
 		local used = {} -- the ids of the maps the project's tracks use
 		local clipboard = nil -- a cut or copied slot
 		local learning = nil -- the slot whose trigger the next key or program change the inputs send sets
+		local focused = nil -- the slot whose trigger field has the focus, which writes no rows away under it
+		-- The handlers of the setup's elements that run, and whether a change came that the rows don't show yet:
+		-- a handler's commands deliver the events that wait, so `follow` may run inside one (see its comment).
+		local handling = 0
+		local outOfDate = false
+		local writing = false -- the rows are being written, which a change that comes meanwhile has to wait for
+		local shownMaps = nil -- the maps as the rows show them, which a change may leave as they are
+		local sameChange = false -- the change that waits is an articulationMap.changed, which may leave them so
 
 		local function escape(text)
 			return (tostring(text):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"):gsub('"', "&quot;"))
@@ -443,27 +462,46 @@
 					dropDown("articulation", index, "group", groups, articulation.group) ..
 					dropDown("articulation", index, "display", displays, display) .. shows ..
 					'<span class="articulation-symbol" id="articulation-' .. index .. '-shown" title="' ..
-					escape(articulation.name) .. '" data-i18n-user="">' .. shownText(articulation) .. "</span>" ..
+					escape(articulation.name) .. '" data-i18n-user="">' .. shownForm(articulation) .. "</span>" ..
 					field("articulation", index, "category", articulation.category or "", "category") .. "</div>"
 			end
 			fill(document, "articulation-list", rml)
 		end
 
+		-- What a slot's articulations show in place of their names, text or symbols (p. 1269), beside the field that
+		-- names them.
+		local function slotShown(map, index)
+			local shown = {}
+			for _, name in ipairs((map.slots[index] or {}).articulations or {}) do
+				local articulation = articulationOf(map, name)
+				if articulation ~= nil then
+					shown[#shown + 1] = shownForm(articulation)
+				end
+			end
+			return table.concat(shown)
+		end
+
+		local function slotSymbols(map, index)
+			return '<span class="articulation-symbols" id="slot-' .. index .. '-symbols">' .. slotShown(map, index) ..
+				"</span>"
+		end
+
+		-- The field that names a slot's articulations writes them: only their span goes, not the row that holds it and
+		-- the field whose change runs.
+		local function showSlotSymbols(document, map, index)
+			local element = document ~= nil and document:GetElementById("slot-" .. index .. "-symbols") or nil
+			if element ~= nil then
+				element.inner_rml = slotShown(map, index)
+			end
+		end
+
 		local function showSlots(document, map)
 			local rml = {}
 			for index, each in ipairs(map.slots) do
-				-- What the slot's articulations show in place of their names, text or symbols (p. 1269).
-				local shown = {}
-				for _, name in ipairs(each.articulations) do
-					local articulation = articulationOf(map, name)
-					if articulation ~= nil then
-						shown[#shown + 1] = shownForm(articulation)
-					end
-				end
 				rml[#rml + 1] = '<div class="map-row">' .. pick("slot", index) ..
 					field("slot", index, "name", each.name) ..
 					field("slot", index, "articulations", table.concat(each.articulations, ", "), "wide") ..
-					table.concat(shown) .. triggerField(index, each.trigger or "") ..
+					slotSymbols(map, index) .. triggerField(index, each.trigger or "") ..
 					(each.addOn and ('<span class="add-on">' ..
 						escape(gnubase.ui.translate{id="articulationMaps.addOn"}) .. "</span>") or "") .. "</div>"
 			end
@@ -568,6 +606,7 @@
 		end
 
 		function dialog.show(document)
+			shownMaps = maps
 			local list = {}
 			local listed = {}
 			local search = string.lower(tostring(
@@ -691,6 +730,61 @@
 			return ok, failure
 		end
 
+		-- The id of the map that came while the rows may not be written, which the setup selects then.
+		local came = nil
+
+		local function deepEqual(a, b)
+			if type(a) ~= "table" or type(b) ~= "table" then
+				return a == b
+			end
+			for key, value in pairs(a) do
+				if not deepEqual(value, b[key]) then
+					return false
+				end
+			end
+			for key in pairs(b) do
+				if a[key] == nil then
+					return false
+				end
+			end
+			return true
+		end
+
+		-- Writes the rows again, once no handler of the setup's elements runs and no trigger field has the focus. Every
+		-- gnubase.* call delivers the events that wait, the setup's own changes included, so `follow` may run inside
+		-- the focus event of a field whose click is about to give it the focus: RmlUi sets the focus after the focus
+		-- event's handlers have run (Context::OnFocusChange), and a row that went meanwhile leaves it holding a field
+		-- that is no longer in the document, which the next click reads. A field that waits for a key keeps the focus
+		-- with its row, and this writes them once it left it.
+		local function settle()
+			local document = dialog.document
+			if not outOfDate or busy or writing or handling > 0 or focused ~= nil or document == nil then
+				return
+			end
+			outOfDate = false
+			writing = true
+			reload()
+			if came ~= nil then
+				for index, map in ipairs(maps) do
+					if map.id == came then
+						selected = index
+						picked = {articulation = 1, slot = 1, output = 1}
+					end
+				end
+				came = nil
+			end
+			-- The setup's own command's change may arrive once the handler that ran it has shown what it changed: the
+			-- rows then show the maps as the engine has them, and nothing goes.
+			local unchanged = sameChange and came == nil and deepEqual(maps, shownMaps)
+			sameChange = false
+			if unchanged then
+				writing = false
+				return
+			end
+			dialog.show(document)
+			writing = false
+		end
+
 		-- A change from elsewhere: an import, an undo, MCP or Lua. A map that comes is selected.
 		local function follow(event)
 			local document = dialog.document
@@ -705,17 +799,20 @@
 				document:GetElementById("articulation-key-switches"):SetClass("unavailable", true)
 			end
 			if busy then
+				return -- the events of its own command: the handler shows what it changed
+			end
+			if event.name == "articulationMap.added" and type(event.data.map) == "table" then
+				came = event.data.map.id
+			end
+			-- The change is kept until the rows may be written, which is once the handler and its event are over.
+			outOfDate = true
+			-- A change of a map is the one the setup's own commands cause: it may leave the maps as the rows show them.
+			sameChange = event.name == "articulationMap.changed"
+			if handling > 0 or writing or focused ~= nil then
+				gnubase.later(settle)
 				return
 			end
-			local added = event.name == "articulationMap.added" and type(event.data.map) == "table"
-			reload()
-			for index, map in ipairs(maps) do
-				if added and map.id == event.data.map.id then
-					selected = index
-					picked = {articulation = 1, slot = 1, output = 1}
-				end
-			end
-			dialog.show(document)
+			settle()
 		end
 
 		local function set(document, changes)
@@ -759,6 +856,7 @@
 				return
 			end
 			learning = index
+			focused = index
 			gnubase.midi.activityListen{on = true, listener = "articulationMapSetup"}
 			-- The keyboard preview is highlighted while it takes the key (p. 1269).
 			dialog.showKeyboard(document)
@@ -769,6 +867,7 @@
 
 		-- Leaving the field ends it, and takes what was typed as the other fields do.
 		function dialog.triggerBlur(document, event)
+			focused = nil
 			stopLearning()
 			dialog.change(document, event)
 		end
@@ -859,6 +958,8 @@
 
 		-- The handlers go with the document: the next one that opens loads this script again.
 		function dialog.close()
+			focused = nil
+			outOfDate = false
 			stopLearning()
 			dialog.document = nil
 			for _, name in ipairs(events) do
@@ -957,6 +1058,8 @@
 			local kind = event.target_element:GetAttribute("kind")
 			picked[kind] = tonumber(event.target_element:GetAttribute("index")) or 1
 			if kind == "slot" and current() ~= nil then
+				-- A slot picked has its own articulations checked, not those the ones checked were for.
+				checkedNames = nil
 				picked.output = 1
 				showSlot(document, current())
 				dialog.showCombinations(document)
@@ -1153,6 +1256,9 @@
 						end
 						if choice ~= nil then
 							choice:SetClass("hidden", value ~= "symbol")
+							-- What it shows is empty now, as the text says: the drop-down shows None, not the symbol
+							-- it showed before, which choosing again would leave unchanged (p. 1277).
+							choice:SetAttribute("value", articulation.symbol or "")
 						end
 					end
 					if key == "display" or key == "symbol" then
@@ -1164,6 +1270,9 @@
 					end
 				elseif kind == "output" and key == "status" then
 					showOutputRow(document, index, current().slots[picked.slot].outputs[index])
+				elseif kind == "slot" and key == "articulations" then
+					-- What the articulations it names show beside the field: the ones it left out are gone.
+					showSlotSymbols(document, current(), index)
 				end
 				if kind == "group" or kind == "articulation" or (kind == "slot" and key == "articulations") then
 					dialog.showCombinations(document)
@@ -1317,6 +1426,15 @@
 			return names
 		end
 
+		-- A check box of the combinations checked or unchecked: what they have checked stays while the map changes,
+		-- so that Add Articulation of the custom pane keeps it (p. 1281).
+		function dialog.toggleCombination(document, event)
+			if filling then
+				return
+			end
+			checkedNames = checked(document)
+		end
+
 		-- Add Sound Slot and Add Sound Slot (Add-on): a slot with the checked articulations, named after them.
 		function dialog.addSlot(document, addOn)
 			local names = checked(document)
@@ -1330,6 +1448,7 @@
 					addOn = addOn}
 				if set(document, {slots = slots}) then
 					picked.slot = #slots
+					checkedNames = nil
 				end
 			end)
 		end
@@ -1360,7 +1479,7 @@
 			if map ~= nil then
 				local slot = map.slots[picked.slot] or {articulations = {}}
 				local has = {}
-				for _, name in ipairs(slot.articulations) do
+				for _, name in ipairs(checkedNames or slot.articulations) do
 					has[name] = true
 				end
 				for group, groupName in ipairs(map.groups) do
@@ -1390,21 +1509,26 @@
 						local listed = categories[category]
 						table.sort(listed, function(a, b) return a.name < b.name end)
 						local key = group .. "/" .. category
-						-- Both icons stay in the heading, and the collapsed one says whether it shows the expand or
-						-- the collapse icon, which the styles hide and show.
-						rml[#rml + 1] = '<button class="combination-category" category="' .. escape(key) ..
-							'" onclick="ArticulationMaps.collapseCategory(document, event)">' ..
-							'<svg class="icon" collapsed="true" src="../icons/lane-expand-groups.svg"/>' ..
-							'<svg class="icon" collapsed="false" src="../icons/lane-collapse-groups.svg"/>' ..
-							'<span data-i18n-user="">' ..
-							escape(category ~= "" and category or
-								gnubase.ui.translate{id="articulationMaps.noCategory"}) .. "</span></button>"
+						-- A group whose articulations have no category at all has no heading for them, which would
+						-- say nothing (p. 1276).
+						if category ~= "" or #order > 1 then
+							-- Both icons stay in the heading, and the collapsed one says whether it shows the expand
+							-- or the collapse icon, which the styles hide and show.
+							rml[#rml + 1] = '<button class="combination-category" category="' .. escape(key) ..
+								'" onclick="ArticulationMaps.collapseCategory(document, event)">' ..
+								'<svg class="icon" collapsed="true" src="../icons/lane-expand-groups.svg"/>' ..
+								'<svg class="icon" collapsed="false" src="../icons/lane-collapse-groups.svg"/>' ..
+								'<span data-i18n-user="">' ..
+								escape(category ~= "" and category or
+									gnubase.ui.translate{id="articulationMaps.noCategory"}) .. "</span></button>"
+						end
 						local items = {'<div class="combinations" category="' .. escape(key) .. '">'}
 						for _, articulation in ipairs(listed) do
 							items[#items + 1] = '<span class="combination" name="' .. escape(articulation.name) ..
 								'" title="' .. escape(articulation.name) .. '" data-i18n-user="">' ..
 								'<input type="checkbox" articulation="' .. escape(articulation.name) .. '"' ..
-								(has[articulation.name] and " checked" or "") .. "/>" ..
+								(has[articulation.name] and " checked" or "") ..
+								' onchange="ArticulationMaps.toggleCombination(document, event)"/>' ..
 								shownText(articulation) .. "</span>"
 						end
 						items[#items + 1] = "</div>"
@@ -1486,7 +1610,9 @@
 				local slots = slotsOf(map)
 				if slots[picked.slot] ~= nil then
 					slots[picked.slot].articulations = names
-					set(document, {slots = slots})
+					if set(document, {slots = slots}) then
+						checkedNames = nil
+					end
 				end
 			end)
 		end
@@ -1764,6 +1890,36 @@
 					set(document, {slots = slots})
 				end
 			end)
+		end
+
+		-- The handlers of the setup's elements, which the body's event attributes, its buttons and its menus call: a
+		-- change that their commands deliver finds the rows out of date and no handler free, so `follow` only notes
+		-- it, and the rows are written in the next step of the UI's loop, once the handler and its event are over.
+		for _, name in ipairs({"open", "close", "change", "clicked", "pressed", "select", "pick", "learn",
+			"triggerBlur", "toggleKeyboard", "collapseCategory", "expandCategories", "searchCombinations",
+			"applyCombination", "showCustom", "showCustomShown", "toggleCombination", "addCustomArticulation",
+			"addMap", "addNamed",
+			"add", "remove", "import", "export", "assign", "addGroup", "removeGroup", "addArticulation",
+			"removeArticulation", "addSlot", "moveSlot", "defaultSlot", "duplicateSlot", "copySlot", "pasteSlot",
+			"transposeTrigger", "remoteTriggers", "transposeAll", "reassignAll", "renameSlot", "resetColor",
+			"removeSlot", "addOutput", "removeOutput"}) do
+			local handler = dialog[name]
+			dialog[name] = function(...)
+				handling = handling + 1
+				-- The dialogs that call these read what they answer, e.g. whether the engine took the change.
+				local results = table.pack(pcall(handler, ...))
+				handling = handling - 1
+				if not results[1] then
+					error(results[2], 0)
+				end
+				if handling == 0 then
+					shownMaps = maps -- what the handler left shown
+					if outOfDate then
+						gnubase.later(settle)
+					end
+				end
+				return table.unpack(results, 2, results.n)
+			end
 		end
 	</script>
 </head>

@@ -37,6 +37,10 @@ namespace gnubase::scripting
 	// - gnubase.waitFor(name, seconds): takes the next event with that name, waiting up to seconds (default 10);
 	//   nil on timeout.
 	// - gnubase.events(): takes every event that arrived and hasn't been taken.
+// - gnubase.later(function): runs function in the next step of the UI's loop, after the events that are waiting now
+//   are taken (runLater), so that a document writes what a change it heard of changed once the event it ran for is
+//   over, e.g. once RmlUi's focus change has completed (Context::OnFocusChange). A script that doesn't run in the UI,
+//   which calls runLater, never runs it.
 	// - gnubase.null: an empty place in a list parameter, where nil would leave a hole.
 	// - gnubase.test: the test framework (testing.lua). The test cases a script registers run when it ends; their
 	//   report is printed, and if one fails, the script fails. So no command area may be called test.
@@ -90,6 +94,11 @@ namespace gnubase::scripting
 		// given, tells whether a handler ran, also one that failed, e.g. so that the UI draws what it changed.
 		std::optional<std::string> dispatchEvents(bool* handled = nullptr);
 
+		// Runs the functions that gnubase.later queued since the last call, in the order they came, for a runtime
+		// whose steps the UI runs (AppUi's). Returns a function's error, if one fails. ran, if given, tells whether a
+		// function ran, e.g. so that the UI draws what it changed.
+		std::optional<std::string> runLater(bool* ran = nullptr);
+
 		// The Lua state, for libraries that add to it, such as RmlUi's Lua plugin.
 		lua_State* state() { return m_state.get(); }
 		// While a function added with addFunction runs: the Lua thread that called it, e.g. to look at its caller's
@@ -113,6 +122,7 @@ namespace gnubase::scripting
 		static int off(lua_State* state);
 		static int waitFor(lua_State* state);
 		static int events(lua_State* state);
+		static int later(lua_State* state);
 		static void stopWhenLate(lua_State* state, lua_Debug* debug);
 		// Whether the run that goes on has a time limit.
 		bool limited() const { return m_limited && m_depth > 0; }
@@ -128,6 +138,7 @@ namespace gnubase::scripting
 		engine::Client m_client;
 		std::ostream& m_output;
 		std::deque<engine::Event> m_events;                 // arrived, not taken yet
+		std::vector<int> m_later;                           // registry refs of the functions gnubase.later queued
 		bool m_handledEvents = false;                       // a gnubase.on handler ran in dispatchEvents
 		std::vector<std::unique_ptr<Function>> m_functions; // added with addFunction; Lua holds pointers to them
 		std::map<std::string, engine::Json> m_parameters;   // the commands' parameter schemas, by name

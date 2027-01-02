@@ -1577,6 +1577,13 @@ namespace gnubase::app
 				bool scripted = false;
 				if (const std::optional<std::string> error = m_lua.dispatchEvents(&scripted))
 					logging::warning("A Lua event handler of the UI failed: {}", *error);
+				// What a document put off until the events that its element's handlers caused are over, such as
+				// writing the rows of a dialog that a click focused a field of.
+				bool later = false;
+				if (const std::optional<std::string> error = m_lua.runLater(&later))
+					logging::warning("A Lua function the UI ran later failed: {}", *error);
+				if (later)
+					m_shell.requestRender();
 				if (scripted)
 					m_shell.requestRender(); // what documents' gnubase.on handlers changed, wherever it shows
 				bool follows = m_binding.update();
