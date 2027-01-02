@@ -313,6 +313,27 @@ TEST_CASE("events of a track that overlap or follow each other bounce into one f
 	CHECK(difference(s.mix(), mix) == 0.0f);
 }
 
+TEST_CASE("bouncing takes on lanes doesn't follow a lane's solo (#3371)", "[integration]")
+{
+	Session s;
+	const ObjectId clip = s.clip();
+	const Json takes = {s.event(clip, 1000, 0, 2000), s.event(clip, 1000, 3000, 2000)};
+	s.run("event.set", {{"events", {takes.at(1)}}, {"lane", 1}});
+	const auto bounced = [&]
+	{
+		const Json result = s.bounce(takes);
+		REQUIRE(result.at("clips").size() == 1);
+		std::vector<float> samples = samplesOf(s.mediaOf(result.at("clips").at(0)).at("path").get<std::string>());
+		s.run("history.undo");
+		return samples;
+	};
+	const std::vector<float> before = bounced();
+	const std::vector<float> mix = s.mix();
+	s.run("track.set", {{"track", s.track}, {"soloLanes", {0}}});
+	CHECK(difference(s.mix(), mix) > 0.01f); // a mixdown does
+	CHECK(difference(bounced(), before) == 0.0f);
+}
+
 TEST_CASE("the pieces of a split bounce as they play together at another sample rate too", "[integration]")
 {
 	Session s;

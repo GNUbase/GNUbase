@@ -126,7 +126,10 @@ namespace gnubase::engine
 			input.soloParts.reset();
 			input.trackLoops.clear();
 			for (auto& entry : input.trackById)
+			{
 				entry.second.solo = false;
+				entry.second.soloLanes.clear();
+			}
 			for (auto& entry : input.channels)
 				entry.second.solo = false;
 			for (const ObjectId track : tracks)

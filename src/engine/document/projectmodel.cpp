@@ -2773,6 +2773,11 @@ namespace gnubase::engine
 				require(track.channel != 0, "only tracks with a channel trim automation");
 				track.trimAutomation = parameters.at("trimAutomation").get<bool>();
 			}
+			if (parameters.contains("soloLanes"))
+			{
+				require(hasLanes(track.type), "only audio, instrument and MIDI tracks have lanes");
+				track.soloLanes = soloLanesFromJson(parameters.at("soloLanes"));
+			}
 			setEventType(track, parameters);
 			Json result = {{"track", toJson(track)}};
 			context.emit("track.changed", result);
@@ -9738,7 +9743,11 @@ namespace gnubase::engine
 				"nested folders included, is silent as if its own mute button were on, and while solo is on, they "
 				"are heard as if each were soloed, with the other soloed channels (channel.set); the tracks' own "
 				"buttons don't change. A folder that gets a group channel gives them to the channel, and takes "
-				"them back from it.",
+				"them back from it. soloLanes, for an audio, instrument or MIDI track, are the lanes (from 0, "
+				"event.set lane) whose Solo is on (reference manual p. 227), saved with the project: while there are "
+				"any, only the events and parts on them play, takes behind others too, and the MIDI parts on them "
+				"that are muted because an unmuted one on another lane plays there. Lanes past the track's last one "
+				"with something on it don't count, and a frozen track plays its freeze file.",
 				objectSchema(
 					{{"track", idSchema}, {"name", stringSchema}, {"mute", booleanSchema}, {"solo", booleanSchema},
 						{"color", color}, {"timeBase", timeBases}, {"timeFormat", timeFormats},
@@ -9763,7 +9772,9 @@ namespace gnubase::engine
 						{"lock", booleanSchema}, {"showClickPatterns", booleanSchema},
 						{"showThumbnails", booleanSchema}, {"showFrameNumbers", booleanSchema},
 						{"writeAutomation", booleanSchema}, {"trimAutomation", booleanSchema},
-						{"eventType", eventTypes}},
+						{"eventType", eventTypes},
+						{"soloLanes",
+							{{"type", "array"}, {"items", {{"type", "integer"}, {"minimum", 0}, {"maximum", 1000}}}}}},
 					{"track"}),
 				resultSchema({"track"}), false},
 			[this](Project& project, CommandContext& context)

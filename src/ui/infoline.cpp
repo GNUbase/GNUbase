@@ -1078,14 +1078,24 @@ namespace gnubase::ui
 			if (Rml::Element* list = show("scaleRoot", "select"))
 				widgets::fill(*list, roots, std::to_string(shown.root));
 			widgets::Options types;
-			for (const std::string& name : engine::midi::scaleTypeNames())
+			// The scales in use (Musical Scale Setup, p. 1332) and the event's own; the user's have their names.
+			const std::string type = engine::midi::scaleTypeName(shown.type);
+			std::vector<std::string> names = engine::midi::usedScaleNames();
+			if (std::find(names.begin(), names.end(), type) == names.end())
+				names.push_back(type);
+			const auto id = [](std::string name)
 			{
-				std::string id = "midiFunctions.scale" + name;
-				id[19] = static_cast<char>(std::toupper(static_cast<unsigned char>(id[19])));
-				types.emplace_back(name, m_strings.text(id));
-			}
+				name[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(name[0])));
+				return "midiFunctions.scale" + name;
+			};
+			for (const std::string& name : names)
+				types.emplace_back(name, m_strings.contains(id(name)) ? m_strings.text(id(name)) : name);
 			if (Rml::Element* list = show("scaleType", "select"))
-				widgets::fill(*list, types, engine::midi::scaleTypeName(shown.type));
+			{
+				widgets::fill(*list, types, type);
+				widgets::markUserOptions(
+					list, [this, &id](const std::string& option) { return !m_strings.contains(id(option)); });
+			}
 			return;
 		}
 		if (Rml::Element* chord = show("chord", "textdisplay"))
@@ -1111,7 +1121,9 @@ namespace gnubase::ui
 			return;
 		const auto [event, scale] = chordEvent();
 		const uint64_t id = m_markers.front().id;
-		Json change = {{"event", id}};
+		// Every selected event gets the value, but with Adaptive Voicings only the first chord has a voicing; a new
+		// position moves the others by as much.
+		Json change = Json::object();
 		Json shown = nullptr;
 		if (field == "start")
 		{
@@ -1148,6 +1160,28 @@ namespace gnubase::ui
 			if (change.at("scale") == event.at("scale"))
 				return;
 		}
+		const Json& chords = m_display.project().at("chords");
+		const int64_t from = event.at("position").get<int64_t>();
+		int64_t by = change.value("position", from) - from;
+		std::vector<Json> selected;
+		for (const Json& each : chords.at(scale ? "scales" : "events"))
+			if (std::any_of(m_markers.begin(), m_markers.end(),
+					[&each](const MarkerItem& marker) { return marker.id == each.at("id"); }) &&
+				(field != "voicing" || !chords.at("adaptiveVoicings").get<bool>() || each.at("id") == id))
+				selected.push_back(each);
+		for (const Json& each : selected)
+			by = std::max(by, -each.at("position").get<int64_t>());
+		Json changes = Json::array();
+		std::vector<uint64_t> ids;
+		for (const Json& each : selected)
+		{
+			Json own = change;
+			own["event"] = each.at("id");
+			if (change.contains("position"))
+				own["position"] = each.at("position").get<int64_t>() + by;
+			ids.push_back(each.at("id").get<uint64_t>());
+			changes.push_back(std::move(own));
+		}
 		const std::map<std::string, const char*> labels = {{"start", "undo.field.position"},
 			{"chord", "infoLine.chord"}, {"voicing", "infoLine.voicing"}, {"scaleRoot", "infoLine.scaleRoot"},
 			{"scaleType", "infoLine.scaleType"}};
@@ -1156,7 +1190,7 @@ namespace gnubase::ui
 			gesture, key,
 			m_strings.text(scale ? "undo.changeScaleEvent" : "undo.changeChordEvent",
 				{{"field", m_strings.text(labels.at(field))}}),
-			Json::array({{{"command", "chord.set"}, {"parameters", {{"events", Json::array({std::move(change)})}}}}}),
+			Json::array({{{"command", "chord.set"}, {"parameters", {{"events", std::move(changes)}}}}}),
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
 				if (alive.expired() || result.ok())
@@ -1164,7 +1198,7 @@ namespace gnubase::ui
 				m_loads = 0; // refused, such as a chord that is none: the next update shows the event as it is
 				m_display.showRefusal(result.error);
 			},
-			shown, mergeName(key, {id}));
+			shown, mergeName(key, ids));
 	}
 
 	// As for events: relative to the first marker's value, or with Ctrl+Enter the value typed for every one. A new

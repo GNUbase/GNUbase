@@ -269,6 +269,8 @@ namespace gnubase::ui
 				Rml::StringUtilities::EncodeRml(m_strings.text("inserts.lastPreFader")) +
 				R"(</menuitem><menuitem class="insert-menu-remove">)" +
 				Rml::StringUtilities::EncodeRml(m_strings.text("inserts.removeInsert")) +
+				R"(</menuitem><menuitem class="insert-menu-generic-editor">)" +
+				Rml::StringUtilities::EncodeRml(m_strings.text("pluginHeader.genericEditor")) +
 				R"(</menuitem><menuitem class="insert-menu-remote-editor">)" +
 				Rml::StringUtilities::EncodeRml(m_strings.text("inserts.remoteControlEditor")) + "</menuitem>" +
 				R"(<menuitem class="insert-menu-copy"><span class="qc-label"/></menuitem>)"
@@ -1821,6 +1823,9 @@ namespace gnubase::ui
 		// Copy and Paste <plug-in name> Setting (p. 570), only on a loaded slot.
 		const Json* channel = remove ? projectChannel(m_menuChannel) : nullptr;
 		const Json* slot = channel != nullptr ? slotAt(*channel, m_menuSlot) : nullptr;
+		// What a click on the slot of GNUbase's own effects opens anyway.
+		if (Rml::Element* item = m_insertMenu->QuerySelector(".insert-menu-generic-editor"))
+			setClass(*item, "hidden", slot == nullptr || panelOnly(slot->at("plugin").get<std::string>()));
 		const std::pair<const char*, const char*> settings[] = {
 			{".insert-menu-copy", "inserts.copySettings"}, {".insert-menu-paste", "inserts.pasteSettings"}};
 		for (const auto& [selector, id] : settings)
@@ -1886,6 +1891,20 @@ namespace gnubase::ui
 			const Json* slot = channel != nullptr ? slotAt(*channel, m_menuSlot) : nullptr;
 			if (slot != nullptr && m_openRemoteControlEditor)
 				m_openRemoteControlEditor(slot->at("id").get<uint64_t>());
+			return;
+		}
+		if (target.IsClassSet("insert-menu-generic-editor"))
+		{
+			const Json* channel = projectChannel(m_menuChannel);
+			if (const Json* slot = channel != nullptr ? slotAt(*channel, m_menuSlot) : nullptr; slot != nullptr)
+			{
+				const uint64_t id = slot->at("id").get<uint64_t>();
+				m_openEditors.erase(id);
+				// Also one that opened before this rack was there. Without an open editor it does nothing.
+				m_binding.send("plugin.closeEditor", {{"slot", id}}, whenRefused());
+				openPanel(id);
+				requestSideChainRouting(*slot);
+			}
 			return;
 		}
 		if (target.IsClassSet("insert-menu-add-qc") || target.Closest(".insert-menu-add-qc") != nullptr)
@@ -2126,10 +2145,20 @@ namespace gnubase::ui
 				else
 				{
 					const uint64_t id = slot->at("id").get<uint64_t>();
-					if (nameButton->IsClassSet("insert-edit") && !panelOnly(slot->at("plugin").get<std::string>()))
+					if (!panelOnly(slot->at("plugin").get<std::string>()))
 					{
-						toggleEditor(id);
-						break;
+						// Both open the plugin's own editor (reference manual p. 563). The edit button closes it again,
+						// and the name closes the control panel that shows instead.
+						if (nameButton->IsClassSet("insert-edit"))
+						{
+							toggleEditor(id);
+							break;
+						}
+						if (m_openPanels.count(id) == 0)
+						{
+							openEditor(id, false);
+							break;
+						}
 					}
 					togglePanel(id);
 					setClass(*box, "open", m_openPanels.count(id) != 0);
@@ -2204,18 +2233,21 @@ namespace gnubase::ui
 	void InsertRack::toggleEditor(uint64_t slot)
 	{
 		if (m_openEditors.erase(slot) != 0)
-		{
 			m_binding.send("plugin.closeEditor", {{"slot", slot}}, whenRefused());
-			return;
-		}
+		else
+			openEditor(slot, true);
+	}
+
+	void InsertRack::openEditor(uint64_t slot, bool toggles)
+	{
 		m_binding.send("plugin.openEditor", {{"slot", slot}},
-			[this, slot, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			[this, slot, toggles, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
 				if (alive.expired() || !result.ok())
 					return;
 				// The job may have ended before this came: job.get tells.
 				const Json id = result.value.at("job").at("id");
-				m_editorJobs[id.get<uint64_t>()] = slot;
+				m_editorJobs[id.get<uint64_t>()] = {slot, toggles};
 				m_binding.send("job.get", {{"job", id}},
 					[this, alive](const engine::Result& state)
 					{
@@ -2230,14 +2262,17 @@ namespace gnubase::ui
 		const auto found = m_editorJobs.find(job.at("id").get<uint64_t>());
 		if (found == m_editorJobs.end())
 			return;
-		const uint64_t slot = found->second;
+		const auto [slot, toggles] = found->second;
 		m_editorJobs.erase(found);
 		if (job.at("state") == "done")
 		{
 			// plugin.editorOpened comes before the job's end. Without it, the editor was open before this rack was
-			// there, so the click was to close it.
-			if (m_openEditors.count(slot) == 0)
+			// there, so a click on the edit button was to close it.
+			if (toggles && m_openEditors.count(slot) == 0)
 				m_binding.send("plugin.closeEditor", {{"slot", slot}}, whenRefused());
+			// One that was open already may be hidden (Window > Hide Plug-in Windows).
+			else if (const Json& editor = job.at("result"); editor.is_object() && !editor.value("shown", true))
+				m_binding.send("plugin.setEditorShown", {{"slot", slot}, {"shown", true}}, whenRefused());
 			return;
 		}
 		// The plugin has no editor, or it can't open: the control panel has its parameters.

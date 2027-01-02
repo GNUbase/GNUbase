@@ -171,8 +171,8 @@ TEST_CASE("macOS release builds draw without Metal's validation layer, debug bui
 
 TEST_CASE("UI tests click through GNUbase's UI and read it back, as MCP's UI tools do", "[ui]")
 {
+	DialogOpener opener; // before the app, whose elements let go of it
 	test::UiApp app;
-	DialogOpener opener;
 	app.show("automation.rml").GetElementById("open")->AddEventListener(Rml::EventId::Click, &opener);
 
 	CHECK(
@@ -1422,6 +1422,84 @@ TEST_CASE("a right click on an event selects it for the context menu, unless it'
 	CHECK(display.selection() == std::vector<uint64_t>{first});
 }
 
+TEST_CASE("the context menu's Set to Region lists the regions of the event's clip, and a take shows its handle (#3371)",
+	"[ui]")
+{
+	ProjectWindow window;
+	test::UiApp& app = window.app;
+	ui::EventDisplay& display = window.display;
+	const Json track = app.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track");
+	const Json media =
+		app.call("media.add", {{"path", "take.wav"}, {"sampleRate", 48000}, {"channels", 1}, {"length", 480000}})
+			.at("media");
+	const auto clip = [&]
+	{ return app.call("clip.add", {{"media", media.at("id")}}).at("clip").at("id").get<uint64_t>(); };
+	// From 1 to 3 seconds, 100 to 300 dp, on a clip with a region per take, and from 4 to 6 on one without regions.
+	const uint64_t takes = clip();
+	for (const char* name : {"Take 1", "Take 2"})
+		app.call("clip.addRegion",
+			{{"clip", takes}, {"name", name}, {"start", name[5] == '1' ? 0 : 96000},
+				{"end", name[5] == '1' ? 96000 : 192000}});
+	const auto add = [&](uint64_t of, int64_t position)
+	{
+		return app
+			.call(
+				"audioEvent.add", {{"track", track.at("id")}, {"clip", of}, {"position", position}, {"length", 96000}})
+			.at("event")
+			.at("id");
+	};
+	const Json event = add(takes, 48000);
+	add(clip(), 192000);
+	REQUIRE(app.waitUntil([&display] { return display.project().value("audioEvents", Json::array()).size() == 2; }));
+	app.shell().step(std::chrono::milliseconds(0));
+	const Json lanes = element(app, "event-lanes.events").at("box");
+	const auto at = [&lanes](int x, int y)
+	{ return ui::Target{"", 0, ui::Point{lanes.at("x").get<int>() + x, lanes.at("y").get<int>() + y}}; };
+	const auto menu = [&](int x)
+	{
+		app.ui().click(std::nullopt, at(x, 20), ui::MouseButton::Right, 1, {});
+		REQUIRE(app.waitUntil([&] { return visible(app, "#event-display-menu"); }));
+	};
+	menu(450);
+	CHECK(!visible(app, "#to-region-submenu"));
+	app.ui().key(std::nullopt, "Escape");
+	menu(150);
+	REQUIRE(visible(app, "#to-region-submenu"));
+	const Json items = app.ui().dom(std::nullopt, "#to-region-submenu > menu > menuitem", 0).at("elements");
+	REQUIRE(items.size() == 2);
+	CHECK(items[0].at("text") == "Take 1");
+	CHECK(items[0].at("attributes").contains("checked")); // what it plays
+	CHECK(!items[1].at("attributes").contains("checked"));
+	app.ui().move(std::nullopt, selector("#to-region-submenu"));
+	click(app, menuItem(app, "#to-region-submenu > menu", "Take 2"));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json project = app.call("project.get");
+			for (const Json& each : project.at("audioEvents"))
+				if (each.at("id") == event)
+					return each.at("offset") == 96000;
+			return false;
+		}));
+
+	// On its lane the take under the mouse shows its handle in the middle of its lower border.
+	app.ui().move(std::nullopt, at(150, 20));
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(!visible(app, ".take-handle"));
+	display.showLanes(track.at("id").get<uint64_t>(), true);
+	REQUIRE(app.waitUntil([&] { return display.laneTakes() == std::vector<int>{-1, 0}; }));
+	const int bottom = static_cast<int>(display.laneTops().at(2));
+	app.ui().move(std::nullopt, at(150, bottom - 20));
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(visible(app, ".take-handle"));
+	const Json box = element(app, ".take-handle svg").at("box");
+	CHECK(box.at("x").get<int>() + (box.at("width").get<int>() / 2) == lanes.at("x").get<int>() + 200);
+	CHECK(box.at("y").get<int>() + box.at("height").get<int>() == lanes.at("y").get<int>() + bottom);
+	app.ui().move(std::nullopt, at(350, bottom - 20));
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(!visible(app, ".take-handle"));
+}
+
 TEST_CASE("the context menu's To Front lists the overlapping events there, and U brings the selected one to the front "
 		  "(#2906)",
 	"[ui]")
@@ -1491,6 +1569,20 @@ TEST_CASE("the context menu's To Front lists the overlapping events there, and U
 	click(app, menuItem(app, "#to-front-submenu > menu", "Verse"));
 	REQUIRE(app.waitUntil([&] { return front(verse); }));
 	CHECK(app.waitUntil([&] { return display.selection() == std::vector<uint64_t>{verse}; }));
+
+	// The handle in the middle of the lower border of the event in front opens the list as a menu (#3371).
+	REQUIRE(app.waitUntil([&] { return display.project().at("audioEvents").at(0).at("front") != 0; }));
+	app.ui().click(std::nullopt,
+		{"", 0,
+			ui::Point{lanes.at("x").get<int>() + 204,
+				lanes.at("y").get<int>() + static_cast<int>(display.laneTops().at(1)) - 3}},
+		ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&] { return visible(app, "#to-front-menu"); }));
+	click(app, menuItem(app, "#to-front-menu", "Chorus"));
+	REQUIRE(app.waitUntil([&] { return front(chorus); }));
+	CHECK(app.waitUntil([&] { return display.selection() == std::vector<uint64_t>{chorus}; }));
+	app.call("event.toFront", {{"events", {verse}}});
+	REQUIRE(front(verse));
 
 	// Events to Back in the menu, and U for Events to Front.
 	press(150, ui::MouseButton::Right);

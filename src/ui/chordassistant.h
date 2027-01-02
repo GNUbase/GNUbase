@@ -46,6 +46,10 @@ namespace gnubase::ui
 		std::string editorRml(const StringTable& strings, const engine::midi::ChordSymbol& chord);
 		engine::midi::ChordSymbol pressed(engine::midi::ChordSymbol chord, const Rml::Element& button);
 
+		bool isBlackKey(int pitch);
+		// The keys of a keyboard (.chord-pads-keyboard) from a pitch up, a .chord-pads-key with its pitch each.
+		std::string keysRml(int low, int count);
+
 		// A suggestion, a button with the attribute chord: an entry of a chordPads.assistant answer.
 		std::string suggestionRml(const engine::Json& entry, const std::string& extraClass);
 		// The class that shows an entry's level.
@@ -65,8 +69,11 @@ namespace gnubase::ui
 	// Circle of Fifths and, for an event made from audio, Detected. A press on a chord assigns it to the event
 	// (chord.set) and, with Acoustic Feedback and a track for auditioning, plays it until the button goes up. The List
 	// and Proximity assistants' reference is the chord before the event; the List assistant's can also be the chords
-	// around an undefined one. A context click on the Circle of Fifths makes the chord its key (Use as Origin). Use it
-	// on the UI thread; the binding must outlive it.
+	// around an undefined one. A context click on the Circle of Fifths makes the chord its key (Use as Origin). The
+	// Editor page also has the keyboard display with the event's voicing, Activate MIDI Input, with which each chord
+	// played on a MIDI input becomes the event's (chordPads.listen chordEvent) while the panel shows, and the text
+	// field: Enter assigns the chord typed, Tab also goes on to the next event, which it adds after the last one (p.
+	// 1322). Use it on the UI thread; the binding must outlive it.
 	class ChordEditorPanel final : private Rml::EventListener
 	{
 	public:
@@ -91,6 +98,12 @@ namespace gnubase::ui
 		std::string detectedRml(const engine::Json& suggestions) const;
 		void showAudioEvent();
 		void setContent(const std::string& rml);
+		// The keys of the voicing of the selected event (an event of chord.get) on the keyboard display.
+		void showKeyboard(const engine::Json& event);
+		// Assigns the chord typed in the text field, with next also selecting the next event or adding one.
+		void assignTyped(bool next);
+		// Starts or ends Activate MIDI Input for the selected event.
+		void listen(bool on);
 		void press(const Rml::Element& target, int button);
 		// Assigns a chord to the selected event and auditions it.
 		void assign(const std::string& chord);
@@ -114,6 +127,8 @@ namespace gnubase::ui
 		std::vector<std::string> m_recent;              // the last three chords clicked in the assistant
 		std::pair<uint64_t, std::string> m_audioEvent;  // the audio event named, and its name
 		std::string m_content;                          // what the page shows
+		std::pair<uint64_t, std::string> m_typed;       // the event and chord the text field shows, until typed over
+		bool m_listening = false;                       // Activate MIDI Input
 		int m_asked = 0;                                // only the latest question's answer is shown
 		bool m_auditioning = false;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for answers that come after it went

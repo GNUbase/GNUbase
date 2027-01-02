@@ -308,6 +308,19 @@ namespace gnubase::ui
 			m_uiScaleChanged(before, scale);
 	}
 
+	void Shell::setContentScale(WindowId id, float scale)
+	{
+		const auto found = m_open.find(id);
+		if (found == m_open.end() || !(scale > 0.0F) || scale == found->second->m_contentScale)
+			return;
+		const float factor = scale / std::exchange(found->second->m_contentScale, scale);
+		Rect bounds = m_windows.bounds(id);
+		bounds.width = static_cast<int>(std::lround(static_cast<float>(bounds.width) * factor));
+		bounds.height = static_cast<int>(std::lround(static_cast<float>(bounds.height) * factor));
+		setBounds(id, bounds, true);
+		refresh(*found->second);
+	}
+
 	void Shell::setTheme(const std::string& name)
 	{
 		if (name == m_theme)
@@ -384,7 +397,7 @@ namespace gnubase::ui
 
 	void Shell::refresh(Window& window)
 	{
-		const float ratio = m_windows.scale(window.m_id) * m_uiScale;
+		const float ratio = m_windows.scale(window.m_id) * m_uiScale * window.m_contentScale;
 		const Size pixels = m_windows.pixelSize(window.m_id);
 		const bool ratioChanged = ratio != window.m_dpRatio;
 		if (ratioChanged)
