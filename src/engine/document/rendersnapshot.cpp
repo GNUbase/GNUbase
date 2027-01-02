@@ -968,7 +968,9 @@ namespace gnubase::engine
 						static_cast<size_t>(std::distance(channel.slots.begin(), slot)) >= channel.preFaderSlots;
 				}
 			case AutomationTargetType::Strip:
-				return !frozen.inserts || !isPreSection(target.parameter);
+				if (isPreSection(target.parameter))
+					return !frozen.inserts;
+				return !frozen.strip || isSurroundPan(target.parameter);
 			case AutomationTargetType::Volume:
 			case AutomationTargetType::Pan:
 			case AutomationTargetType::PanLeft:
@@ -1006,6 +1008,15 @@ namespace gnubase::engine
 				channel.sections.phase = false;
 				channel.sections.lowCut.on = false;
 				channel.sections.highCut.on = false;
+			}
+			if (frozen.strip)
+			{
+				const ChannelSections off;
+				channel.sections.eqBypass = true;
+				channel.sections.gate = off.gate;
+				channel.sections.compressor = off.compressor;
+				channel.sections.limiter = off.limiter;
+				channel.sections.modules = off.modules;
 			}
 			if (!track.enabled || !plays)
 				return;
@@ -2363,9 +2374,9 @@ namespace gnubase::engine
 
 		// Configured connections switch on the target's ports in automatic mode, including off sends and direct routes.
 		std::set<ObjectId> sideChainDestinations;
-		const auto addSideChainDestination = [&](ObjectId destination)
+		const auto addSideChainDestination = [&](ObjectId destination, uint32_t input)
 		{
-			if (destination != 0 && isSideChainDestination(project, destination))
+			if (destination != 0 && input < g_stripSideChainInput && isSideChainDestination(project, destination))
 				sideChainDestinations.insert(destination);
 		};
 		for (const auto& entry : project.channels)
@@ -2373,11 +2384,12 @@ namespace gnubase::engine
 			const Channel& channel = entry.second;
 			if (channel.format == ChannelFormat::None)
 				continue;
-			addSideChainDestination(channel.output);
-			for (const ObjectId destination : channel.directRouting.destinations)
-				addSideChainDestination(destination);
+			const std::array<uint32_t, g_maxDirectRoutes>& inputs = channel.directRouting.sideChainInputs;
+			addSideChainDestination(channel.output, inputs[0]);
+			for (size_t slot = 1; slot < g_maxDirectRoutes; ++slot)
+				addSideChainDestination(channel.directRouting.destinations[slot - 1], inputs[slot]);
 			for (const Send& send : channel.sends)
-				addSideChainDestination(send.destination);
+				addSideChainDestination(send.destination, send.sideChainInput);
 		}
 
 		std::map<ObjectId, int> busIndex;
@@ -2626,11 +2638,13 @@ namespace gnubase::engine
 						return {RenderTarget::Kind::Bus, bus->second};
 					return {};
 				}
-				const bool sideChain =
-					render.format != ChannelFormat::None && isSideChainDestination(project, destination);
+				const bool sideChain = render.format != ChannelFormat::None &&
+					isSideChainDestination(project, destination, sideChainInput);
 				const auto target = channelIndex.find(routedObject(project, destination));
 				if (target == channelIndex.end())
 					return {};
+				if (sideChain && sideChainInput >= g_stripSideChainInput)
+					snapshot->channels[static_cast<size_t>(target->second)].stripFed = true;
 				if (sideChain)
 					return {RenderTarget::Kind::SideChain, target->second, destination, sideChainInput};
 				return {RenderTarget::Kind::Channel, target->second};
@@ -2736,8 +2750,13 @@ namespace gnubase::engine
 					sendPannerFor(render.format,
 						child >= 0 ? snapshot->busses[static_cast<size_t>(child)].format
 								   : snapshot->channels[static_cast<size_t>(destination->second)].format),
-					isSideChainDestination(project, sends[s].destination) ? sends[s].destination : 0, sends[s].surround,
-					sends[s].linkPan ? channelSpeakers : sends[s].speakers, sends[s].sideChainInput});
+					isSideChainDestination(project, sends[s].destination, sends[s].sideChainInput)
+						? sends[s].destination
+						: 0,
+					sends[s].surround, sends[s].linkPan ? channelSpeakers : sends[s].speakers,
+					sends[s].sideChainInput});
+				if (sends[s].sideChainInput >= g_stripSideChainInput)
+					snapshot->channels[static_cast<size_t>(destination->second)].stripFed = true;
 				feeds[static_cast<size_t>(channelIndex.at(render.id))].push_back(
 					static_cast<size_t>(destination->second));
 			}
@@ -2811,6 +2830,11 @@ namespace gnubase::engine
 		for (RenderBus& bus : snapshot->busses)
 			for (RenderSlot& slot : bus.slots)
 				slot.sideChain = sideChainSources(project.slots.at(slot.id).sideChain, channelIndex);
+		// And those of their strips (#3370).
+		for (const Bus& bus : project.busses)
+			if (const auto render = busIndex.find(bus.id); render != busIndex.end())
+				snapshot->busses[static_cast<size_t>(render->second)].stripSideChain =
+					sideChainSources(bus.stripSideChain, channelIndex);
 		// A channel an audio track records from plays into that track: solo keeps the two heard together, as a send's
 		// destination does. An output bus is no channel, so the channels routed to it are heard by their own solo.
 		for (size_t i = 0; i < snapshot->channels.size(); ++i)

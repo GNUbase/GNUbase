@@ -112,16 +112,22 @@ namespace gnubase::engine
 			addSources(rendered.stripSideChain);
 			for (const ObjectId slot : rendered.slots)
 				addSources(project.slots.at(slot).sideChain);
-			const auto into = [&project, channel](ObjectId destination)
-			{ return routedObject(project, destination) == channel && isSideChainDestination(project, destination); };
+			const auto into = [&project, channel](ObjectId destination, uint32_t input)
+			{
+				return routedObject(project, destination) == channel &&
+					isSideChainDestination(project, destination, input);
+			};
 			for (const auto& [id, other] : project.channels)
-				if (other.format != ChannelFormat::None &&
-					(into(other.output) ||
-						std::any_of(
-							other.directRouting.destinations.begin(), other.directRouting.destinations.end(), into) ||
-						std::any_of(other.sends.begin(), other.sends.end(),
-							[&into](const Send& send) { return send.on && into(send.destination); })))
+			{
+				const std::array<uint32_t, g_maxDirectRoutes>& inputs = other.directRouting.sideChainInputs;
+				bool feeds = into(other.output, inputs[0]);
+				for (size_t slot = 1; slot < g_maxDirectRoutes; ++slot)
+					feeds = feeds || into(other.directRouting.destinations[slot - 1], inputs[slot]);
+				for (const Send& send : other.sends)
+					feeds = feeds || (send.on && into(send.destination, send.sideChainInput));
+				if (other.format != ChannelFormat::None && feeds)
 					keys.insert(id);
+			}
 			std::set<ObjectId> tracks;
 			for (const RenderChannel& from : snapshot.channels)
 				if (from.id != channel && !feedsInstrument(snapshot, from, channel) &&
@@ -383,9 +389,10 @@ namespace gnubase::engine
 		std::set<ObjectId> instrumentsOnPath(const Project& project, ObjectId channel)
 		{
 			std::set<ObjectId> instruments;
-			const auto add = [&](ObjectId destination)
+			const auto add = [&](ObjectId destination, uint32_t input = 0)
 			{
-				if (project.channels.count(destination) != 0 && isSideChainDestination(project, destination))
+				if (input < g_stripSideChainInput && project.channels.count(destination) != 0 &&
+					isSideChainDestination(project, destination))
 					instruments.insert(destination);
 			};
 			std::set<std::pair<ObjectId, size_t>> automated; // the tracks' direct routing slots that a lane switches
@@ -402,10 +409,11 @@ namespace gnubase::engine
 					continue;
 				for (size_t slot = 0; slot < g_maxDirectRoutes; ++slot)
 					if (((each.directRouting.actives >> slot) & 1) != 0 || automated.count({each.track, slot + 1}) != 0)
-						add(slot == 0 ? each.output : each.directRouting.destinations[slot - 1]);
+						add(slot == 0 ? each.output : each.directRouting.destinations[slot - 1],
+							each.directRouting.sideChainInputs[slot]);
 				for (const Send& send : each.sends)
 					if (send.on)
-						add(send.destination);
+						add(send.destination, send.sideChainInput);
 			}
 			return instruments;
 		}
@@ -1884,6 +1892,7 @@ namespace gnubase::engine
 						track.frozen = Freeze{files[i].at("path").get<std::string>(), project.sampleRate,
 							channelCount(channel.format), files[i].at("frames").get<time::Samples>(),
 							!hostsInstrument(track.type) || parameters.value("includeInserts", true)};
+						track.frozen->strip = track.frozen->inserts && channel.sections.stripPreInserts;
 						result.push_back(toJson(track));
 						context.emit("track.changed", {{"track", result.back()}});
 					}

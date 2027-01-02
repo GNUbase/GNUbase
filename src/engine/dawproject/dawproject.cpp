@@ -912,11 +912,12 @@ namespace gnubase::engine
 			}
 
 			// Whether project.xml can name a destination: DAWproject routes to channels only, so a route to a plugin's
-			// side-chain input (#74) is in GNUbase's entry alone.
-			bool hasDestination(ObjectId destination) const
+			// or strip's side-chain input (#74) is in GNUbase's entry alone.
+			bool hasDestination(ObjectId destination, uint32_t sideChainInput) const
 			{
-				return destination != 0 && !isSideChainDestination(m_project, destination);
+				return destination != 0 && !isSideChainDestination(m_project, destination, sideChainInput);
 			}
+			bool sendsTo(const Send& send) const { return hasDestination(send.destination, send.sideChainInput); }
 
 			void writeTrack(pugi::xml_node parent, const Track& track)
 			{
@@ -943,7 +944,8 @@ namespace gnubase::engine
 					element.append_attribute("role") = role(track.type);
 					element.append_attribute("audioChannels") = channelCount(channel.format);
 					// A MIDI track's output is an instrument, which DAWproject's audio routing can't describe.
-					if (channel.format != ChannelFormat::None && hasDestination(channel.output))
+					if (channel.format != ChannelFormat::None &&
+						hasDestination(channel.output, channel.directRouting.sideChainInputs[0]))
 						element.append_attribute("destination") = destination(channel.output).c_str();
 					if (channel.solo)
 						element.append_attribute("solo") = true;
@@ -992,7 +994,7 @@ namespace gnubase::engine
 				for (size_t s = 0; s < channel.sends.size(); ++s)
 				{
 					const Send& send = channel.sends[s];
-					if (!hasDestination(send.destination))
+					if (!sendsTo(send))
 						continue;
 					if (!sends)
 						sends = channelNode.append_child("Sends");
@@ -1138,8 +1140,7 @@ namespace gnubase::engine
 				for (const auto& [id, lane] : m_project.automation)
 					if (lane.track == track.id && exportable(lane.target) &&
 						(!isSendAutomation(lane.target.type) ||
-							hasDestination(
-								m_project.channels.at(track.channel).sends[lane.target.number - 1].destination)))
+							sendsTo(m_project.channels.at(track.channel).sends[lane.target.number - 1])))
 						automation.push_back(&lane);
 				if (!events && automation.empty())
 					return;

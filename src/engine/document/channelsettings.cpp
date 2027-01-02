@@ -82,7 +82,8 @@ namespace gnubase::engine
 			{
 				send.level = std::clamp(send.level, g_minChannelVolume, project.maxVolume);
 				if (send.destination != 0 &&
-					(clipboard.project != model.openedRevision() || !isRouteDestination(project, send.destination) ||
+					(clipboard.project != model.openedRevision() ||
+						!isRouteDestination(project, send.destination, send.sideChainInput) ||
 						routingLoops(project, id, send.destination)))
 				{
 					send.destination = 0;
@@ -114,7 +115,8 @@ namespace gnubase::engine
 	{
 		for (auto& [id, channel] : project.channels)
 			if (channel.format != ChannelFormat::None &&
-				dropDestinations(channel, [plugin](ObjectId destination) { return destination == plugin; }))
+				dropDestinations(
+					channel, [plugin](ObjectId destination, uint32_t /*input*/) { return destination == plugin; }))
 				context.emit("channel.changed", {{"channel", toJson(channel)}});
 	}
 

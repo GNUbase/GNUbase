@@ -272,7 +272,7 @@ TEST_CASE("a level meter reads a sine's peak and RMS level and keeps their maxim
 TEST_CASE("a gain reduction meter starts its window over when its chain restarts", "[unit]")
 {
 	gnubase::engine::ReductionMeter meter;
-	std::array<float, gnubase::engine::StripModuleCount> reductions{};
+	std::array<float, gnubase::engine::StripReadingCount> reductions{};
 	reductions[gnubase::engine::CompressorModule] = 6.0f;
 	for (int block = 0; block < 4; ++block)
 		meter.process(reductions, 256, g_rate);

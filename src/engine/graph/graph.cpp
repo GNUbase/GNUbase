@@ -65,6 +65,8 @@ namespace gnubase::engine::graph
 			return "clickBus";
 		case NodeKind::ClipPlayer:
 			return "clipPlayer";
+		case NodeKind::StripModules:
+			return "stripModules";
 		}
 		return "unknown";
 	}
@@ -80,14 +82,16 @@ namespace gnubase::engine::graph
 			// Only the output busses that nothing takes in play on the device, as in the engine's hardware routing.
 			graph.nodes.back().toDevice =
 				bus.direction == BusDirection::Output && bus.parent < 0 && bus.parentChannel == 0;
-			graph.nodes.back().deviceInput =
-				bus.direction == BusDirection::Input && bus.parent < 0 && bus.slots.empty();
+			graph.nodes.back().deviceInput = bus.direction == BusDirection::Input && bus.parent < 0 && !hasSource(bus);
 		}
 		const int firstChannel = static_cast<int>(snapshot.busses.size());
 		for (const RenderChannel& channel : snapshot.channels)
 			graph.nodes.push_back({NodeKind::Channel, channel.id, channel.format, nullptr, channel.panned});
 		graph.centerGain = panGains(snapshot.panLaw, 0.0).first;
 		std::map<ObjectId, int> slotNodes; // a slot's node, for its side-chain sources (#74)
+		// The nodes of the strips that come before the insert slots; another strip's is its channel's or bus's own, or
+		// a bus's fader node.
+		std::map<ObjectId, int> stripNodes;
 		// An output bus with plugin slots (#2911): its source node, its pre-fader slot nodes, then with post-fader
 		// slots its fader node and those, and its own node at the end. What plays into the bus reaches its first node.
 		std::vector<int> busEntry(snapshot.busses.size());
@@ -95,7 +99,7 @@ namespace gnubase::engine::graph
 		{
 			const RenderBus& bus = snapshot.busses[i];
 			busEntry[i] = static_cast<int>(i);
-			if (bus.slots.empty())
+			if (!hasSource(bus))
 				continue;
 			int previous = -1;
 			const auto add = [&](NodeKind kind, ObjectId object)
@@ -111,15 +115,22 @@ namespace gnubase::engine::graph
 				return node;
 			};
 			busEntry[i] = add(NodeKind::BusSource, bus.id);
+			if (stripBeforeInserts(bus))
+				stripNodes[bus.id] = add(NodeKind::StripModules, bus.id);
 			bool faded = false;
 			for (const RenderSlot& slot : bus.slots) // the pre-fader ones come first
 			{
 				if (!slot.preFader && !std::exchange(faded, true))
-					add(NodeKind::BusFader, bus.id);
+					stripNodes.emplace(bus.id, add(NodeKind::BusFader, bus.id));
 				slotNodes[slot.id] = add(NodeKind::PluginSlot, slot.id);
 			}
 			graph.audio.push_back({previous, static_cast<int>(i)});
 		}
+		const auto stripNode = [&stripNodes](ObjectId object, int own)
+		{
+			const auto found = stripNodes.find(object);
+			return found != stripNodes.end() ? found->second : own;
+		};
 		for (size_t i = 0; i < snapshot.busses.size(); ++i)
 		{
 			const RenderBus& bus = snapshot.busses[i];
@@ -163,7 +174,14 @@ namespace gnubase::engine::graph
 			// An instrument whose further outputs play on returns has a source node too: their path branches off
 			// after the instrument, before the latency of the channel's own strip. So has a channel whose strip has
 			// side-chain sources: they meet the audio behind the source and its latency.
-			if (channel.stripSideChain.empty() && channel.slots.empty() &&
+			const bool stripFed = !channel.stripSideChain.empty() || channel.stripFed ||
+				std::any_of(fadingSends.begin(), fadingSends.end(),
+					[&](const FadingSend& send)
+					{
+						return send.destination == static_cast<int>(i) && send.sideChain != 0 &&
+							send.sideChainInput >= g_stripSideChainInput;
+					});
+			if (!stripFed && channel.slots.empty() &&
 				(!channel.instrumentSlot || channel.instrumentSlot->outputs.empty()) && sources.count(channel.id) == 0)
 				continue;
 			const auto addSlot = [&](const RenderSlot& slot, int& previous, bool& splitBefore, bool postFader)
@@ -185,6 +203,14 @@ namespace gnubase::engine::graph
 			graph.nodes.push_back({NodeKind::ChannelSource, channel.id, channel.format, nullptr});
 			graph.nodes.back().chainOf = channel.id;
 			entry[i] = previous;
+			if (stripBeforeInserts(channel))
+			{
+				const int node = static_cast<int>(graph.nodes.size());
+				graph.nodes.push_back({NodeKind::StripModules, channel.id, channel.format, nullptr});
+				graph.nodes.back().chainOf = channel.id;
+				graph.audio.push_back({previous, node});
+				stripNodes[channel.id] = previous = node;
+			}
 			bool splitBefore = false; // the slot before this one split its output: this one gets no audio from it
 			for (const RenderSlot& slot : channel.slots)
 				if (slot.preFader)
@@ -210,9 +236,16 @@ namespace gnubase::engine::graph
 				instrument >= 0 && snapshot.channels[static_cast<size_t>(instrument)].instrumentSlot)
 				graph.events.push_back({entry[static_cast<size_t>(instrument)], entry[i]});
 		// Routes a node's audio to a side-chain input of a plugin on a channel (#74): one in a slot, or the instrument
-		// the channel's first node runs. One that doesn't run, as on a frozen track, takes none.
+		// the channel's first node runs. One that doesn't run, as on a frozen track, takes none. Or to one of the
+		// channel's strip (#3370).
 		const auto toSideChain = [&](int from, ObjectId plugin, int channel, uint32_t input)
 		{
+			if (input >= g_stripSideChainInput)
+			{
+				graph.audio.push_back(
+					{from, stripNode(plugin, firstChannel + channel), static_cast<int>(input - g_stripSideChainInput)});
+				return;
+			}
 			const int port = static_cast<int>(input);
 			const auto slot = slotNodes.find(plugin);
 			if (slot != slotNodes.end())
@@ -452,11 +485,15 @@ namespace gnubase::engine::graph
 				// the ports of the modulators' places, past the instrument's 0.
 				for (const RenderModulator& modulator : destination.modulators)
 					addSideChain(modulator.sideChain, entry[d]);
-				addSideChain(destination.stripSideChain, firstChannel + static_cast<int>(d));
+				addSideChain(destination.stripSideChain, stripNode(destination.id, firstChannel + static_cast<int>(d)));
 			}
-			for (const RenderBus& destination : snapshot.busses)
+			for (size_t d = 0; d < snapshot.busses.size(); ++d)
+			{
+				const RenderBus& destination = snapshot.busses[d];
 				for (const RenderSlot& slot : destination.slots)
 					addSideChain(slot.sideChain, slotNodes.at(slot.id));
+				addSideChain(destination.stripSideChain, stripNode(destination.id, static_cast<int>(d)));
+			}
 		}
 
 		for (size_t i = 0; i < snapshot.channels.size(); ++i)

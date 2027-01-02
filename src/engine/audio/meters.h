@@ -130,10 +130,13 @@ namespace gnubase::engine
 		ToolsModule,   // the de-esser; the envelope shaper has no reading
 		SaturationModule,
 		StripModuleCount,
+		// The gate's state is read with them (reference manual p. 482): a dsp::Gate::State, the most closed it was.
+		GateStateReading = StripModuleCount,
+		StripReadingCount,
 	};
 
 	// By how many dB each strip module reduces the level, 0 or more, or nothing while the module is off.
-	using ReductionReading = std::array<std::optional<float>, StripModuleCount>;
+	using ReductionReading = std::array<std::optional<float>, StripReadingCount>;
 
 	// The gain reduction meters of a strip's modules (reference manual pp. 481-489).
 	class ReductionMeter
@@ -145,8 +148,8 @@ namespace gnubase::engine
 		// the block's own, g_off for a module that is off.
 		struct Publication
 		{
-			std::array<float, StripModuleCount> published{g_off, g_off, g_off, g_off, g_off};
-			std::array<float, StripModuleCount> reduction{g_off, g_off, g_off, g_off, g_off};
+			std::array<float, StripReadingCount> published{g_off, g_off, g_off, g_off, g_off, g_off};
+			std::array<float, StripReadingCount> reduction{g_off, g_off, g_off, g_off, g_off, g_off};
 		};
 
 		// As LevelMeter::startAfter.
@@ -156,7 +159,7 @@ namespace gnubase::engine
 		uint32_t leaveOut(uint32_t frames) noexcept;
 		// Audio thread: each module's strongest reduction in a block's other frames, in dB, below 0 for a module that
 		// is off, and how many frames those are. With defer, as LevelMeter::process.
-		void process(const std::array<float, StripModuleCount>& reductions, uint32_t frames, double sampleRate,
+		void process(const std::array<float, StripReadingCount>& reductions, uint32_t frames, double sampleRate,
 			MeterPublication* defer = nullptr) noexcept;
 		// Audio thread: publishes a block that was measured ahead, when its frames play.
 		void publish(const Publication& publication) noexcept;
@@ -169,12 +172,12 @@ namespace gnubase::engine
 		ReductionReading readFrame() noexcept;
 
 	private:
-		uint64_t m_startAfter = 0;                      // audio thread: the frames still to leave out
-		std::array<float, StripModuleCount> m_window{}; // audio thread: the strongest so far in the current 100 ms
+		uint64_t m_startAfter = 0;                       // audio thread: the frames still to leave out
+		std::array<float, StripReadingCount> m_window{}; // audio thread: the strongest so far in the current 100 ms
 		uint32_t m_windowFrames = 0;
-		std::array<float, StripModuleCount> m_publishedState{g_off, g_off, g_off, g_off, g_off};
-		std::array<std::atomic<float>, StripModuleCount> m_published{g_off, g_off, g_off, g_off, g_off};
-		std::array<std::atomic<float>, StripModuleCount> m_frame{}; // since the last readFrame
+		std::array<float, StripReadingCount> m_publishedState{g_off, g_off, g_off, g_off, g_off, g_off};
+		std::array<std::atomic<float>, StripReadingCount> m_published{g_off, g_off, g_off, g_off, g_off, g_off};
+		std::array<std::atomic<float>, StripReadingCount> m_frame{}; // since the last readFrame
 	};
 
 	// A channel's or bus's meter measurements of one block that its chain processed ahead of the device (#3209),
