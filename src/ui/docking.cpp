@@ -713,7 +713,7 @@ namespace gnubase::ui
 		// While a section has no room, the container says so too, so that its style can let the rest of its controls
 		// give way only once the sections have gone (the mixer toolbar's word buttons, resources/styles/mixer.rcss).
 		bool roomless = false;
-		for (Rml::Element* section : sections)
+		for (const Rml::Element* section : sections)
 			roomless = roomless || section->IsClassSet("no-room");
 		if (container.IsClassSet("sections-no-room") != roomless)
 		{
