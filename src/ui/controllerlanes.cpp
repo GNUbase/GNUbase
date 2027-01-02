@@ -1060,10 +1060,12 @@ namespace gnubase::ui
 								ui::shownArticulation(articulation) + "</div>";
 						}
 						else if (done.insert(group).second)
+						{
 							header += R"(<div class="articulation-name collapsed)" + groupAttributes +
 								Rml::StringUtilities::EncodeRml(
 									map->at("groups").at(static_cast<size_t>(group)).get<std::string>()) +
 								"</div>";
+						}
 					}
 				}
 				// Collapse All Groups, Expand All Groups and Show/Hide Sound Slots Lane (pp. 1287-1288), under the
