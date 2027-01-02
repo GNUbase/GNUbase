@@ -8152,6 +8152,7 @@ TEST_CASE("the Channel Overview and Meter Bridge have no untranslated text in ps
 TEST_CASE("the mixer toolbar's transport buttons drive the transport and show its states", "[ui]")
 {
 	test::UiApp app({1200, 700});
+	app.setDpRatio(0.7F); // the default mixer window's 1400 dp fit CI's 1024-pixel monitors
 	app.appUi().showProject();
 	addTrack(app, "audio", "A");
 	const Window window = openMixer(app, 1);
@@ -8206,15 +8207,21 @@ TEST_CASE("the mixer toolbar's transport buttons drive the transport and show it
 }
 
 // The mixer window's toolbar (reference manual p. 444): at its default size it is one row and its controls are inside
-// the window. Its transport section hides when it has no room, and the toolbar's setup pane shows and hides it.
+// the window, with every button's text whole and the transport section shown. Its transport section hides when it has
+// no room, and the toolbar's setup pane shows and hides it; the words of the buttons give way only once a section has
+// gone, and the section shows again back at the default size.
 TEST_CASE("the mixer window's toolbar is one row and its transport section hides without room", "[ui]")
 {
 	test::UiApp app({1200, 700});
+	app.setDpRatio(0.7F); // the default mixer window's 1400 dp fit CI's 1024-pixel monitors
 	app.appUi().showProject();
 	addTrack(app, "audio", "A");
 	const Window window = openMixer(app, 1);
 	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 3; }));
 	REQUIRE(app.waitUntil([&] { return elements(app, window, ".mixer-toolbar .mixer-transport").size() == 1; }));
+	const ui::Rect initial = app.shell().bounds(*window);
+	const float ratio = app.shell().find(*window)->dpRatio();
+	const auto pixels = [ratio](int dp) { return static_cast<int>(std::lround(static_cast<float>(dp) * ratio)); };
 	const auto oneRow = [&](const Json& toolbar, std::optional<int> right)
 	{
 		const Json& toolbarBox = toolbar.at("box");
@@ -8241,11 +8248,30 @@ TEST_CASE("the mixer window's toolbar is one row and its transport section hides
 		const Json toolbar = app.ui().dom(window, ".mixer-toolbar", 1).at("elements").at(0);
 		return oneRow(toolbar, app.shell().bounds(*window).width);
 	};
-	REQUIRE(inside());
-	// The toolbar is one row at the default window's size (1040 dp), also with the transport section shown.
-	app.shell().setBounds(*window, {0, 0, 1600, 700});
-	REQUIRE(app.waitUntil([&] { return !has(element(app, window, ".mixer-transport"), "no-room"); }));
-	REQUIRE(app.waitUntil([&] { return inside(); }));
+	// A button whose text its width cuts off (text-overflow), if one does.
+	const auto cutButton = [&]() -> std::string
+	{
+		Rml::Context& context = app.shell().find(*window)->context();
+		for (int i = 0; i < context.GetNumDocuments(); ++i)
+		{
+			Rml::ElementList buttons;
+			context.GetDocument(i)->QuerySelectorAll(buttons, ".mixer-toolbar button:not(.icon-only)");
+			for (Rml::Element* button : buttons)
+			{
+				if (!button->IsVisible(true) || button->IsClassSet("no-room") || button->IsClassSet("hidden"))
+					continue;
+				if (button->GetScrollWidth() > button->GetClientWidth() + 0.5F)
+					return button->GetId().empty() ? std::string(button->GetInnerRML()) : std::string(button->GetId());
+			}
+		}
+		return {};
+	};
+	// The toolbar is one row at the default window's size (1400 dp), also with the transport section shown, and no
+	// button's text is cut off. A screenshot draws the window, which lays the toolbar out and fits its sections.
+	app.ui().screenshot(window, {});
+	CHECK(!has(element(app, window, ".mixer-transport"), "no-room"));
+	CHECK(inside());
+	CHECK(cutButton().empty());
 	// The toolbar's setup pane shows and hides the transport section.
 	app.ui().click(window, {".mixer-toolbar", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
 	app.shell().step(std::chrono::milliseconds(0));
@@ -8259,15 +8285,112 @@ TEST_CASE("the mixer window's toolbar is one row and its transport section hides
 	REQUIRE(app.waitUntil([&] { return !has(element(app, window, ".mixer-transport"), "hidden"); }));
 	app.ui().key(window, "Escape");
 
-	// In a narrow window the transport section has no room and hides, while the toolbar stays one row.
-	app.shell().setBounds(*window, {0, 0, 700, 700});
-	REQUIRE(app.waitUntil([&] { return has(element(app, window, ".mixer-transport"), "no-room"); }));
+	// In a narrow window the transport section has no room and hides, while the toolbar stays one row and the
+	// buttons' words give way only then.
+	app.shell().setBounds(*window, {0, 0, pixels(700), initial.height});
+	app.ui().screenshot(window, {});
+	CHECK(has(element(app, window, ".mixer-transport"), "no-room"));
+	{
+		const Json toolbar = app.ui().dom(window, ".mixer-toolbar", 1).at("elements").at(0);
+		CHECK(oneRow(toolbar, std::nullopt));
+	}
+	// Back at the default size, the transport section shows again and the buttons' words are whole.
+	app.shell().setBounds(*window, initial);
+	app.ui().screenshot(window, {});
+	CHECK(!has(element(app, window, ".mixer-transport"), "no-room"));
+	CHECK(inside());
+	CHECK(cutButton().empty());
+}
+
+// The mixer window's toolbar setup pane has a section set of its own, mixerToolbar, apart from the project window's
+// toolbar (toolbar): a preset saved in one pane isn't offered in the other, and each keeps its own order and hidden
+// sections.
+TEST_CASE("the mixer toolbar's setup pane keeps its presets apart from the project window's", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.setDpRatio(0.7F);
+	app.appUi().showProject();
+	addTrack(app, "audio", "A");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 3; }));
+	REQUIRE(app.waitUntil([&] { return elements(app, window, ".mixer-toolbar").size() == 1; }));
+	const auto openMixerPane = [&]
+	{
+		if (elements(app, window, "#mixer-toolbar-setup").size() == 1 &&
+			!has(element(app, window, "#mixer-toolbar-setup"), "open"))
+		{
+			app.ui().click(window, {".mixer-toolbar", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+			app.shell().step(std::chrono::milliseconds(0));
+		}
+		REQUIRE(app.waitUntil([&] { return has(element(app, window, "#mixer-toolbar-setup"), "open"); }));
+	};
+	const auto openProjectPane = [&]
+	{
+		if (elements(app, std::nullopt, "#toolbar-setup").size() == 1 &&
+			!has(element(app, std::nullopt, "#toolbar-setup"), "open"))
+		{
+			app.ui().click(std::nullopt, {"#toolbar", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+			app.shell().step(std::chrono::milliseconds(0));
+		}
+		REQUIRE(app.waitUntil([&] { return has(element(app, std::nullopt, "#toolbar-setup"), "open"); }));
+	};
+	const auto savePreset = [&](Window target, const std::string& button, const std::string& name)
+	{
+		click(app, target, button);
+		REQUIRE(app.waitUntil([&] { return !elements(app, target, "#setup-preset-name").empty(); }));
+		click(app, target, "#setup-preset-name");
+		app.ui().text(target, name);
+		REQUIRE(app.waitUntil(
+			[&] { return !element(app, target, "#setup-preset-ok").at("attributes").contains("disabled"); }));
+		click(app, target, "#setup-preset-ok");
+		REQUIRE(app.waitUntil([&] { return elements(app, target, "#setup-preset-dialog").empty(); }));
+	};
+	openMixerPane();
+	savePreset(window, "#mixer-toolbar-setup [setup-preset-save=mixerToolbar]", "Mixer View");
+	openMixerPane();
 	REQUIRE(app.waitUntil(
 		[&]
 		{
-			const Json toolbar = app.ui().dom(window, ".mixer-toolbar", 1).at("elements").at(0);
-			return oneRow(toolbar, std::nullopt);
+			return elements(
+					   app, window, "#mixer-toolbar-setup [setup-presets=mixerToolbar] [setup-preset=\"Mixer View\"]")
+					   .size() == 1;
 		}));
+	Json presets = app.call("settings.get", {{"key", "ui.setupPresets"}}).at("value");
+	CHECK(presets.contains("mixerToolbar"));
+	CHECK(!presets.contains("toolbar"));
+	app.ui().key(window, "Escape");
+
+	// The project window's pane doesn't offer the mixer's preset, and saves into its own set.
+	openProjectPane();
+	CHECK(elements(app, std::nullopt, "#toolbar-setup [setup-preset=\"Mixer View\"]").empty());
+	savePreset(std::nullopt, "#toolbar-setup [setup-preset-save=toolbar]", "Project View");
+	openProjectPane();
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return elements(app, std::nullopt, "#toolbar-setup [setup-presets=toolbar] [setup-preset=\"Project View\"]")
+					   .size() == 1;
+		}));
+	CHECK(elements(app, std::nullopt, "#toolbar-setup [setup-preset=\"Mixer View\"]").empty());
+	app.ui().key(std::nullopt, "Escape");
+
+	// Nor does the mixer's offer the project's preset.
+	openMixerPane();
+	CHECK(elements(app, window, "#mixer-toolbar-setup [setup-preset=\"Project View\"]").empty());
+	CHECK(elements(app, window, "#mixer-toolbar-setup [setup-presets=mixerToolbar] [setup-preset=\"Mixer View\"]")
+			  .size() == 1);
+	presets = app.call("settings.get", {{"key", "ui.setupPresets"}}).at("value");
+	const auto hasPreset = [&presets](const char* set, const std::string& name)
+	{
+		for (const Json& preset : presets.value(set, Json::array()))
+			if (preset.value("name", std::string()) == name)
+				return true;
+		return false;
+	};
+	CHECK(hasPreset("mixerToolbar", "Mixer View"));
+	CHECK(!hasPreset("mixerToolbar", "Project View"));
+	CHECK(hasPreset("toolbar", "Project View"));
+	CHECK(!hasPreset("toolbar", "Mixer View"));
 }
 
 // The Functions menu's After Fader Listen Mode (reference manual pp. 461-462): checked while listening channels are

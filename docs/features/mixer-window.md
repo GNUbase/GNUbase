@@ -85,7 +85,7 @@ values.
 
 ```
 .mixer
-  .toolbar.mixer-toolbar    sections="toolbar" fit="room" contextmenu="mixer-toolbar-setup" (mixer windows only)
+  .toolbar.mixer-toolbar    sections="mixerToolbar" fit="room" contextmenu="mixer-toolbar-setup" (mixer windows only)
     #mixer-filter            Set Channel Type Filter, menu #mixer-filter-menu; .checked while a type is hidden
     #mixer-agents            Set Channel Visibility Agents, menu #mixer-agents-menu
     #mixer-find              Find Track/Channel, the selector #mixer-find-menu
@@ -284,7 +284,10 @@ matches nothing before that.
   and show the cycle, playing and recording states, in the mixer windows only; the lower zone's mixer and the channel
   settings window have none ([transport-bar.md](transport-bar.md)). The section hides when the toolbar has no room, as
   the project window's toolbar sections do, and the toolbar's context-menu setup pane `#mixer-toolbar-setup` shows and
-  hides it; `ui.layout` keeps its order and shown state with the window's sections.
+  hides it; `ui.layout` keeps its order and shown state with the window's sections. The toolbar's sections are the set
+  `mixerToolbar`, apart from the project window's `toolbar`, so its presets are its own. The words of its buttons keep
+  their width while the transport section can still go, and give way only once it has gone; a mixer window opens at 1400
+  dp, wide enough for the section and every word.
 - **Channel Overview and Meter Bridge** (p. 439): the mixer windows have both above the fader section, hidden by
   default; Set up Window Layout shows and hides them, and `ui.layout` keeps them with the window's strips
   (`windows.<window>.strips.channelOverview` and `strips.meterBridge`). The lower zone's mixer and the channel
@@ -553,7 +556,9 @@ track pictures browser and pictures in the track list. The windows' places are k
   and silence empties the curves again; both panels are in the mixer windows only and have no untranslated text in
   pseudo mode.
 - `tests/mixerwindow_tests.cpp`: the mixer window's toolbar is one row at its default size with every control inside
-  the window, its transport section hides when it has no room, and the toolbar's setup pane shows and hides it.
+  the window and every button's text whole, its transport section shown; its transport section hides when it has no
+  room, while the buttons' words keep their width and give way only then, and it shows again back at the default size;
+  the toolbar's setup pane shows and hides the transport section, and its presets are apart from the project window's.
 - `tests/mixerwindow_tests.cpp`: the mixer window's toolbar transport buttons go to the markers, rewind and forward,
   cycle, start, record and stop, and show the transport's state also when another client changes it; the lower zone's
   mixer has none; the Functions menu's After Fader Listen Mode sets the control room's `listenMode` and follows it.

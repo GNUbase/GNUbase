@@ -53,11 +53,12 @@ TEST_CASE("the app's windows without saved bounds open at their size in dp at th
 
 	app.appUi().toggleMixer(1);
 	const ui::WindowId mixer = app.appUi().mixerWindow(1);
-	CHECK(app.shell().bounds(mixer).size() == expected(1040, 560));
+	CHECK(app.shell().bounds(mixer).size() == expected(1400, 560));
 
-	// A mixer window opens wide enough for its toolbar, whose controls take 994 dp at their smallest, the right
-	// zone's button among them: at 1000 dp the number field beside the zoom buttons kept 8 dp of room, too narrow
-	// to show a value (#191). The boxes ui::Automation shows are in the window's pixels.
+	// A mixer window opens wide enough for its toolbar's transport section and every word of its buttons (1400 dp).
+	// The controls took 994 dp at their smallest, with words cut off, the right zone's button among them, and at
+	// 1000 dp the number field beside the zoom buttons kept 8 dp of room, too narrow to show a value (#191). The
+	// boxes ui::Automation shows are in the window's pixels.
 	app.shell().step(std::chrono::milliseconds(0));
 	const auto elementBox = [&app, mixer](const std::string& selector)
 	{ return app.ui().dom(mixer, selector, 0).at("elements").at(0).at("box"); };

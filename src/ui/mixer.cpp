@@ -1336,8 +1336,9 @@ namespace gnubase::ui
 		const auto t = [this](const char* id) { return encode(m_strings.text(id)); };
 		// The toolbar (reference manual pp. 444-449): what the mixer shows; in the channel settings window, which
 		// channel it shows (pp. 501-503). The menus go into the body, so that no zone clips them.
-		const std::string toolbarAttributes =
-			m_kind == MixerKind::Window ? R"( sections="toolbar" fit="room" contextmenu="mixer-toolbar-setup")" : "";
+		const std::string toolbarAttributes = m_kind == MixerKind::Window
+			? R"( sections="mixerToolbar" fit="room" contextmenu="mixer-toolbar-setup")"
+			: "";
 		std::string rml = settings
 			? std::string(R"(<div class="mixer channel-settings"><div class="toolbar mixer-toolbar">)") +
 				R"(<button id="settings-previous" title=")" + t("channelSettings.previousTip") +
@@ -1589,10 +1590,10 @@ namespace gnubase::ui
 		// shows and hides them here, as on the project window's toolbar.
 		if (m_kind == MixerKind::Window)
 			menus.emplace_back(R"(<menu id="mixer-toolbar-setup" class="setup-pane">)",
-				R"(<div setup-presets="toolbar"/><button setup-preset-save="toolbar">)" + t("setup.savePreset") +
-					R"(</button><button setup-all="toolbar">)" + t("setup.showAll") +
-					R"(</button><button setup-reset="toolbar">)" + t("setup.resetAll") +
-					R"(</button><div setup="toolbar"/>)");
+				R"(<div setup-presets="mixerToolbar"/><button setup-preset-save="mixerToolbar">)" +
+					t("setup.savePreset") + R"(</button><button setup-all="mixerToolbar">)" + t("setup.showAll") +
+					R"(</button><button setup-reset="mixerToolbar">)" + t("setup.resetAll") +
+					R"(</button><div setup="mixerToolbar"/>)");
 
 		for (const auto& [open, items] : menus)
 		{

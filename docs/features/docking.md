@@ -128,15 +128,16 @@ and hidden sections (Reset All, p. 1576), and the presets (p. 1575) save and rec
 every Reset All, also of a set that had its defaults, so the app can fit the window again, as the transport panel
 ([transport-bar.md](transport-bar.md)).
 
-- **Presets.** A button with `setup-preset-save="channel"` opens the dialog Save Preset (`resources/ui/setup-preset.rml`,
-  next to the panel window's document), and OK, disabled while the name is empty, saves the set's order and hidden
-  sections under the name typed, replacing a preset of that name. Save Preset in another pane, also in another window,
-  moves the dialog there. Save Preset is disabled while the window doesn't know the set's sections, such as a mixer
-  window without channels, so that no preset has an empty order. An element with `setup-presets="channel"` gets a button per preset of the set
-  (`setup-preset="name"`), which recalls it. The presets are the user setting `ui.setupPresets`, by set, each a name,
-  the order and the hidden sections, so every window with that set has them, and profiles carry them
-  ([profiles.md](profiles.md)). The transport bar and panel, the toolbar, the info line, the inspector and the mixer have
-  them, Show All and Reset All in their setup panes.
+- **Presets.** A button with `setup-preset-save="channel"` opens the dialog Save Preset
+  (`resources/ui/setup-preset.rml`, next to the panel window's document), and OK, disabled while the name is empty,
+  saves the set's order and hidden sections under the name typed, replacing a preset of that name. Save Preset in
+  another pane, also in another window, moves the dialog there. Save Preset is disabled while the window doesn't know
+  the set's sections, such as a mixer window without channels, so that no preset has an empty order. An element with
+  `setup-presets="channel"` gets a button per preset of the set (`setup-preset="name"`), which recalls it. The presets
+  are the user setting `ui.setupPresets`, by set, each a name, the order and the hidden sections, so every window with
+  that set has them, and profiles carry them ([profiles.md](profiles.md)). The transport bar and panel, the toolbars
+  (the project window's set `toolbar` and the mixer window's `mixerToolbar`), the info line, the inspector and the mixer
+  have them, Show All and Reset All in their setup panes.
 
 - **Show and hide.** A section's button shows or hides that section in every container of its set; hidden sections
   get the state class `.hidden`.
@@ -153,24 +154,26 @@ every Reset All, also of a set that had its defaults, so the app can fit the win
   button, and with it the section, one place up or down, as a drag does, and the button keeps the focus. The reference
   reorders by dragging only (p. 1576); Alt with the arrow keys is GNUbase's, and the open pane keeps those keys, so no
   key command bound to them runs.
-- **Room.** A toolbar with `fit="room"` shows the sections it has room for, as the reference's toolbar hides its
-  items one after another in a narrower window and shows them again in a wider one (pp. 57, 65). Sections keep the
-  width they need (`flex-shrink: 0`); whenever the shell lays a window out to draw it, the docking system gives the
-  shown sections before the spacer that don't fit the state class `.no-room`, the last of the order first, so the
-  user's order says what goes first and a section hidden in the setup pane makes room for the next one. The style
-  takes a section with `.no-room` out of the flow and doesn't show it (`resources/styles/base.rcss`), but lays it out,
-  so its width, with its labels as they are now, says when it fits again. The section after the spacer always shows,
-  and so do the sections outside a shown divider (p. 65): a section with `divider="left"` keeps those before it,
-  one with `divider="right"` those after it, such as the transport bar's ([transport-bar.md](transport-bar.md)).
-  An element out of the flow that isn't a section, such as an open setup pane inside the container, takes no room.
-  So the room, not a fixed width, decides: at another UI scale, with wider labels such as the snap type Events + Grid
-  + Cursor, and after the setup pane hid sections. Parts of sections with `fit="spare"`, such as the quantize
-  section's Warp Quantize On/Off ([audio-quantize.md](audio-quantize.md)) and the state buttons' R and W, go before
-  any section does, the last one first: they get `.no-room` while the shown sections fit only without them, and the
-  style keeps their width the same way. The room a part gives up counts only for its own section: when that section
-  goes too, the sections before it don't get it. If the room changed the classes, the shell lays the window out again
-  before drawing it, so it draws no frame with sections over each other, and fitting costs no layout of its own: it
-  reads the widths of the layout the draw makes anyway, and windows that don't draw aren't fitted.
+- **Room.** A toolbar with `fit="room"` shows the sections it has room for, as the reference's toolbar hides its items
+  one after another in a narrower window and shows them again in a wider one (pp. 57, 65). Sections keep the width they
+  need (`flex-shrink: 0`); whenever the shell lays a window out to draw it, the docking system gives the shown sections
+  before the spacer that don't fit the state class `.no-room`, the last of the order first, so the user's order says
+  what goes first and a section hidden in the setup pane makes room for the next one. The style takes a section with
+  `.no-room` out of the flow and doesn't show it (`resources/styles/base.rcss`), but lays it out, so its width, with its
+  labels as they are now, says when it fits again. The section after the spacer always shows, and so do the sections
+  outside a shown divider (p. 65): a section with `divider="left"` keeps those before it, one with `divider="right"`
+  those after it, such as the transport bar's ([transport-bar.md](transport-bar.md)). An element out of the flow that
+  isn't a section, such as an open setup pane inside the container, takes no room. So the room, not a fixed width,
+  decides: at another UI scale, with wider labels such as the snap type Events + Grid + Cursor, and after the setup pane
+  hid sections. Parts of sections with `fit="spare"`, such as the quantize section's Warp Quantize On/Off
+  ([audio-quantize.md](audio-quantize.md)) and the state buttons' R and W, go before any section does, the last one
+  first: they get `.no-room` while the shown sections fit only without them, and the style keeps their width the same
+  way. The room a part gives up counts only for its own section: when that section goes too, the sections before it
+  don't get it. If the room changed the classes, the shell lays the window out again before drawing it, so it draws no
+  frame with sections over each other, and fitting costs no layout of its own: it reads the widths of the layout the
+  draw makes anyway, and windows that don't draw aren't fitted. The container itself gets the state class
+  `.sections-no-room` while one of its sections has `.no-room`, so its style can let controls that aren't sections give
+  way only then, as the mixer window's toolbar buttons do ([mixer-window.md](mixer-window.md)).
 - **Defaults.** The set's first container in the document says which sections there are, their default order and which
   are hidden by default. Not every container has every section: only audio channels have the mixer's EQ section
   (p. 479), so on a project whose first track is a MIDI track the first channel has none. A section that a later
@@ -191,18 +194,21 @@ every Reset All, also of a set that had its defaults, so the app can fit the win
   would cost time on a large mixer.
 
 The transport bar and the transport panel (a docking window `transportPanel` of its own) have the sections of the set
-`transport`, with a setup pane as their context menu ([transport-bar.md](transport-bar.md)). The project window's
-toolbar has the sections of the set `toolbar` (`.toolbar-section`: Constrain Delay Compensation, Tool Buttons,
-Automation Mode, Auto-Scroll, Zoom Presets, Snap, Grid Type, Quantize, Color Menu, Nudge, Track Visibility Configurations, State Buttons, Project Root Key,
-MIDI Remote Mapping Assistant (hidden by default) and Window Zone Controls, pp. 57–65) with the setup pane `#toolbar-setup` as its context menu (p. 57), and the info line has its fields as the
-sections of the set `infoLine`, with `#info-line-setup` ([inspector.md](inspector.md)), whose buttons name the fields as
-the info line does: Description and Position for its name and start with markers selected (p. 430), Name and Start
-otherwise. The mixer's channels are such containers ([mixer-window.md](mixer-window.md)), and so are the MIDI editors'
-toolbars and info lines ([key-editor.md](key-editor.md)): code that builds such containers without the `Docking` at
-hand, as the key editor does each time it builds its toolbar, sends the event `sectionsadded` (`ui::sectionsAdded`) from
-the container and from each of its setup panes, and the docking window's document hears it and arranges them;
-`tests/data/ui/sections.rml` is a test window with sections, and `tests/data/ui/sections-later.rml` one whose channels
-only come after `attach`.
+`transport`, with a setup pane as their context menu ([transport-bar.md](transport-bar.md)). The mixer window's toolbar
+has the section Transport Controls as the set `mixerToolbar`, with `#mixer-toolbar-setup` as its context menu
+([mixer-window.md](mixer-window.md)), apart from the project window's `toolbar`, so that its presets are its own. The
+project window's toolbar has the sections of the set `toolbar` (`.toolbar-section`: Constrain Delay Compensation, Tool
+Buttons, Automation Mode, Auto-Scroll, Zoom Presets, Snap, Grid Type, Quantize, Color Menu, Nudge, Track Visibility
+Configurations, State Buttons, Project Root Key, MIDI Remote Mapping Assistant (hidden by default) and Window Zone
+Controls, pp. 57–65) with the setup pane `#toolbar-setup` as its context menu (p. 57), and the info line has its fields
+as the sections of the set `infoLine`, with `#info-line-setup` ([inspector.md](inspector.md)), whose buttons name the
+fields as the info line does: Description and Position for its name and start with markers selected (p. 430), Name and
+Start otherwise. The mixer's channels are such containers ([mixer-window.md](mixer-window.md)), and so are the MIDI
+editors' toolbars and info lines ([key-editor.md](key-editor.md)): code that builds such containers without the
+`Docking` at hand, as the key editor does each time it builds its toolbar, sends the event `sectionsadded`
+(`ui::sectionsAdded`) from the container and from each of its setup panes, and the docking window's document hears it
+and arranges them; `tests/data/ui/sections.rml` is a test window with sections, and `tests/data/ui/sections-later.rml`
+one whose channels only come after `attach`.
 
 ## Splitters
 
