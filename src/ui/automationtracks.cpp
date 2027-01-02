@@ -992,6 +992,32 @@ namespace gnubase::ui
 		showAutomationLanes();
 	}
 
+	void EventDisplay::selectFound(std::vector<uint64_t> ids)
+	{
+		// Which lane each of the project's points is in, and so which of the ids are points: the rules find a lane's
+		// points as events of the media type automation (#3375).
+		std::map<uint64_t, uint64_t> lanes;
+		for (const auto& [lane, view] : m_automation)
+			for (const uint64_t id : view.ids)
+				lanes[id] = lane;
+		std::map<uint64_t, std::set<uint64_t>> points;
+		std::vector<uint64_t> events;
+		for (const uint64_t id : ids)
+			if (const auto lane = lanes.find(id); lane != lanes.end())
+				points[lane->second].insert(id);
+			else
+				events.push_back(id);
+		if (points.empty())
+		{
+			select(std::move(events));
+			return;
+		}
+		// The project window selects events or points, and the points' own tools take them: a found point shows where it
+		// lies, with its automation track shown if it was hidden.
+		select({});
+		selectPoints(std::move(points));
+	}
+
 	void EventDisplay::deselectHiddenPoints()
 	{
 		for (auto* selection : {&m_selectedPoints, &m_pointsBefore})

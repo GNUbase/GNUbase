@@ -1632,6 +1632,58 @@ namespace gnubase::engine
 		return laneTarget(project, channel, findParameter(project, channel, target(json)).target);
 	}
 
+	std::map<ObjectId, std::string> automationLaneNames(const Project& project)
+	{
+		std::map<ObjectId, std::string> names;
+		// A channel's parameters are read once, for all the lanes of its tracks.
+		std::map<ObjectId, std::vector<ChannelParameter>> channels;
+		const auto nameOf = [&project, &channels](ObjectId channel, const AutomationTarget& wanted)
+			-> std::optional<std::string>
+		{
+			if (channel == 0 || project.channels.count(channel) == 0)
+				return std::nullopt;
+			auto parameters = channels.find(channel);
+			if (parameters == channels.end())
+				parameters = channels.emplace(channel, channelParameters(project, project.channels.at(channel))).first;
+			for (const ChannelParameter& parameter : parameters->second)
+				if (parameter.target == wanted)
+					return parameter.info.name;
+			return std::nullopt;
+		};
+		for (const auto& [id, lane] : project.automation)
+		{
+			const auto track = project.trackById.find(lane.track);
+			if (lane.track == 0 || track == project.trackById.end())
+				continue;
+			// The MIDI targets have the names automationLane.targets gives them.
+			switch (lane.target.type)
+			{
+			case AutomationTargetType::PitchBend:
+				names[id] = "Pitch Bend";
+				continue;
+			case AutomationTargetType::ChannelPressure:
+				names[id] = "Channel Pressure";
+				continue;
+			case AutomationTargetType::Controller:
+				names[id] = "Controller " + std::to_string(lane.target.number);
+				continue;
+			case AutomationTargetType::PolyPressure:
+				names[id] = "Poly Pressure " + midi::pitchName(lane.target.number);
+				continue;
+			default:
+				break;
+			}
+			std::optional<std::string> name = nameOf(track->second.channel, lane.target);
+			// A MIDI track plays the instrument of another track (#639), whose parameters are that channel's.
+			if (!name.has_value() && lane.target.type == AutomationTargetType::Instrument)
+				if (const Channel* played = instrumentChannelOf(project, track->second))
+					name = nameOf(played->id, lane.target);
+			if (name.has_value())
+				names[id] = std::move(*name);
+		}
+		return names;
+	}
+
 	bool assignDefaultQuickControls(const ProjectModel& model, const Project& project, Track& track)
 	{
 		const Channel* played = instrumentChannelOf(project, track);

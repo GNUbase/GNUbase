@@ -392,6 +392,11 @@ namespace gnubase::ui
 		// made are selected before it is read.
 		std::vector<uint64_t> tracksOfSelection() const;
 		void select(std::vector<uint64_t> events);
+		// Selects what the project rules found (#3375, rule-apply.lua's select): the events among the ids, and the
+		// automation points by their lanes, which the display selects as its points (m_selectedPoints), so that the
+		// event commands never get ids the display has no event for. Points win when both are given, as markers win over
+		// events in the project window.
+		void selectFound(std::vector<uint64_t> ids);
 		// Goes up whenever events are selected, also the same ones again, as by a click on a selected event.
 		uint64_t selectionsMade() const { return m_selectionsMade; }
 		// The project's audio events that play one of the clips, also those inside audio parts, by where they start:

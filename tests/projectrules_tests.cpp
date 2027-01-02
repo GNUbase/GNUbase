@@ -248,6 +248,19 @@ TEST_CASE("project rules as JSON: factory presets round-trip, and wrong rules ar
 	deeper["close"] = 2;
 	CHECK(refused(rules({deep, deeper, last}, "select")) == "accepted");
 	CHECK_THAT(refused(rules({}, "transform", {action("name", "add", "x")})), ContainsSubstring("no operation add"));
+	// Trim changes the values of automation points in dB with five operations: the others change nothing, so the
+	// rules are refused rather than finding the points and leaving them as they are (p. 1443).
+	for (const char* operation : {"multiplyBy", "divideBy", "roundBy", "setRandom", "setRelativeRandom"})
+	{
+		INFO(operation);
+		CHECK_THAT(refused(rules({}, "transform", {action("trim", operation, 2.0)})),
+			ContainsSubstring("trim has no operation " + std::string(operation)));
+	}
+	for (const char* operation : {"add", "subtract", "setFixed", "incrementVolume", "decrementVolume"})
+	{
+		INFO(operation);
+		CHECK(refused(rules({}, "transform", {action("trim", operation, 3.0)})) == "accepted");
+	}
 	CHECK_THAT(refused(rules({}, "transform", {action("trackOperation", "mute", "maybe")})),
 		ContainsSubstring("on, off or toggle"));
 	Json many = rules({}, "select");
@@ -1461,6 +1474,101 @@ TEST_CASE("project rules find, delete, select and trim automation tracks and the
 		CHECK(valueOf(volume, loud[0]) == 3.0);
 		CHECK(valueOf(volume, loud[1]) == g_minChannelVolume);
 		CHECK(applied.at("unchanged") == 2); // the point at silence, and the pan lane's
+		// A locked track's points are found and left as they are, and count as unchanged too.
+		run(f.client, "track.set", {{"track", f.vocals}, {"lock", true}});
+		applied = run(f.client, "project.applyRules",
+			{{"rules",
+				rules({filter("mediaType", "equal", "automation"), filter("containerType", "equal", "event")},
+					"transform", {action("trim", "incrementVolume", 3.0)})}});
+		CHECK(valueOf(volume, loud[0]) == 3.0);
+		CHECK(valueOf(volume, loud[1]) == g_minChannelVolume);
+		CHECK(applied.at("unchanged") == 3); // both of the volume lane's, and the pan lane's
+	}
+
+	SECTION("a locked track keeps its automation tracks and their points")
+	{
+		run(f.client, "track.set", {{"track", f.vocals}, {"lock", true}});
+		// The automation tracks and their points are found, but those of a locked track stay as they are, as its parts
+		// and its events do: the rules check the lock for the points too (reference manual p. 276).
+		const Json history = run(f.client, "history.get");
+		Json result = run(f.client, "project.applyRules",
+			{{"rules", rules({filter("mediaType", "equal", "automation")}, "delete")}});
+		CHECK(result.at("tracks") == Json::array({volume, pan}));
+		CHECK(result.at("events") == Json::array({loud[0], loud[1], sides[0]}));
+		CHECK(f.object("automation", volume) != nullptr);
+		CHECK(curve(volume).size() == 2);
+		CHECK(f.object("automation", pan) != nullptr);
+		CHECK(run(f.client, "history.get").at("position") == history.at("position")); // nothing changed
+		// A rule that finds the track with its points removes them with it, in one undo step, rather than sending the
+		// points of a lane that goes to automationPoint.remove.
+		run(f.client, "track.set", {{"track", f.vocals}, {"lock", false}});
+		Json points = filter("mediaType", "equal", "automation");
+		points["join"] = "or";
+		result = run(f.client, "project.applyRules",
+			{{"rules", rules({points, filter("name", "contains", "Vocals")}, "delete")}});
+		CHECK(result.at("tracks") == Json::array({f.vocals, volume, pan}));
+		CHECK(f.object("tracks", f.vocals) == nullptr);
+		CHECK(f.object("automation", volume) == nullptr);
+		CHECK(f.object("automation", pan) == nullptr);
+		run(f.client, "history.undo");
+		CHECK(f.object("automation", volume) != nullptr);
+		CHECK(curve(volume).size() == 2);
+		CHECK(f.object("automation", pan) != nullptr);
+		CHECK(f.object("tracks", f.vocals) != nullptr);
+	}
+
+	SECTION("the automation tracks are named after their parameters")
+	{
+		// The names are the channel's parameters' (parameter.list, which channelParameters fills once per channel): a
+		// strip parameter's, a built-in insert's and a send's, and "Controller 7" for a MIDI track's controller.
+		const ObjectId channel = f.object("tracks", f.vocals).at("channel").get<ObjectId>();
+		run(f.client, "plugin.insert", {{"channel", channel}, {"plugin", "builtin:eq"}});
+		const Json parameters = run(f.client, "parameter.list", {{"channel", channel}}).at("parameters");
+		const auto listed = [&parameters](const char* type)
+		{
+			for (const Json& each : parameters)
+				if (each.at("target").at("type") == type)
+					return each;
+			return Json(nullptr);
+		};
+		CHECK(listed("sendLevel").at("name") == "Send 1 level"); // as the track list names it
+		struct Named
+		{
+			ObjectId id = 0;
+			std::string name;
+		};
+		std::vector<Named> lanes;
+		for (const char* type : {"strip", "plugin", "sendLevel"})
+		{
+			const Json parameter = listed(type);
+			INFO(type);
+			REQUIRE(parameter.is_object());
+			const ObjectId id = run(f.client, "automationLane.add", {{"track", f.vocals}, {"target", parameter.at("target")}})
+				.at("lane").at("id").get<ObjectId>();
+			lanes.push_back({id, parameter.at("name").get<std::string>()});
+		}
+		// Without the send's own parameter, the send's name is the track list's, not "Send Level 1".
+		CHECK(lanes[2].name == "Send 1 level");
+		for (const Named& each : lanes)
+		{
+			INFO(each.name);
+			const Json found = f.find({{"rules",
+				rules({filter("mediaType", "equal", "automation"), filter("containerType", "equal", "track"),
+						  filter("name", "equal", each.name)},
+					"select")}});
+			CHECK(found.at("tracks") == Json::array({each.id}));
+		}
+		// A MIDI track's controller lane is named by its number, as automationLane.targets names it.
+		const ObjectId controller =
+			run(f.client, "automationLane.add",
+				{{"track", f.keys}, {"target", {{"type", "controller"}, {"number", 7}}}})
+				.at("lane")
+				.at("id")
+				.get<ObjectId>();
+		Json found = f.find({{"rules", rules({filter("name", "equal", "Controller 7")}, "select")}});
+		CHECK(found.at("tracks") == Json::array({controller}));
+		found = f.find({{"rules", rules({filter("name", "equal", "Send Level 1")}, "select")}});
+		CHECK(found.at("tracks") == Json::array());
 	}
 }
 

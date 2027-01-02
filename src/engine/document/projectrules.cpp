@@ -237,9 +237,11 @@ namespace gnubase::engine
 				}
 				break;
 			case T::Trim:
-				// Trim changes the values of automation points in dB: the increment and decrement of the volume
-				// take their step from parameter 1, as Add, Subtract and Set to Fixed Value do (p. 1443).
-				fits = in(O::Add, O::SetFixed) || action.operation == O::IncrementVolume ||
+				// Trim changes the values of automation points in dB, with five operations: add, subtract and set to
+				// a fixed value, and the volume's increment and decrement, whose step in dB parameter 1 is too (p.
+				// 1443). The others change no value, so they are refused rather than found and left as they are.
+				fits = action.operation == O::Add || action.operation == O::Subtract ||
+					action.operation == O::SetFixed || action.operation == O::IncrementVolume ||
 					action.operation == O::DecrementVolume;
 				if (fits)
 					action.parameter1 = number(item, "parameter1", name);
@@ -405,8 +407,8 @@ namespace gnubase::engine
 		}
 
 		// The name an automation track has in the rules (reference manual p. 1438), as the automation panel lists the
-		// lane it shows: its parameter's name, such as Volume or Pan, or its kind and number where the name of the
-		// parameter is the plugin's, the instrument's or the strip's to say.
+		// lane it shows: its parameter's name, which automationLaneNames has for a track's lanes, such as Volume, Send 1
+		// level or a plugin's. A lane that its channel's parameters don't list any more takes its kind and number.
 		std::string automationTrackName(const AutomationLane& lane)
 		{
 			const auto numbered = [&lane](std::string name) { return name + " " + std::to_string(lane.target.number); };
@@ -605,6 +607,8 @@ namespace gnubase::engine
 			// A track's automation lanes are automation tracks, and their points automation events (reference manual
 			// pp. 1431-1432): a point has where it lies and no length, and its lane's track loops with the track.
 			const auto lockedOf = [&project](const AutomationLane& lane) { return trackLocked(project, lane.track); };
+			// Their names are their parameters', which the channel's parameters have once for all its lanes.
+			const std::map<ObjectId, std::string> laneNames = automationLaneNames(project);
 			for (const auto& [id, lane] : project.automation)
 			{
 				if (!isAutomationTrackOf(project, lane))
@@ -612,7 +616,7 @@ namespace gnubase::engine
 				Element track;
 				track.kind = Kind::AutomationTrack;
 				track.id = id;
-				track.name = automationTrackName(lane);
+				track.name = laneNames.count(id) != 0 ? laneNames.at(id) : automationTrackName(lane);
 				track.mediaType = "automation";
 				track.container = "track";
 				track.lane = id;
@@ -883,7 +887,9 @@ namespace gnubase::engine
 				return false;
 			};
 			// An automation track goes with automationLane.remove, and its points with it; the points of a lane that
-			// stays go one command each, by lane, before the lanes.
+			// stays go one command each, by lane, before the lanes. A locked track's automation track and points stay,
+			// as a locked part and its events do, and so do those of a track that goes with its folder: the lock and
+			// the folder's removal are checked for the points too.
 			std::map<ObjectId, Json> points;
 			std::set<ObjectId> lanes;
 			for (const Element* element : found.elements)
@@ -892,8 +898,8 @@ namespace gnubase::engine
 					if (!element->locked && !removed(element->track->id))
 						lanes.insert(element->id);
 				}
-				else if (element->kind == Kind::AutomationPoint && element->lane != 0 &&
-					lanes.count(element->lane) == 0)
+				else if (element->kind == Kind::AutomationPoint && element->lane != 0 && !element->locked &&
+					!removed(element->track->id) && lanes.count(element->lane) == 0)
 					points[element->lane].push_back(element->id);
 			Json events = Json::array();
 			Json markers = Json::array();
@@ -1069,11 +1075,13 @@ namespace gnubase::engine
 					case T::Trim:
 						// Trim changes the values of automation points in dB, and only those of volume and send level
 						// lanes: the other lanes' points are found but stay as they are, as the result says, and a
-						// point at silence (-infinity) stays too (reference manual pp. 1441-1443).
-						if (element->kind != Kind::AutomationPoint || element->locked)
+						// point at silence (-infinity) stays too (reference manual pp. 1441-1443). A locked point stays
+						// as it is too, and counts as unchanged with the others.
+						if (element->kind != Kind::AutomationPoint)
 							break;
 						trimmedFound = true;
-						if (isVolumeAutomation(project, element->lane) && value != g_minChannelVolume)
+						if (!element->locked && isVolumeAutomation(project, element->lane) &&
+							value != g_minChannelVolume)
 						{
 							value = std::clamp(trimmed(action, value), g_minChannelVolume, project.maxVolume);
 							trimmedChanged = true;

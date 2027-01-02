@@ -3346,6 +3346,14 @@ namespace gnubase::engine
 	// and the instrument channel a MIDI track plays (#639); none for other tracks and a MIDI track routed elsewhere.
 	const Channel* instrumentChannelOf(const Project& project, const Track& track);
 
+	// The names of the automation tracks of the project's lanes, by lane id, as the track list and automationLane.targets
+	// name their parameters: a channel's parameters' names (parameter.list, which also has the plugins' reported ones),
+	// such as Volume, Send 1 level or a plugin's, and for a MIDI track's MIDI targets "Controller 7", "Pitch Bend",
+	// "Channel Pressure" and "Poly Pressure C#3". A channel's parameters are read once for all its lanes. A lane the
+	// list has no name for, such as one whose plugin is gone, has none (projectrules.cpp names it by its parameter's
+	// kind then).
+	std::map<ObjectId, std::string> automationLaneNames(const Project& project);
+
 	// Gives a track the default quick controls of the instrument it plays in place of its assignments (reference manual
 	// pp. 1007-1010, processors::defaultQuickControls): an instrument track's or rack return's own instrument's
 	// parameters, a MIDI track's those of the instrument track it plays, with that track; a built-in instrument gives

@@ -5,6 +5,7 @@
 #include "ui/automation.h"
 #include "ui/eventdisplay.h"
 #include "ui/markers.h"
+#include "ui/tracklist.h"
 #include "uiapp.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -12,6 +13,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -295,4 +297,109 @@ TEST_CASE("Project > Project Rule Editor selects the markers it finds", "[ui]")
 	CHECK(f.app.waitUntil([&] { return lines.selection() == Ids{verse}; }));
 	use("Deselect/All");
 	CHECK(f.app.waitUntil([&] { return lines.selection().empty(); }));
+}
+
+// The project rule editor offers every target and operation this GNUbase has (#3375): the factory preset
+// "Transform/Volume automation of the selected tracks 3 dB down" is a filter on the media type automation and Trim's
+// decrement, which the editor must show as they are, or its lists would turn it into another rule (the media type
+// audio's position add).
+TEST_CASE("Project > Project Rule Editor offers automation, the last event and trim, and applies the trim preset", "[ui]")
+{
+	Fixture f;
+	// An audio track with a volume lane, its points at 0 and -6 dB, and an audio event at the start: the preset trims
+	// the points of the track the project window selects and moves no event.
+	const uint64_t audio = f.app.call("track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
+	const uint64_t lane = f.app.call("automationLane.add", {{"track", audio}, {"target", {{"type", "volume"}}}})
+		.at("lane").at("id").get<uint64_t>();
+	f.app.call("automationPoint.add",
+		{{"lane", lane},
+			{"points", Json::array({{{"position", 0}, {"value", 0.0}}, {{"position", g_quarter}, {"value", -6.0}}})}});
+	const Json media = f.app.call("media.add", {{"path", "take.wav"}, {"sampleRate", 48000}, {"channels", 1},
+		{"length", 480000}}).at("media");
+	const uint64_t clip = f.app.call("clip.add", {{"media", media.at("id")}}).at("clip").at("id").get<uint64_t>();
+	const uint64_t event = f.app.call("audioEvent.add",
+		{{"track", audio}, {"clip", clip}, {"position", 0}, {"length", 24000}}).at("event").at("id").get<uint64_t>();
+	const auto lanePoints = [&f](uint64_t id)
+	{
+		const Json project = f.app.call("project.get");
+		for (const Json& each : project.at("automation"))
+			if (each.at("id") == id)
+				return each.at("points");
+		return Json::array();
+	};
+	const auto eventPosition = [&f](uint64_t id)
+	{
+		const Json project = f.app.call("project.get");
+		for (const Json& each : project.at("audioEvents"))
+			if (each.at("id") == id)
+				return each.at("position").get<int64_t>();
+		return int64_t{-1};
+	};
+	REQUIRE(f.app.waitUntil([&] { return lanePoints(lane).size() == 2; }));
+	f.app.appUi().trackList()->select({audio});
+
+	f.open();
+	f.preset("Transform/Volume automation of the selected tracks 3 dB down");
+	// The lines are the preset's: the automation media type, the event container, a point's selected parent, and Trim
+	// with Decrement Volume, whose step is 3 dB.
+	CHECK(test::selectedOption(f.app, "#rule-editor-filter-1-p1") == "Automation");
+	CHECK(test::selectedOption(f.app, "#rule-editor-filter-2-p1") == "Event");
+	CHECK(test::selectedOption(f.app, "#rule-editor-filter-3-p1") == "Parent Object Is Selected");
+	CHECK(test::selectedOption(f.app, "#rule-editor-action-1-target") == "Trim");
+	CHECK(test::selectedOption(f.app, "#rule-editor-action-1-operation") == "Decrement Volume");
+	CHECK(test::controlValue(f.app, std::nullopt, "#rule-editor-action-1-p1") == 3.0);
+	f.apply();
+	// The points go 3 dB down, and no event moved.
+	CHECK(f.app.waitUntil(
+		[&]
+		{
+			const Json points = lanePoints(lane);
+			return points.size() == 2 && points.at(0).at("value") == -3.0 && points.at(1).at("value") == -9.0;
+		}));
+	CHECK(eventPosition(event) == 0);
+	CHECK(f.part(f.parts[0]).at("position") == 0);
+	CHECK(f.part(f.parts[1]).at("position") == 4 * g_quarter);
+
+	// The last event target is offered too, with the counter it reads and x, every x-th of the elements that reach it.
+	f.open();
+	f.click("#rule-editor-insert-filter");
+	f.chooseValue("#rule-editor-filter-1-target", "lastEvent");
+	CHECK(test::selectedOption(f.app, "#rule-editor-filter-1-p1") == "Event Counter");
+	CHECK(test::controlValue(f.app, std::nullopt, "#rule-editor-filter-1-p2") == 2.0);
+}
+
+TEST_CASE("Project > Project Rule Editor selects the automation points it finds as the display's points", "[ui]")
+{
+	Fixture f;
+	// A volume lane on an audio track, with two points the rules find as events of the media type automation.
+	const uint64_t audio = f.app.call("track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
+	const uint64_t lane = f.app.call("automationLane.add", {{"track", audio}, {"target", {{"type", "volume"}}}})
+		.at("lane").at("id").get<uint64_t>();
+	f.app.call("automationPoint.add",
+		{{"lane", lane},
+			{"points", Json::array({{{"position", 0}, {"value", 0.0}}, {{"position", g_quarter}, {"value", -6.0}}})}});
+	const Json rules = {{"filters",
+							Json::array({{{"target", "mediaType"}, {"condition", "equal"}, {"parameter1", "automation"}},
+								{{"target", "containerType"}, {"condition", "equal"}, {"parameter1", "event"}}})},
+		{"function", "select"}};
+	f.app.call("projectRules.savePreset", {{"name", "The points"}, {"rules", rules}});
+	const auto pointCount = [&f]
+	{
+		const Json project = f.app.call("project.get");
+		return project.at("automation").at(0).at("points").size();
+	};
+	REQUIRE(f.app.waitUntil([&] { return pointCount() == 2; }));
+	f.open();
+	f.preset("The points");
+	f.apply();
+	// The display selects the points as its points, not as events: the next Delete takes them, and no event id goes to
+	// the event commands.
+	CHECK(f.app.waitUntil([&] { return f.display.selectedPoints().count(lane) == 1; }));
+	CHECK(f.display.selectedPoints().at(lane).size() == 2);
+	CHECK(f.display.selection().empty());
+	f.app.keys().run("edit.delete", Json::object(), f.app.main(), nullptr);
+	CHECK(f.app.waitUntil([&] { return pointCount() == 0; }));
+	CHECK(f.part(f.parts[0]).at("position") == 0);
+	CHECK(!f.part(f.parts[0]).is_null());
+	CHECK(f.display.selection().empty());
 }

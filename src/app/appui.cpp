@@ -2938,8 +2938,10 @@ namespace gnubase::app
 				if (m_trackList)
 					m_trackList->select(ids("tracks"));
 				const std::vector<uint64_t> events = ids("events");
+				// The rules also find automation points, which the event display selects as its points, so that Delete and
+				// the event commands get no ids that are no events (#3375).
 				if (m_eventDisplay)
-					m_eventDisplay->select(events);
+					m_eventDisplay->selectFound(events);
 				// The project window selects events or markers: markers when no events are given.
 				if (m_markerLines)
 					m_markerLines->pick(events.empty() ? ids("markers") : std::vector<uint64_t>{});

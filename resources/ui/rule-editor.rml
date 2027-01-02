@@ -199,7 +199,8 @@
 			{"position", gnubase.ui.translate{id="ruleEditor.position"}},
 			{"length", gnubase.ui.translate{id="ruleEditor.length"}},
 			{"colorName", gnubase.ui.translate{id="ruleEditor.colorName"}},
-			{"property", gnubase.ui.translate{id="ruleEditor.property"}}
+			{"property", gnubase.ui.translate{id="ruleEditor.property"}},
+			{"lastEvent", gnubase.ui.translate{id="ruleEditor.lastEvent"}}
 		}
 		local projectConditions = {
 			{"equal", gnubase.ui.translate{id="ruleEditor.equal"}},
@@ -265,6 +266,7 @@
 		local mediaTypes = {
 			{"audio", gnubase.ui.translate{id="ruleEditor.audio"}},
 			{"midi", gnubase.ui.translate{id="ruleEditor.midi"}},
+			{"automation", gnubase.ui.translate{id="ruleEditor.automation"}},
 			{"marker", gnubase.ui.translate{id="ruleEditor.marker"}},
 			{"tempo", gnubase.ui.translate{id="ruleEditor.tempo"}},
 			{"signature", gnubase.ui.translate{id="ruleEditor.signature"}},
@@ -296,7 +298,8 @@
 			{"length", gnubase.ui.translate{id="ruleEditor.length"}},
 			{"trackOperation", gnubase.ui.translate{id="ruleEditor.trackOperation"}},
 			{"name", gnubase.ui.translate{id="ruleEditor.name"}},
-			{"color", gnubase.ui.translate{id="ruleEditor.setColor"}}
+			{"color", gnubase.ui.translate{id="ruleEditor.setColor"}},
+			{"trim", gnubase.ui.translate{id="ruleEditor.trim"}}
 		}
 		local projectOperations = {
 			{"add", gnubase.ui.translate{id="ruleEditor.add"}},
@@ -329,6 +332,19 @@
 			{"increment", gnubase.ui.translate{id="ruleEditor.increment"}},
 			{"decrement", gnubase.ui.translate{id="ruleEditor.decrement"}}
 		}
+		-- Trim's operations, which change the values of automation points in dB (reference manual pp. 1441-1443): the
+		-- volume's increment and decrement take their step from parameter 1, as the other three do.
+		local trimOperations = {
+			{"add", gnubase.ui.translate{id="ruleEditor.add"}},
+			{"subtract", gnubase.ui.translate{id="ruleEditor.subtract"}},
+			{"setFixed", gnubase.ui.translate{id="ruleEditor.setFixed"}},
+			{"incrementVolume", gnubase.ui.translate{id="ruleEditor.incrementVolume"}},
+			{"decrementVolume", gnubase.ui.translate{id="ruleEditor.decrementVolume"}}
+		}
+		-- The operations an action line's target has.
+		local function projectOperationsFor(target)
+			return target == "trim" and trimOperations or projectOperations
+		end
 		local switches = {
 			{"on", gnubase.ui.translate{id="ruleEditor.on"}},
 			{"off", gnubase.ui.translate{id="ruleEditor.off"}},
@@ -469,11 +485,12 @@
 		end
 
 		-- The choices a filter line's parameter 1 has, or nil for a text or number field: the project rule editor's
-		-- media and container types and its properties, and the MIDI rule editor's event properties and the counter
-		-- of a last event line.
+		-- media and container types, its properties and a last event line's counter, and the MIDI rule editor's event
+		-- properties and the counter of a last event line.
 		local function filterChoices(target)
 			if editor.project then
-				return ({mediaType = mediaTypes, containerType = containerTypes, property = properties})[target]
+				return ({mediaType = mediaTypes, containerType = containerTypes, property = properties,
+					lastEvent = counters})[target]
 			end
 			if target == "lastEvent" then
 				return counters
@@ -486,6 +503,12 @@
 		end
 
 		local function projectFilterValues(prefix, line)
+			-- A last event line has its counter, a name of the choices, and x, how many elements: every x-th of them
+			-- reaches it, which starts at 2 as the MIDI rules' does.
+			if line.target == "lastEvent" then
+				local every = tonumber(line.parameter2) or 0
+				return dropDown(prefix .. "p1", counters, line.parameter1) .. text(prefix .. "p2", every < 1 and 2 or every)
+			end
 			local choices = filterChoices(line.target)
 			if choices then
 				return dropDown(prefix .. "p1", choices, line.parameter1)
@@ -502,6 +525,9 @@
 					return ""
 				end
 				return text(prefix .. "p1", tonumber(line.parameter1) or 0) .. text(prefix .. "p2", line.parameter2)
+			elseif line.target == "trim" then
+				-- Trim's parameter 1 is its step in dB, and it has no second parameter (p. 1443).
+				return text(prefix .. "p1", tonumber(line.parameter1) or 0)
 			elseif line.target == "trackOperation" then
 				local words = switches
 				if line.operation == "timeDomain" then
@@ -585,11 +611,14 @@
 
 		local function actionRow(index, line)
 			local prefix = "action-" .. index .. "-"
-			local retarget = "RuleEditor.retarget(document, 'action', " .. index .. ", false)"
+			-- A new target makes the line's operations and its parameters anew; a new operation its parameters.
+			local retarget = "RuleEditor.retarget(document, 'action', " .. index .. ", true)"
+			local revalue = "RuleEditor.retarget(document, 'action', " .. index .. ", false)"
 			return '<div class="rule-row"><input type="checkbox" id="rule-editor-' .. prefix .. 'pick"/>' ..
 				dropDown(prefix .. "target", actionTargetsFor(line.target), line.target, nil, retarget) ..
-				dropDown(prefix .. "operation", editor.project and projectOperations or operations, line.operation, nil,
-					retarget) .. '<span id="rule-editor-' ..
+				'<span id="rule-editor-' .. prefix .. 'operations">' ..
+				dropDown(prefix .. "operation", editor.project and projectOperationsFor(line.target) or operations,
+					line.operation, nil, revalue) .. "</span>" .. '<span id="rule-editor-' ..
 				prefix .. 'values">' .. actionValues(prefix, line) .. "</span></div>"
 		end
 
@@ -669,6 +698,11 @@
 				local choices = filterChoices(line.target)
 				if not hasParameters(line.target, line.condition) then
 					line.parameter1 = 0 -- a zone or the transport, whose line has no parameters
+				elseif line.target == "lastEvent" then
+					-- The counter, and x, every x-th of the elements that reach the line.
+					local value = valueOf(document, prefix .. "p1")
+					line.parameter1 = isOneOf(value, counters) and value or counters[1][1]
+					line.parameter2 = number(document, prefix .. "p2", parameter2, strict)
 				elseif choices then
 					local value = valueOf(document, prefix .. "p1")
 					line.parameter1 = isOneOf(value, choices) and value or choices[1][1]
@@ -696,6 +730,9 @@
 				elseif line.target == "position" or line.target == "length" then
 					line.parameter1 = number(document, prefix .. "p1", parameter1, strict)
 					line.parameter2 = number(document, prefix .. "p2", parameter2, strict)
+				elseif line.target == "trim" then
+					-- Trim's parameter 1 is its step in dB, and it has no second parameter.
+					line.parameter1 = number(document, prefix .. "p1", parameter1, strict)
 				else
 					line.parameter1 = valueOf(document, prefix .. "p1")
 					if line.operation == "replaceSearchString" then
@@ -957,8 +994,9 @@
 		end
 
 		-- Makes a line's parameters' fields anew for its target, condition and operation and, with conditions, a
-		-- filter line's condition list, which depends on its target. The list that announced the change stays: a
-		-- drop-down rebuilt while its own change runs loses what it changed to.
+		-- filter line's condition list, which depends on its target, or an action line's operation list, which does
+		-- too (trim has five). The list that announced the change stays: a drop-down rebuilt while its own change runs
+		-- loses what it changed to.
 		function editor.retarget(document, kind, index, conditions)
 			if editor.building then
 				return
@@ -981,6 +1019,21 @@
 				local revalue = "RuleEditor.retarget(document, 'filter', " .. index .. ", false)"
 				element(document, prefix .. "conditions").inner_rml =
 					dropDown(prefix .. "condition", choices, known and line.condition or choices[1][1], nil, revalue)
+			end
+			if kind == "action" and conditions then
+				-- The target the line got may have no such operation: then it takes its first one, as trim takes Add.
+				local choices = editor.project and projectOperationsFor(line.target) or operations
+				local known = false
+				for _, choice in ipairs(choices) do
+					if choice[1] == line.operation then
+						known = true
+						break
+					end
+				end
+				line.operation = known and line.operation or choices[1][1]
+				local revalue = "RuleEditor.retarget(document, 'action', " .. index .. ", false)"
+				element(document, prefix .. "operations").inner_rml =
+					dropDown(prefix .. "operation", choices, line.operation, nil, revalue)
 			end
 			element(document, prefix .. "values").inner_rml =
 				kind == "filter" and filterValues(prefix, line) or actionValues(prefix, line)

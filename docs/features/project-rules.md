@@ -12,7 +12,9 @@ holds named rules, as the MIDI rules have one ([midi-rules.md](midi-rules.md)).
     automation tracks and their points, marker, tempo, signature, arranger, transpose, chord, group, effect, VCA;
     folders, ruler tracks and standalone instrument returns have none) and the container type (folder, track, part,
     event) with equal, unequal or all types; the name (an audio event's own, or else its clip's, and an automation
-    track's parameter's, such as Volume, as the manual's example searches it, p. 1438) and the color name (the name the
+    track's parameter's, as the manual's example searches it, p. 1438: the name the track list gives the lane, from its
+    channel's parameters, so Volume, Send 1 level, a plugin's parameter's name, or Controller 7 for a MIDI track's) and
+    the color name (the name the
     project's colors give the element's color, a part's or event's own or else its track's) with equal, unequal,
     contains and contains not, case sensitive; the position and length with the numeric conditions of the MIDI rules
     (tracks have neither, so they never match, and an automation point has where it lies and no length); and a property
@@ -55,8 +57,9 @@ holds named rules, as the MIDI rules have one ([midi-rules.md](midi-rules.md)).
     points of volume and send level lanes, in dB: add, subtract and set to fixed value, which the volume's increment and
     decrement in dB are too, their parameter 1 the step; a value stops at the parameter's range, from the project's
     minimum to its maximum volume, and a point at silence (-infinity) stays where it is. The points of the other lanes
-    are found but left as they are, and the result says how many of them there are, in `unchanged`. Trim changes the
-    curve that a lane plays, not its trim curve, pp. 1441-1443).
+    are found but left as they are, and the result says how many of them there are, in `unchanged`, as it does the
+    locked tracks' points it finds and leaves alone. Trim has those five operations only: the others change no value,
+    so the rules are refused. Trim changes the curve that a lane plays, not its trim curve, pp. 1441-1443).
   - **Pre and post commands:** up to four key commands each ([key-commands.md](key-commands.md)), engine or UI
     commands with parameters, kept with the rules and their presets. The UI runs them before and after the rules.
   - JSON (`toJson`, `projectRulesFromJson`, `projectRulesSchema`): `{filters: [{open, target, condition, parameter1,
@@ -69,7 +72,8 @@ holds named rules, as the MIDI rules have one ([midi-rules.md](midi-rules.md)).
   tracks is the exception: it is the project window's setting (`trackVisibility.set`), whose own undo is Undo
   Visibility Change (`trackVisibility.undoVisibility`, p. 456), and the undo of the edit leaves the hidden tracks as
   they are, as it leaves the folded folders that Folder sets (`trackLayout.set`) folded or open. A found
-  folder takes its tracks with it; locked parts and events stay on the tracks that stay; an audio event inside a found
+  folder takes its tracks with it; locked parts and events stay on the tracks that stay, and so do a locked track's
+  automation tracks and their points; an audio event inside a found
   audio part goes with the part, and an audio part that moves takes its events along. The active marker track is
   removed after the other marker tracks, so that no marker track that goes is activated in passing. `seed` makes random
   values repeatable; without it each call takes a new one, as `midi.applyRules` does. `project.findByRules` returns
@@ -92,7 +96,9 @@ holds named rules, as the MIDI rules have one ([midi-rules.md](midi-rules.md)).
 
 Project > Project Rule Editor... (`project.ruleEditor`) opens the rule editor document (`resources/ui/rule-editor.rml`)
 for the project: the preset's field, filter lines, function, action lines and the pre and post commands, one command
-name per field. Its field opens the presets browser (#3375, `resources/ui/presets-browser.rml`, pp. 1425-1426), with the
+name per field. Its lists offer every target and operation the rules have, so that a preset comes back as it went in
+(#3375): the media types include automation, the targets the last event with its counter and x, and Trim has its five
+operations, the target changing the operation list. Its field opens the presets browser (#3375, `resources/ui/presets-browser.rml`, pp. 1425-1426), with the
 project rule presets as a tree, the user's and the factory ones, each preset under the folder of its category (the part
 of its name before the last `/`), a search that narrows the tree to the presets whose name or category holds the text,
 Expand All, Collapse All and Show User Presets Location, which opens the settings folder that the file
@@ -112,13 +118,11 @@ track list's, the event display's and the markers' selection go to the rules as 
 Selecting parts or audio events together with markers, as long as the project window selects one or the other, and
 selecting automation tracks and their points in the project window, which the rules find and return but the window shows
 nothing of; a bus's automation lanes, which are no tracks; arranger, transpose, tempo, signature and chord events and
-video and scale events; the properties Inside NoteExp and Is valid VST 3; the rule editor's menus not offering the
-automation media type, the last event target and the trim target yet, so rules with them come from presets, the JSON or
-Lua; EQ, inserts and sends bypass, insert and send slots, Lanes Active, Connect Input and Output; Output Name; key
-commands for presets and Save Changes as Preset in the presets browser, which the rule editor's Save Preset does
-instead; renaming, deleting and moving user presets, which the manual leaves to the folder the browser opens (pp. 1395,
-1408), while ours are all in one file, so the folder doesn't help; dragging commands between the pre and post lists and
-a command browser.
+video and scale events; the properties Inside NoteExp and Is valid VST 3; EQ, inserts and sends bypass, insert and send
+slots, Lanes Active, Connect Input and Output; Output Name; key commands for presets and Save Changes as Preset in the
+presets browser, which the rule editor's Save Preset does instead; renaming, deleting and moving user presets, which the
+manual leaves to the folder the browser opens (pp. 1395, 1408), while ours are all in one file, so the folder doesn't
+help; dragging commands between the pre and post lists and a command browser.
 
 ## Checks
 
@@ -132,9 +136,13 @@ markers, track names, mute, solo, time domain and colors, Folder closing, openin
 switching every automation lane of the tracks found and Write their Write Automation, also in one rule, where Write on
 turns the reading on and Read off turns it off again, and in the order the lines have, where Read off and then Write on
 ends with the lanes reading and Write on and then Read toggle turns them off, the automation media type's filters
-(media type, name, position, is selected, parent is selected), deleting points and an automation track with its points
-in one undo step, moving the points found, trimming the points of volume lanes in dB at their range's ends and leaving a
-point at silence alone, a last event line counting the elements that reach it and going from left to right, delete with
+(media type, name, position, is selected, parent is selected), the automation tracks' names as the channel's parameters
+have them (a strip parameter's, a built-in insert's and a send's, and Controller 7 for a MIDI track's), deleting points
+and an automation track with its points in one undo step, a locked track's automation staying as it is (its tracks and
+its points), a rule that finds a track with its points removing them with it, moving the points found, trimming the
+points of volume lanes in dB at their range's ends, leaving a point at silence alone and counting a locked track's
+points as unchanged, the operations that change no value refused on trim (multiply by, divide by, round by and the
+randoms), a last event line counting the elements that reach it and going from left to right, delete with
 folders, locked
 parts, audio parts that hold locked events (kept in place and as long, their unlocked events deleted and moved alone),
 locked audio parts keeping their events and the active marker track last, generated names without gaps, new random
@@ -147,5 +155,7 @@ setting and so no undo step: the undo of the edit leaves the hidden tracks as th
 (`trackVisibility.undoVisibility`) shows them again; `event.set` renaming parts; the preset library (listing, saving,
 removing, the file in the settings folder, a preset that can't be read).
 `tests/projectrules_ui_tests.cpp` drives Project > Project Rule Editor in the app with `ui::Automation`, selecting parts
-and markers, moving them to the cursor and hiding a track; `tests/presetsbrowser_ui_tests.cpp` drives Project > Apply
-Project Rule Preset.
+and markers, moving them to the cursor and hiding a track, and opening the factory preset "Volume automation of the
+selected tracks 3 dB down" as it is, which the editor's lists offer, applying it to a track's volume lane's points and
+checking that no event moved and that the last event target's counter and x show; `tests/presetsbrowser_ui_tests.cpp`
+drives Project > Apply Project Rule Preset.

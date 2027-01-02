@@ -2727,10 +2727,11 @@ namespace gnubase::engine
 		};
 		std::map<ObjectId, std::shared_ptr<processors::InputTransformerProcessor>> transformers;
 		// The input transformer modules the engine published for a channel, and the counters of their last event
-		// lines, which stay while the modules do.
-		std::map<ObjectId, std::vector<midi::LogicalRules>> published = m_inputTransformerPublished;
-		std::map<ObjectId, std::vector<std::shared_ptr<midi::LogicalCounters>>> inputTransformerCounters =
-			m_inputTransformerCounters;
+		// lines, which stay while a module's rules do. Both are made anew from the channels there are, as transformers
+		// is: a channel that is gone takes its entry with it, and another project's channel with the same id starts
+		// over, as replaced says.
+		std::map<ObjectId, std::vector<midi::LogicalRules>> published;
+		std::map<ObjectId, std::vector<std::shared_ptr<midi::LogicalCounters>>> inputTransformerCounters;
 		std::map<ObjectId, Instrument> instruments;
 		const bool replaced = snapshot.opened != m_opened; // another project
 		// The tempo where the transport is, for a sampler that warps its sample in sync with the project.
@@ -2802,16 +2803,28 @@ namespace gnubase::engine
 				sequence->inputTransformer = found->second;
 				sequence->inputTransformerRules = channel.inputTransformer;
 				// Its last event lines count from when its rules are published, so that switching a module off and
-				// on or changing the rules starts them again: their counters are made here, off the audio thread,
-				// and the same ones go on while the rules stay as they are.
+				// on or changing its rules starts it again: their counters are made here, off the audio thread, and
+				// the same ones go on while the module's rules stay as they are, so that a module that didn't change
+				// goes on counting where it was (docs/features/midi-rules.md).
+				const std::vector<midi::LogicalRules>& rules = sequence->inputTransformerRules;
+				std::vector<midi::LogicalRules>& before = published[channel.id];
 				std::vector<std::shared_ptr<midi::LogicalCounters>>& counted = inputTransformerCounters[channel.id];
-				if (published[channel.id] != sequence->inputTransformerRules)
+				// What the channel had, unless another project took the id over: its modules' rules and the counters
+				// that go on while they stay.
+				if (!replaced)
 				{
-					published[channel.id] = sequence->inputTransformerRules;
-					counted.clear();
-					for (const midi::LogicalRules& rules : sequence->inputTransformerRules)
-						counted.push_back(std::make_shared<midi::LogicalCounters>(rules.filters.size()));
+					if (const auto old = m_inputTransformerPublished.find(channel.id);
+						old != m_inputTransformerPublished.end())
+						before = old->second;
+					if (const auto old = m_inputTransformerCounters.find(channel.id);
+						old != m_inputTransformerCounters.end())
+						counted = old->second;
 				}
+				counted.resize(rules.size());
+				for (size_t module = 0; module < rules.size(); ++module)
+					if (module >= before.size() || before[module] != rules[module] || counted[module] == nullptr)
+						counted[module] = std::make_shared<midi::LogicalCounters>(rules[module].filters.size());
+				before = rules;
 				sequence->inputTransformerCounters = counted;
 			}
 			sequencer->setSequence(std::move(sequence), m_blocks);
