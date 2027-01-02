@@ -256,12 +256,17 @@ control panels of effects and instruments. It adds a modulator of a type that is
 step with `modulator.add`'s `connections`, or connects one that the track has. The menu's other item, Pick for MIDI
 Remote Mapping, is in [controller-surfaces.md](controller-surfaces.md).
 
-**The inspector's Modulators section** (p. 1068): a track whose channel takes modulators has it in the inspector
-(`[section=modulators]`, `ui::Inspector::modulatorSlotsRml`), which lists its modulators as slots. A row shows the
-type's name from `modulator.types`, which opens the modulator's control panel (`ModulatorActions::openModulator`),
-and a Bypass button that switches it off and on with `modulator.set`; the row's bypass shows what the engine has.
-A track without modulators says so, and the Modulators tab adds and edits them (p. 1070). A MIDI track's channel
-takes no modulators, so its section is unavailable.
+**The inspector's Modulators section** (pp. 475-476, 1068): a track whose channel takes modulators has it in the
+inspector (`[section=modulators]`, `ui::Inspector::modulatorSlotsRml`), which lists the track's 8 slots. A used
+slot shows the modulator's name, which the tab lets the user change (`data-i18n-user`), and its Bypass button,
+whose short text `inserts.bypassShort` the tab's slots have too; a click on the name opens the modulator's
+control panel (`ModulatorActions::openModulator`) and a click on the button switches it off and on with
+`modulator.set`, taking the state the button shows, so that two clicks before the engine answers end where they
+began. A click on a free slot lists the types that `modulator.types` has, in a row of buttons of their own, and a
+click on one adds a modulator of it with `modulator.add` (p. 1070); a click on the slot again closes the list. The
+rows are built again only when what they show changes, so a change elsewhere in the project keeps a button, with
+the focus that a click gave it. The Channel tab and the mixer's strips are to show the same slots (pp. 188, 1068).
+A MIDI track's channel takes no modulators, so its section is unavailable.
 
 **Modulation connections on control panels** (pp. 1073-1074, `ui::ModulationConnections`): the panels of insert effects,
 instruments and modulators have Modulation Connections, which is lit while modulators move one of the panel's

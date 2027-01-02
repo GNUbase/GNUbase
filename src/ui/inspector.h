@@ -164,7 +164,8 @@ namespace gnubase::ui
 		// Assign to Modulator (reference manual p. 1072) in the context menu of the control pressed.
 		void showModulatorMenu(const Rml::Element& pressed);
 		bool hasAudio() const; // the shown channel, so that its track can have modulators
-		// The rows of the Modulators section (p. 1068): the track's modulators, each with its type and bypass.
+		// The rows of the Modulators section (pp. 475-476, 1068): the track's slots, each used one with a modulator's
+		// name and its bypass, and each free one with the types that add a modulator of them.
 		std::string modulatorSlotsRml() const;
 		// The Note Expression section (pp. 1300-1302): shows the channel's noteExpression with the expression selected
 		// (m_expression) in Parameter Details, and sends a change of that one's input (noteExpression.set).
@@ -413,8 +414,11 @@ namespace gnubase::ui
 				if (m_openDevicePanel)
 					m_openDevicePanel(device, panel);
 			}};
-		engine::Json m_modulatorTypes = engine::Json::array(); // modulator.types, for the names of its types
+		engine::Json m_modulatorTypes = engine::Json::array(); // modulator.types, which the free slots list
 		bool m_modulatorTypesAsked = false;
+		std::string
+			m_modulatorRows;      // what the Modulators section's body shows, so that it is built only when it changes
+		int m_modulatorSlot = -1; // the free slot whose types are listed, -1 for none
 		InstrumentChoices m_instruments{m_binding, [this] { m_stale = true; }}; // an instrument track's lists
 		ExtensionChoices m_extensions{m_binding, [this] { m_stale = true; }};   // an audio track's Select Extension
 		std::function<void(uint64_t track, const std::string& choice)> m_chooseExtension;
