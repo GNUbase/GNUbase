@@ -3594,16 +3594,16 @@ namespace gnubase::engine
 			(a.otherInstrumentState && b.otherInstrumentState && *a.otherInstrumentState == *b.otherInstrumentState);
 		return sameInstrumentState && sameOtherState &&
 			std::tie(a.id, a.track, a.format, a.input, a.output, a.instrument, a.volume, a.pan, a.panner,
-				a.channelPanner, a.panLeft, a.panRight, a.panBypass, a.inputChannel, a.midiVolume, a.midiPan,
-				a.program, a.bank, a.midiChannel, a.device, a.midiPort, a.modifiers, a.midiInserts, a.midiSends,
+				a.channelPanner, a.panLeft, a.panRight, a.panBypass, a.inputChannel, a.midiVolume, a.midiPan, a.program,
+				a.bank, a.midiChannel, a.device, a.midiPort, a.modifiers, a.midiInserts, a.midiSends,
 				a.inputTransformer, a.noteExpression, a.instrumentParameters, a.sample, a.settingsB, a.otherParameters,
 				a.pads, a.monitor, a.recordEnable, a.midiInput, a.latencyCompensation, a.delay, a.mute, a.solo,
 				a.soloDefeat, a.listen, a.slots, a.preFaderSlots, a.notes, a.sections, a.sends, a.cueSends,
 				a.cueSendsBypass, a.directRouting, a.instrumentActive, a.instrumentBypass, a.instrumentSideChain,
 				a.instrumentSideChainEnabled, a.stripSideChain, a.instrumentOutput) ==
 			std::tie(b.id, b.track, b.format, b.input, b.output, b.instrument, b.volume, b.pan, b.panner,
-				b.channelPanner, b.panLeft, b.panRight, b.panBypass, b.inputChannel, b.midiVolume, b.midiPan,
-				b.program, b.bank, b.midiChannel, b.device, b.midiPort, b.modifiers, b.midiInserts, b.midiSends,
+				b.channelPanner, b.panLeft, b.panRight, b.panBypass, b.inputChannel, b.midiVolume, b.midiPan, b.program,
+				b.bank, b.midiChannel, b.device, b.midiPort, b.modifiers, b.midiInserts, b.midiSends,
 				b.inputTransformer, b.noteExpression, b.instrumentParameters, b.sample, b.settingsB, b.otherParameters,
 				b.pads, b.monitor, b.recordEnable, b.midiInput, b.latencyCompensation, b.delay, b.mute, b.solo,
 				b.soloDefeat, b.listen, b.slots, b.preFaderSlots, b.notes, b.sections, b.sends, b.cueSends,
