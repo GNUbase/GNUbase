@@ -2471,12 +2471,19 @@ namespace gnubase::engine
 		ArticulationDisplay display = ArticulationDisplay::Text;
 		std::string symbol;   // what it shows in place of its name, empty for its name (#3381, pp. 1269, 1277)
 		std::string category; // what it is sorted into, as the combinations list shows it, empty for none
+		// What it means musically, its alias's sound mapping that applies to it as well and the technique that plays
+		// it where no sound slot has it, each empty for none (#3381, pp. 1277-1278).
+		std::string playbackTechnique;
+		std::string alias;
+		std::string fallback;
 	};
 
 	inline bool operator==(const Articulation& a, const Articulation& b)
 	{
-		return std::tie(a.name, a.type, a.group, a.display, a.symbol, a.category) ==
-			std::tie(b.name, b.type, b.group, b.display, b.symbol, b.category);
+		return std::tie(a.name, a.type, a.group, a.display, a.symbol, a.category, a.playbackTechnique, a.alias,
+				   a.fallback) ==
+			std::tie(
+				b.name, b.type, b.group, b.display, b.symbol, b.category, b.playbackTechnique, b.alias, b.fallback);
 	}
 
 	// What an output mapping sends: a note (a key switch), a control change, a program change or a MIDI 2.0 note-on

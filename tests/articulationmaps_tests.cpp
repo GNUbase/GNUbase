@@ -403,6 +403,94 @@ TEST_CASE("an articulation shows a symbol in place of its name and is sorted int
 	}
 }
 
+TEST_CASE("a custom articulation has a playback technique, an alias and a fallback", "[unit]")
+{
+	// #3381, pp. 1277-1278: an articulation names the playback technique that says what it means musically, the
+	// articulation whose sound mapping applies to it as well (its alias) and the technique that plays it where no
+	// sound slot has the articulation (its fallback). A map keeps all three, exports and imports them, saves them,
+	// and the notes follow the alias and the fallback.
+	Fixture f;
+	const Json articulations = {{{"name", "Arco"}, {"type", "direction"}, {"group", 0}, {"playbackTechnique", "arco"}},
+		{{"name", "Pizzicato"}, {"type", "direction"}, {"group", 0}, {"playbackTechnique", "pizzicato"}},
+		{{"name", "Tremolo"}, {"type", "direction"}, {"group", 0}, {"alias", "pizzicato"}},
+		{{"name", "Spiccato"}, {"type", "direction"}, {"group", 0}, {"fallback", "Arco"}},
+		{{"name", "Ricochet"}, {"type", "direction"}, {"group", 0}}};
+	const uint64_t id = f.call("articulationMap.add",
+							 {{"name", "Strings"}, {"groups", {"Technique"}}, {"articulations", articulations},
+								 {"slots",
+									 {{{"name", "Plain"}}, {{"name", "Arco"}, {"articulations", {"Arco"}}},
+										 {{"name", "Pizzicato"}, {"articulations", {"Pizzicato"}}}}}})
+							.at("map")
+							.at("id")
+							.get<uint64_t>();
+	CHECK(f.maps().at(0).at("articulations") == articulations);
+	f.call("track.set", {{"track", f.track}, {"articulationMap", id}});
+
+	// Tremolo's alias names the technique pizzicato, which Pizzicato has, so that slot's sound mapping applies to the
+	// note; Spiccato's fallback names Arco, whose slot plays where no slot has Spiccato; Ricochet has neither, and
+	// the default slot plays.
+	f.call("controller.add",
+		{{"part", f.part},
+			{"controllers",
+				{{{"position", 0}, {"type", "articulation"}, {"articulation", "Tremolo"}},
+					{{"position", g_quarter}, {"type", "articulation"}, {"articulation", "Spiccato"}},
+					{{"position", 2 * g_quarter}, {"type", "articulation"}, {"articulation", "Ricochet"}}}}});
+	const Json added = f.call("note.add",
+		{{"part", f.part},
+			{"notes",
+				{{{"position", 0}, {"length", 60}, {"pitch", 60}, {"velocity", 0.5}},
+					{{"position", g_quarter}, {"length", 60}, {"pitch", 60}, {"velocity", 0.5}},
+					{{"position", 2 * g_quarter}, {"length", 60}, {"pitch", 60}, {"velocity", 0.5}}}}});
+	const auto slotOf = [&f](int note)
+	{
+		const Json listed = f.call("articulationMap.soundSlots", {{"part", f.part}}).at("notes");
+		return listed.at(static_cast<size_t>(note)).at("name").get<std::string>();
+	};
+	REQUIRE(added.at("notes").size() == 3);
+	CHECK(slotOf(0) == "Pizzicato");
+	CHECK(slotOf(1) == "Arco");
+	CHECK(slotOf(2) == "Plain");
+
+	// A slot that has Spiccato itself plays it, so its fallback plays nothing.
+	f.call("articulationMap.set",
+		{{"map", id},
+			{"slots",
+				{{{"name", "Plain"}}, {{"name", "Arco"}, {"articulations", {"Arco"}}},
+					{{"name", "Pizzicato"}, {"articulations", {"Pizzicato"}}},
+					{{"name", "Spiccato"}, {"articulations", {"Spiccato"}}}}}});
+	CHECK(slotOf(1) == "Spiccato");
+
+	// An alias or a fallback that names no articulation and no playback technique of the map is refused, and a map
+	// that has neither field, as one saved before this change does, has none.
+	const Json plain = {{{"name", "Plain"}}};
+	CHECK_THAT(f.fails("articulationMap.set",
+				   {{"map", id}, {"slots", plain},
+					   {"articulations", {{{"name", "Arco"}}, {{"name", "Tremolo"}, {"alias", "pizzicat"}}}}}),
+		ContainsSubstring("alias"));
+	CHECK_THAT(f.fails("articulationMap.set",
+				   {{"map", id}, {"slots", plain},
+					   {"articulations", {{{"name", "Arco"}}, {{"name", "Spiccato"}, {"fallback", "legato"}}}}}),
+		ContainsSubstring("fallback"));
+	CHECK(f.call("articulationMap.set",
+			   {{"map", id}, {"slots", plain},
+				   {"articulations", {{{"name", "Arco"}, {"playbackTechnique", "arco"}}, {{"name", "Tremolo"}}}}})
+			  .at("map")
+			  .at("articulations")
+			  .at(1) == Json{{"name", "Tremolo"}, {"type", "direction"}, {"group", 0}});
+
+	// Exported, imported and saved, the three fields come along.
+	const test::TempDir dir;
+	const std::string file = (dir.path() / "techniques.articulationmap").u8string();
+	f.call("articulationMap.set", {{"map", id}, {"articulations", articulations}});
+	f.call("articulationMap.export", {{"map", id}, {"path", file}});
+	CHECK(f.call("articulationMap.import", {{"path", file}}).at("map").at("articulations") == articulations);
+	const std::string project = (dir.path() / "techniques.dawproject").u8string();
+	f.call("project.save", {{"path", project}});
+	f.call("project.new");
+	f.call("project.load", {{"path", project}});
+	CHECK(f.maps().at(0).at("articulations") == articulations);
+}
+
 TEST_CASE("articulation maps have MIDI 2.0 attribute outputs and old maps load unchanged", "[integration]")
 {
 	Fixture f;

@@ -1442,8 +1442,7 @@ TEST_CASE("a slot that comes to a place takes none of the checks the slot before
 				{{{"name", "Arco"}, {"type", "direction"}, {"group", 0}},
 					{{"name", "Pizzicato"}, {"type", "direction"}, {"group", 0}}}},
 			{"slots",
-				{{{"name", "Plain"}},
-					{{"name", "Arco"}, {"articulations", {"Arco"}}},
+				{{{"name", "Plain"}}, {{"name", "Arco"}, {"articulations", {"Arco"}}},
 					{{"name", "Pizzicato"}, {"articulations", {"Pizzicato"}}}}}});
 	f.app.keys().run("midi.articulationMapSetup", Json::object(), f.app.main(), nullptr);
 	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-maps-dialog"); }));
@@ -1508,8 +1507,7 @@ TEST_CASE("the setup gives the picked sound slot the color picked in its pane", 
 	// and the slot actions' Reset Color takes it away again.
 	Fixture f;
 	const Json strings =
-		f.app.call("articulationMap.add",
-						{{"name", "Strings"}, {"slots", {{{"name", "Arco"}, {"color", "#2040e0"}}}}})
+		f.app.call("articulationMap.add", {{"name", "Strings"}, {"slots", {{{"name", "Arco"}, {"color", "#2040e0"}}}}})
 			.at("map");
 	f.app.call("track.set", {{"track", f.track}, {"articulationMap", strings.at("id")}});
 	f.app.keys().run("midi.articulationMapSetup", Json::object(), f.app.main(), nullptr);
@@ -3367,4 +3365,73 @@ TEST_CASE("the articulation map setup adds custom articulations with their displ
 	CHECK(combination("Sul tasto"));
 	CHECK(combination("Flautando"));
 	CHECK(!combination("Col legno"));
+}
+
+TEST_CASE("the custom articulation pane names its playback technique, its alias and its fallback", "[ui]")
+{
+	// #3381, pp. 1277-1278: the Advanced section of the custom articulation pane says what the articulation means
+	// musically (its playback technique), whose sound mapping applies to it as well (its alias) and the technique that
+	// plays it where no sound slot has it (its fallback). A technique the project has is chosen instead of typed, and
+	// the articulations of the map are the aliases to choose among.
+	Fixture f;
+	const Json map =
+		f.app
+			.call("articulationMap.add",
+				{{"name", "Strings"}, {"groups", {"Technique"}},
+					{"articulations", {{{"name", "Arco"}, {"playbackTechnique", "arco"}}, {{"name", "Pizzicato"}}}}})
+			.at("map");
+	f.app.call("track.set", {{"track", f.track}, {"articulationMap", map.at("id")}});
+	f.click("#menu-bar button[menu=midi-menu]");
+	f.click("menuitem[command=\"midi.articulationMapSetup\"]");
+	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-maps-dialog"); }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.click("#articulation-custom-toggle");
+	REQUIRE(f.app.waitUntil([&f] { return f.shown("#custom-articulation"); }));
+
+	// The techniques to choose from are the project's: Arco's, and Pizzicato's, whose name is its technique since it
+	// has none of its own (p. 1277).
+	// A drop-down list's options aren't DOM children of it; the automation API lists them as its options.
+	const auto options = [&f](const std::string& list)
+	{
+		std::vector<std::string> names;
+		const Json found = f.elements("#" + list);
+		for (const Json& option : found.empty() ? Json::array() : found.at(0).value("options", Json::array()))
+			names.push_back(option.value("value", std::string()));
+		return names;
+	};
+	REQUIRE(f.app.waitUntil([&f] { return !f.elements("#custom-articulation-technique-choose").empty(); }));
+	REQUIRE(options("custom-articulation-technique-choose") == std::vector<std::string>{"", "Pizzicato", "arco"});
+	REQUIRE(options("custom-articulation-alias-choose") == std::vector<std::string>{"", "Arco", "Pizzicato"});
+	REQUIRE(options("custom-articulation-fallback-choose") == std::vector<std::string>{"", "Pizzicato", "arco"});
+
+	// A technique chosen from the project's is the pane's, an articulation of the map its alias, and a technique its
+	// fallback.
+	const auto value = [&f](const std::string& selector)
+	{
+		const Json found = f.elements(selector);
+		return found.empty() ? std::string() : found.at(0).at("attributes").value("value", std::string());
+	};
+	const auto choose = [&f](const std::string& list)
+	{
+		f.click("#" + list);
+		f.app.ui().key(std::nullopt, "Down");
+		f.click("#" + list);
+	};
+	choose("custom-articulation-technique-choose");
+	REQUIRE(f.app.waitUntil([&value] { return value("#custom-articulation-technique") == "Pizzicato"; }));
+	choose("custom-articulation-technique-choose");
+	REQUIRE(f.app.waitUntil([&value] { return value("#custom-articulation-technique") == "arco"; }));
+	choose("custom-articulation-alias-choose");
+	choose("custom-articulation-fallback-choose");
+	f.type("#custom-articulation-name", "Sul tasto");
+	f.click("#custom-articulation-add");
+	REQUIRE(f.app.waitUntil([&f] { return f.maps().at(0).at("articulations").size() == 3; }));
+	const Json added = f.maps().at(0).at("articulations").at(2);
+	CHECK(added.at("name") == "Sul tasto");
+	CHECK(added.at("playbackTechnique") == "arco");
+	CHECK(added.at("alias") == "Arco");
+	CHECK(added.at("fallback") == "Pizzicato");
+
+	// The pane has nothing of the articulation it added again.
+	REQUIRE(f.app.waitUntil([&value] { return value("#custom-articulation-technique").empty(); }));
 }

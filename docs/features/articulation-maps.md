@@ -14,10 +14,22 @@ undo step. A new project has none.
 |---|---|---|
 | `name` | The map's name | p. 1267 |
 | `groups` | The mutual exclusion groups' names, the first the most important; at least one | pp. 1278-1279, 1283 |
-| `articulations` | `{name, type, group}`: a `direction` or an `attribute`, and its group's index | pp. 1262, 1279 |
+| `articulations` | `{name, type, group}` and what it shows, its category, its playback technique, its alias and its fallback (below) | pp. 1262, 1276-1279 |
 | `slots` | The sound slots, the first the default slot (below) | pp. 1268-1272 |
 | `remoteTrigger` | `keySwitch` or `programChange`: what selects slots from the MIDI input | p. 1268 |
 | `latch` | A key switch's slot stays after the key's release; off: the default slot comes back | p. 1268 |
+
+| Articulation field | What it is | Reference |
+|---|---|---|
+| `name`, `type`, `group` | Its name, unique in the map, a `direction` (the default) or an `attribute`, and the index of its group | pp. 1262, 1279 |
+| `display`, `symbol` | `text` (the default) or `symbol`, and what it shows in place of its name: the text, or the id of a symbol `resources/icons` draws | pp. 1269, 1277 |
+| `category` | What the combinations list sorts it into, or empty for none | p. 1276 |
+| `playbackTechnique` | What it means musically, a name the maps of other instruments share, so that articulations that play the same thing match; empty for none | p. 1277 |
+| `alias` | A playback technique, or an articulation of the map, whose sound mapping applies to this articulation as well | p. 1277 |
+| `fallback` | A playback technique, or an articulation of the map, that plays where no sound slot has this articulation | p. 1278 |
+
+An articulation's `alias` and `fallback` name one by its playback technique, else by its name: the first articulation of
+the map whose `playbackTechnique` is the name, then the one with that name, else the engine refuses the change.
 
 | Slot field | What it is | Reference |
 |---|---|---|
@@ -98,7 +110,9 @@ removed).
 - **Playback** (`src/engine/document/rendersnapshot.cpp`). Each note of a track with a map plays a sound slot
   (`midi::soundSlots`): of each group, its attribute or else the direction in effect at its start; the slot with
   exactly those articulations, else the slot that has those of the more important groups, then the fewest others,
-  then the first: with no match the default slot (pp. 1262, 1278). Where a note's slot differs from the last one its
+  then the first: with no match the default slot (pp. 1262, 1278). A slot that has the articulation an alias names
+  plays the note as well, and one that has the articulation a fallback names plays it where no slot has the
+  articulation itself (pp. 1277-1278). Where a note's slot differs from the last one its
   track sent, across the track's parts in the order the notes play in, earlier by their slots' Attack Compensation
   (and at the track's first note), the off events
   of that slot and the new slot's on events play (#1491): controller and program changes where the note starts, key
@@ -289,10 +303,12 @@ removed).
   separated by `OR` or `|`, with the headings of the categories it leaves without articulations hidden (the state class
   `searched-out`). Add Custom Articulation shows the pane below them (pp. 1276-1278, `#custom-articulation`): the name
   of the new articulation (none: the setup says `articulationMaps.articulationNameRequired`), its display and the text
-  or symbol it shows, its type, and under Advanced its category, which Add Articulation sends with
-  `articulationMap.set`; the articulation goes to the end of the map's articulations, in the first group, since the pane
-  has no group, the pane hides and its fields are empty again. The MIDI modifiers have Attack Compensation, Separation
-  and the pitch and velocity ranges too.
+  or symbol it shows, its type, and under Advanced its category, its playback technique (which the pane also offers the
+  ones the project's articulations have for: an articulation without a technique of its own has its name as one, p.
+  1277), its alias (one of the map's articulations) and its fallback (a playback technique, p. 1278), which Add
+  Articulation sends with `articulationMap.set`; the articulation goes to the end of the map's articulations, in the
+  first group, since the pane has no group, the pane hides and its fields are empty again. The MIDI modifiers have
+  Attack Compensation, Separation and the pitch and velocity ranges too.
 - **Inspector** ([inspector.md](inspector.md), p. 1263): MIDI and instrument tracks' Articulation Map section chooses
   the track's map, or No Map (`track.set articulationMap`), and opens the setup.
 - **Articulations lane** (`ui::ControllerLanes`, pp. 1287-1289): the lane type `articulations` of the key, drum and
@@ -375,10 +391,9 @@ removed).
 
 ## Not yet
 
-The playback technique, alias and fallback of a custom articulation, which its pane's Advanced section lacks (pp.
-1277-1278); a slot's length for the notes played into a track, which aren't known to end yet; importing the
-reference's own files and other applications' maps. MIDI 2.0 input attributes on Windows need the Windows MIDI
-Services backend switched on ([windows-midi-services.md](windows-midi-services.md)).
+The length of the sound slots for the notes played into a track, whose end isn't known yet; importing the reference's
+own files and other applications' maps. MIDI 2.0 input attributes on Windows need the Windows MIDI Services backend
+switched on ([windows-midi-services.md](windows-midi-services.md)).
 
 ## Checks
 
@@ -438,10 +453,12 @@ Services backend switched on ([windows-midi-services.md](windows-midi-services.m
   collapsing its own, and the search hiding the headings of the categories it leaves without articulations. Its last one
   (#3381, pp. 1276-1278) checks Add Custom Articulation: the pane its button shows and hides, what it says when the name
   is empty, and the articulation it adds with the name, the type Attribute, the category and the symbol typed, which the
-  combinations then list under its category. One of them (#3381, pp. 1269, 1276) gives two of three articulations a
-  symbol and checks that the Articulations lane's labels draw it where there is one and keep the name as the tooltip,
-  and that the key editor's Articulations menu of the notes draws the attribute's symbol with its name as the tooltip.
-  The ones after it (#1580):
+  combinations then list under its category. One more (#3381, pp. 1277-1278) gives the pane's Advanced section the
+  playback technique to type or to choose from the ones the project has, the alias to choose among the map's
+  articulations and the fallback to choose among the techniques, and checks the articulation it adds with all three. One
+  of them (#3381, pp. 1269, 1276) gives two of three articulations a symbol and checks that the Articulations lane's
+  labels draw it where there is one and keep the name as the tooltip, and that the key editor's Articulations menu of
+  the notes draws the attribute's symbol with its name as the tooltip. The ones after it (#1580):
   groups collapsed and expanded with the lane's
   buttons, which the other lanes don't have, and their names, an attribute erased in a collapsed row, the sound slots
   lane hidden and shown; directions and attributes' notes selected with the object selection tool and Shift, Delete and
@@ -462,6 +479,8 @@ Services backend switched on ([windows-midi-services.md](windows-midi-services.m
   without a track the option is hidden. `tests/scripting_tests.cpp` checks empty Lua tables as lists and `gnubase.off`.
 - `tests/articulationmaps_tests.cpp`: maps added, copied, changed and removed with their errors and undo, a track's map;
   directions and attributes; playback through the slots' output events and MIDI modifiers, the closest slot and resets;
+  a custom articulation's playback technique, alias and fallback, which resolve by technique or by name, play their
+  slot where the articulation has none of its own, and are refused when they name nothing (#3381, pp. 1277-1278);
   export and import round trip with errors; maps, the tracks' maps and articulations saved and loaded; remote triggers
   in recordings, key switches with and without latch and program changes; renamed and removed articulations in the
   parts, shared copies on other tracks and other track versions; a key switch at the project's start before a lower

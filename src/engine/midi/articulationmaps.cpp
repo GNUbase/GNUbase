@@ -84,8 +84,38 @@ namespace gnubase::engine::midi
 			return found != map.articulations.end() ? &*found : nullptr;
 		}
 
+		// The articulation a playback technique names: the one that has the technique, else the one with the name, or
+		// none (#3381, pp. 1277-1278). A map that has neither plays nothing for it.
+		const Articulation* techniqueTarget(const ArticulationMap& map, const std::string& technique)
+		{
+			if (technique.empty())
+				return nullptr;
+			for (const Articulation& articulation : map.articulations)
+				if (articulation.playbackTechnique == technique)
+					return &articulation;
+			for (const Articulation& articulation : map.articulations)
+				if (articulation.name == technique)
+					return &articulation;
+			return nullptr;
+		}
+
+		// What a note's articulation of a group plays with (#3381, pp. 1277-1278): the articulation itself, the one
+		// its alias names, whose sound mapping applies to it as well, and the one its fallback names, which plays
+		// where no sound slot has the articulation.
+		struct Played
+		{
+			const Articulation* articulation = nullptr;
+			const Articulation* alias = nullptr;
+			const Articulation* fallback = nullptr;
+
+			bool matches(const Articulation* other) const noexcept
+			{
+				return other != nullptr && (other == articulation || other == alias || other == fallback);
+			}
+		};
+
 		// Of each group, the articulation in effect, or none.
-		using Active = std::vector<const Articulation*>;
+		using Active = std::vector<Played>;
 
 		// Whether a slot is better for what is active than another: it has the active articulations of more
 		// important groups, then fewer that aren't active.
@@ -99,7 +129,7 @@ namespace gnubase::engine::midi
 				if (articulation == nullptr)
 					continue;
 				const auto group = static_cast<size_t>(articulation->group);
-				if (group < active.size() && active[group] == articulation)
+				if (group < active.size() && active[group].matches(articulation))
 					matches[group] = true;
 				else
 					++extra;
@@ -203,6 +233,14 @@ namespace gnubase::engine::midi
 					name + ".group must be one of the map's groups");
 				check(findArticulation(map, articulation.name) == &articulation,
 					"the map has the articulation " + articulation.name + " twice");
+				// An alias and a fallback name an articulation of the map, by its playback technique or by its name
+				// (#3381, pp. 1277-1278).
+				if (!articulation.alias.empty())
+					check(techniqueTarget(map, articulation.alias) != nullptr,
+						name + ".alias must name a playback technique or an articulation of the map");
+				if (!articulation.fallback.empty())
+					check(techniqueTarget(map, articulation.fallback) != nullptr,
+						name + ".fallback must name a playback technique or an articulation of the map");
 			}
 			for (size_t i = 0; i < map.slots.size(); ++i)
 			{
@@ -670,6 +708,26 @@ namespace gnubase::engine::midi
 		// for it: its attribute, else the direction in effect where it starts. Muted ones are none (#1684, p. 1289).
 		template <typename Each> void forEachNote(const ArticulationMap& map, const MidiPart& part, Each each)
 		{
+			// The articulations the sound slots play: one that no slot has plays its fallback (#3381).
+			std::set<std::string> inSlots;
+			for (const SoundSlot& slot : map.slots)
+				inSlots.insert(slot.articulations.begin(), slot.articulations.end());
+			// What an articulation in effect plays with: its alias's sound mapping as well, and its fallback where no
+			// slot has the articulation (pp. 1277-1278).
+			const auto played = [&map, &inSlots](const Articulation* articulation)
+			{
+				Played what;
+				what.articulation = articulation;
+				if (articulation == nullptr)
+					return what;
+				if (const Articulation* alias = techniqueTarget(map, articulation->alias); alias != articulation)
+					what.alias = alias;
+				if (inSlots.count(articulation->name) == 0)
+					if (const Articulation* fallback = techniqueTarget(map, articulation->fallback);
+						fallback != articulation)
+						what.fallback = fallback;
+				return what;
+			};
 			std::vector<const Controller*> directions;
 			for (const auto& [id, controller] : part.controllers)
 				if (controller.type == ControllerType::Articulation && !controller.muted)
@@ -693,7 +751,7 @@ namespace gnubase::engine::midi
 					if (articulation == nullptr || articulation->type != ArticulationType::Direction)
 						continue; // not the map's: it doesn't play (p. 1291)
 					directed.at(static_cast<size_t>(articulation->group)) =
-						(*next)->value != 0 ? nullptr : articulation;
+						(*next)->value != 0 ? Played() : played(articulation);
 				}
 				Active active = directed;
 				for (const std::string& name : note->articulations)
@@ -701,7 +759,7 @@ namespace gnubase::engine::midi
 						articulation->type == ArticulationType::Attribute &&
 						std::find(note->mutedArticulations.begin(), note->mutedArticulations.end(), name) ==
 							note->mutedArticulations.end())
-						active.at(static_cast<size_t>(articulation->group)) = articulation;
+						active.at(static_cast<size_t>(articulation->group)) = played(articulation);
 				each(*note, active);
 			}
 		}
@@ -731,7 +789,7 @@ namespace gnubase::engine::midi
 							{
 								const Articulation* articulation = findArticulation(map, name);
 								return articulation != nullptr &&
-									active.at(static_cast<size_t>(articulation->group)) == articulation;
+									active.at(static_cast<size_t>(articulation->group)).matches(articulation);
 							}))
 						slots[note.id].push_back(i);
 			});
@@ -1011,6 +1069,11 @@ namespace gnubase::engine::midi
 							articulationSymbols().end(),
 						name + "symbol isn't one of the symbols an articulation can show");
 				articulation.category = items[i].value("category", std::string());
+				// What it means musically, whose sound mapping applies to it as well and what plays it where no slot
+				// has it (#3381, pp. 1277-1278).
+				articulation.playbackTechnique = items[i].value("playbackTechnique", std::string());
+				articulation.alias = items[i].value("alias", std::string());
+				articulation.fallback = items[i].value("fallback", std::string());
 				map.articulations.push_back(std::move(articulation));
 			}
 		}
@@ -1062,7 +1125,8 @@ namespace gnubase::engine::midi
 		const Json articulationSchema =
 			object({{"name", stringSchema}, {"type", {{"type", "string"}, {"enum", {"direction", "attribute"}}}},
 					   {"group", idSchema}, {"display", {{"type", "string"}, {"enum", {"text", "symbol"}}}},
-					   {"symbol", stringSchema}, {"category", stringSchema}},
+					   {"symbol", stringSchema}, {"category", stringSchema}, {"playbackTechnique", stringSchema},
+					   {"alias", stringSchema}, {"fallback", stringSchema}},
 				{"name"});
 		const Json outputSchema =
 			object({{"status", {{"type", "string"}, {"enum", {"note", "controller", "program", "attribute"}}}},
@@ -1092,7 +1156,11 @@ namespace gnubase::engine::midi
 			"articulations), its group's index, display (text, the default, or symbol, which says that symbol names "
 			"one of the symbols resources/icons draws, staccato and the like, p. 1277), symbol (what it shows in "
 			"place of its name, empty for its name, text or a symbol's id by display, pp. 1269, 1277), and "
-			"the category it is sorted into, empty for none (p. 1276); slots, the sound slots, the first the default: "
+			"the category it is sorted into, empty for none (p. 1276), playbackTechnique (what it means musically, a "
+			"name another map may share, p. 1277), alias (a playback technique or articulation of the map whose "
+			"sound mapping applies to it as well) and fallback (the technique that plays it where no sound slot has "
+			"the articulation, neither for none; an alias and a fallback name an articulation of the map by its "
+			"playback technique or by its name, pp. 1277-1278); slots, the sound slots, the first the default: "
 			"{name, color (#rrggbb or empty), "
 			"articulations (by name, at most one of each group), trigger (the remote trigger, a key or a program "
 			"0-127, or null), outputs (the output mapping: {status note, controller, program or attribute, data1 the "
@@ -1236,6 +1304,14 @@ namespace gnubase::engine
 				json["symbol"] = articulation.symbol;
 			if (!articulation.category.empty())
 				json["category"] = articulation.category;
+			// What it means musically, whose sound mapping applies to it as well and what plays it where no slot has
+			// it (#3381, pp. 1277-1278).
+			if (!articulation.playbackTechnique.empty())
+				json["playbackTechnique"] = articulation.playbackTechnique;
+			if (!articulation.alias.empty())
+				json["alias"] = articulation.alias;
+			if (!articulation.fallback.empty())
+				json["fallback"] = articulation.fallback;
 			articulations.push_back(std::move(json));
 		}
 		Json slots = Json::array();

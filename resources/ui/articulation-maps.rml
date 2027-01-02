@@ -1672,8 +1672,78 @@
 			pane:SetClass("hidden", not showing)
 			if showing then
 				dialog.showCustomShown(document)
+				dialog.showCustomChoices(document)
 				document:GetElementById("custom-articulation-name"):Focus()
 			end
+		end
+
+		-- The playback techniques the project's articulations have (p. 1277), which their names stand for where they
+		-- have none: a preset articulation's technique is its name, and a technique names what an articulation means,
+		-- whichever map it is in.
+		local function techniques()
+			local names, seen = {}, {}
+			for _, map in ipairs(maps) do
+				for _, articulation in ipairs(map.articulations) do
+					local technique = articulation.playbackTechnique
+					if technique == nil or technique == "" then
+						technique = articulation.name
+					end
+					if technique ~= "" and not seen[technique] then
+						seen[technique] = true
+						names[#names + 1] = technique
+					end
+				end
+			end
+			table.sort(names)
+			return names
+		end
+
+		-- A drop-down list of names, whose first item is the text for none of them, and what a change of it calls
+		-- (onchange), if anything.
+		local function choices(id, names, none, onchange)
+			local items = {'<option value="">' .. escape(none) .. "</option>"}
+			for _, name in ipairs(names) do
+				items[#items + 1] = '<option value="' .. escape(name) .. '">' .. escape(name) .. "</option>"
+			end
+			return '<select id="' .. id .. '"' .. (onchange ~= nil and (' onchange="' .. onchange .. '"') or "") .. ">" ..
+				table.concat(items) .. "</select>"
+		end
+
+		-- What the pane's Advanced section chooses from (pp. 1277-1278): a playback technique of the project's to
+		-- take as the new articulation's instead of typing one, the articulations of the map whose sound mapping
+		-- applies to it as well (its alias), and the techniques it falls back on.
+		function dialog.showCustomChoices(document)
+			local names = {}
+			local map = current()
+			if map ~= nil then
+				for _, articulation in ipairs(map.articulations) do
+					names[#names + 1] = articulation.name
+				end
+			end
+			document:GetElementById("custom-articulation-techniques").inner_rml = choices(
+				"custom-articulation-technique-choose", techniques(),
+				gnubase.ui.translate{id="articulationMaps.chooseTechnique"}, "ArticulationMaps.chooseTechnique(document)")
+			document:GetElementById("custom-articulation-alias").inner_rml = choices("custom-articulation-alias-choose",
+				names, gnubase.ui.translate{id="articulationMaps.noAlias"})
+			document:GetElementById("custom-articulation-fallback").inner_rml = choices(
+				"custom-articulation-fallback-choose", techniques(),
+				gnubase.ui.translate{id="articulationMaps.noFallback"})
+		end
+
+		-- A technique chosen from the project's: the new articulation has it, and may still be typed over.
+		function dialog.chooseTechnique(document)
+			local list = document:GetElementById("custom-articulation-technique-choose")
+			document:GetElementById("custom-articulation-technique"):SetAttribute("value",
+				tostring(list:GetAttribute("value") or ""))
+		end
+
+		-- What the user chose in one of the pane's drop-down lists, empty for none of them.
+		local function chosenName(document, id)
+			local element = document:GetElementById(id)
+			if element == nil then
+				return ""
+			end
+			return tostring(element:GetAttribute("value") or "")
 		end
 
 		-- What the new articulation shows in place of its name (p. 1277): text to type, or a symbol to choose among
@@ -1718,12 +1788,28 @@
 			if shows ~= "" then
 				articulation.symbol = shows
 			end
+			-- What it means musically, whose sound mapping applies to it as well and what plays it where no slot has
+			-- it (pp. 1277-1278).
+			local technique =
+				tostring(document:GetElementById("custom-articulation-technique"):GetAttribute("value") or "")
+			if technique ~= "" then
+				articulation.playbackTechnique = technique
+			end
+			local alias = chosenName(document, "custom-articulation-alias-choose")
+			if alias ~= "" then
+				articulation.alias = alias
+			end
+			local fallback = chosenName(document, "custom-articulation-fallback-choose")
+			if fallback ~= "" then
+				articulation.fallback = fallback
+			end
 			local articulations = map.articulations
 			articulations[#articulations + 1] = articulation
 			if set(document, {articulations = articulations}) then
 				picked.articulation = #articulations
 				document:GetElementById("custom-articulation-name"):SetAttribute("value", "")
 				document:GetElementById("custom-articulation-category"):SetAttribute("value", "")
+				document:GetElementById("custom-articulation-technique"):SetAttribute("value", "")
 				document:GetElementById("custom-articulation"):SetClass("hidden", true)
 				-- The list, the combinations and the slots of the map show the new articulation.
 				dialog.show(document)
@@ -2115,6 +2201,19 @@
 					<div class="map-row">
 						<span class="label" data-i18n="articulationMaps.category">Category</span>
 						<input type="text" class="text name" id="custom-articulation-category"/>
+					</div>
+					<div class="map-row">
+						<span class="label" data-i18n="articulationMaps.playbackTechnique">Playback Technique</span>
+						<input type="text" class="text name" id="custom-articulation-technique"/>
+						<span id="custom-articulation-techniques"/>
+					</div>
+					<div class="map-row">
+						<span class="label" data-i18n="articulationMaps.alias">Alias for</span>
+						<span id="custom-articulation-alias"/>
+					</div>
+					<div class="map-row">
+						<span class="label" data-i18n="articulationMaps.fallback">Fallback</span>
+						<span id="custom-articulation-fallback"/>
 					</div>
 					<div class="map-row">
 						<button id="custom-articulation-add"
