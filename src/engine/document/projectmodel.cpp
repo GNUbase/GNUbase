@@ -10656,6 +10656,7 @@ namespace gnubase::engine
 		registerAutomationValueCommands(engine);
 		registerQuickControlCommands(engine);
 		registerSlotCommands(engine);
+		registerHostMenuCommands(engine);
 		midi::registerQuantizeCommands(*this, engine);
 		registerAudioQuantizeCommands(*this, engine);
 		midi::registerFunctionCommands(*this, engine);

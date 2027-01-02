@@ -450,6 +450,7 @@ namespace gnubase::engine
 		std::vector<std::shared_ptr<detail::Mailbox>> m_clients;
 		std::function<void(const std::string& command)> m_commandRanHook; // for tests; empty for none
 		std::deque<Json> m_commandLog; // the newest commands that aren't queries; only the command thread uses it
+		uint64_t m_hostMenuRevision = ~uint64_t{0}; // the project revision of the plugin menus' snapshot
 		RequestId m_nextRequest = 1;
 		bool m_stopping = false;
 		std::condition_variable m_wake;

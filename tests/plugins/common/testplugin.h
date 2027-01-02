@@ -71,6 +71,15 @@ namespace gnubase::testplugins
 		virtual bool push(const Event& event) = 0;
 	};
 
+	// One entry of the host's menu for a parameter, as the test format's host menu test plugin sees it.
+	struct HostMenuItem
+	{
+		uint8_t kind = 0; // 0 entry, 1 separator, 2 begin submenu, 3 end submenu
+		uint32_t action = 0;
+		bool enabled = true;
+		bool checked = false;
+	};
+
 	// What a plugin may ask of its host, from any thread.
 	class Host
 	{
@@ -100,6 +109,16 @@ namespace gnubase::testplugins
 		}
 		// Runs an entry of the host's menu, for the test format's menu plugin. False if the host says no or nothing.
 		virtual bool performHostMenuAction(uint32_t /*action*/) { return false; }
+		// The host's menu for a parameter: fills up to count entries and returns how many there are, and its entries,
+		// popup and popup with plugin entries, for the host menu test plugin.
+		virtual uint32_t hostMenuPopulate(uint32_t /*parameter*/, HostMenuItem* /*items*/, uint32_t /*count*/)
+		{
+			return 0;
+		}
+		virtual bool hostMenuCanPopup() { return false; }
+		virtual bool hostMenuPopup(uint32_t /*parameter*/, int32_t /*x*/, int32_t /*y*/) { return false; }
+		virtual uint32_t hostMenuPopUpWith(uint32_t /*parameter*/, int32_t /*x*/, int32_t /*y*/) { return 0; }
+		virtual bool hostMenuPerform(uint32_t /*parameter*/, uint32_t /*action*/) { return false; }
 		// Fills the engine's answer ring with answers to a block of long ago, for the test format's flood plugin, until
 		// the engine closes the connection.
 		virtual void floodAnswers() {}
@@ -195,6 +214,8 @@ namespace gnubase::testplugins
 		virtual bool loadPreset(std::string_view /*key*/) { return false; }
 		// Main thread: called when the host answered requestCallback. The test format's wrappers call it.
 		virtual void onMainThread() {}
+		// Main thread: the host's menu popup closed, with one of the plugin's own entries chosen or not.
+		virtual void hostMenuClosed(uint32_t /*popup*/, bool /*chosen*/, uint32_t /*action*/) {}
 		// Main thread: the host shows the editor (CLAP only).
 		virtual void editorShown() {}
 		// Main thread: binds the ARA test plugin to an ARA document controller; returns its

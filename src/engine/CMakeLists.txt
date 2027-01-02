@@ -376,6 +376,7 @@ add_library(gnubase-engine STATIC
 	document/harmonyvoices.cpp document/harmonyvoices.h
 	document/history.cpp document/history.h
 	document/hitpoints.cpp document/hitpoints.h
+	document/hostmenucommands.cpp
 	document/joystick.cpp document/joystick.h
 	document/lanes.cpp document/lanes.h
 	document/latencycommands.cpp document/latencycommands.h
@@ -503,6 +504,7 @@ add_library(gnubase-engine STATIC
 	peaks/peaks.cpp peaks/peaks.h
 	plugins/effectevents.cpp plugins/effectevents.h
 	plugins/hostmanager.cpp plugins/hostmanager.h
+	plugins/hostmenu.cpp plugins/hostmenu.h
 	plugins/pluginbinary.cpp plugins/pluginbinary.h
 	plugins/pluginmanager.cpp plugins/pluginmanager.h
 	plugins/pluginscanner.cpp plugins/pluginscanner.h

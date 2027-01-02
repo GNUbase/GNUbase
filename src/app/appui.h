@@ -484,9 +484,23 @@ namespace gnubase::app
 			std::optional<ui::Rect> frame;  // the frame window's outer rectangle
 			std::optional<ui::Rect> normal; // its bounds without the menu that grew its window, while that is open
 			float bottom = 0.0F;            // how far the menu that grew it reaches, in the window's dp
-			ui::WindowId window = 0;        // its window, while open and shown
+			int width = 0;                  // the editor's size, in the editor's pixels
+			int height = 0;
+			ui::WindowId window = 0; // its window, while open and shown
 		};
 		void updatePluginEditorHeader(uint64_t slot);
+		// The plugin host menu (plugin.hostMenu, docs/plugin-api.md, #2741): GNUbase's entries for a parameter and the
+		// plugin's own below, in a window of its own at the click, which goes with the popup.
+		struct HostMenuState
+		{
+			ui::WindowId window = 0;
+			uint64_t slot = 0;
+			uint32_t popup = 0;
+			Rml::ObserverPtr<Rml::Element> menu;
+			std::unique_ptr<Rml::EventListener> listener;
+		};
+		void showPluginHostMenu(const engine::Json& data);
+		void closePluginHostMenu(bool informEngine);
 		// On native Wayland, tells the engine which window the plugins' editors stay in front of: the one the user was
 		// in last (plugin.setEditorOwner).
 		void updateEditorOwner();
@@ -1024,6 +1038,10 @@ namespace gnubase::app
 		ui::Subscription m_pluginEditorPressed;       // plugin.editorPressed
 		ui::Subscription m_extensionEditorPressed;    // extension.editorPressed
 		ui::Subscription m_pluginEditorKey;           // plugin.editorKey
+		ui::Subscription m_pluginEditorResized;       // plugin.editorResized
+		ui::Subscription m_pluginHostMenuOpened;      // plugin.hostMenu
+		ui::Subscription m_pluginHostMenuClosed;      // plugin.hostMenuClosed
+		ui::Subscription m_remoteControlEditorOpen;   // remoteControlEditor.open
 		ui::Subscription m_editInstrumentJobFinished; // job.finished of the edits editInstrument started
 		ui::Subscription m_audioChangedEvent;         // audio.changed
 		ui::Subscription m_externalEffectMeasuring;   // externalEffect.measuring
@@ -1274,6 +1292,7 @@ namespace gnubase::app
 		std::pair<ui::WindowId, std::string> m_editorOwner;           // the window and its handle that the engine has
 		std::set<uint64_t> m_openPluginEditors;                       // slots whose plugin's own editor is open
 		std::map<uint64_t, PluginEditorHeader> m_pluginEditorHeaders; // per slot, while its editor is open
+		std::unique_ptr<HostMenuState> m_pluginHostMenu;              // the open plugin host menu popup, if any
 		// The plugin.openEditor jobs openEditor started, by job, with its parameters.
 		std::map<uint64_t, std::pair<uint64_t, uint64_t>> m_editorJobs;
 		// What fills the project window again when live reload loads its document again: the app lets go of what

@@ -253,12 +253,24 @@ namespace gnubase::engine::plugins
 		std::atomic<plugin::ProcessMode> mode{plugin::ProcessMode::Realtime}; // for the plugins made from now on
 		std::mutex editorEventsMutex; // guards editorEvents, which plugin threads add to and the command thread takes
 		std::vector<EditorEvent> editorEvents;
+		mutable std::mutex hostMenuMutex; // guards the menu snapshot and the action that plugin threads post
+		std::shared_ptr<const hostmenu::Snapshot> hostMenuData;
+		std::function<void(uint64_t slot, uint32_t parameter, uint32_t action)> hostMenuAction;
+		std::mutex
+			hostMenuEventsMutex; // guards hostMenuEvents, which plugin threads add to and the command thread takes
+		std::vector<HostMenuEvent> hostMenuEvents;
 
 		// [any thread] Adds an editor change to be announced by the next command's events.
 		void recordEditorEvent(EditorEvent event)
 		{
 			const std::scoped_lock lock(editorEventsMutex);
 			editorEvents.push_back(event);
+		}
+		// [any thread] Adds a menu event to be announced by the next command's events.
+		void recordHostMenuEvent(HostMenuEvent event)
+		{
+			const std::scoped_lock lock(hostMenuEventsMutex);
+			hostMenuEvents.push_back(std::move(event));
 		}
 
 		// What retire leaves to the retirer thread, by generation, oldest first.
@@ -319,6 +331,11 @@ namespace gnubase::engine::plugins
 		std::optional<EditorResult> editor; // the open editor, while the slot's current plugin hosts it
 		uint64_t editorEpoch = 0;           // the plugin's host instance epoch when the editor opened
 		bool guiOpen = false;               // the plugin's Gui editor was created and not destroyed yet
+		uint32_t nextMenuPopup = 1;         // the last id of a menu popup that the plugin asked for
+		uint32_t menuPopup = 0;             // its open popup, 0 if none
+		uint64_t menuEpoch = 0;             // the plugin's host instance epoch when the popup opened
+		bool menuHadEditor = false;         // the editor was open when the popup opened
+		std::vector<uint32_t> menuActions;  // the enabled entries of the plugin's own in the popup
 		std::optional<LiveState> live;      // what the plugin saved last for saveStates
 
 		// Command thread.
@@ -532,7 +549,9 @@ namespace gnubase::engine::plugins
 											public plugin::HostNoteNames,
 											public plugin::HostState,
 											public plugin::HostGui,
-											public plugin::HostPlayback
+											public plugin::HostPlayback,
+											public plugin::HostContextMenu,
+											public plugin::HostMenuPopup
 	{
 	public:
 		EngineHost(std::shared_ptr<Shared> shared, std::shared_ptr<std::atomic<bool>> restart,
@@ -554,7 +573,93 @@ namespace gnubase::engine::plugins
 		void* extension(std::string_view id) override
 		{
 			return plugin::provide<plugin::HostParams, plugin::HostNoteNames, plugin::HostState, plugin::HostGui,
-				plugin::HostPlayback>(this, id);
+				plugin::HostPlayback, plugin::HostContextMenu, plugin::HostMenuPopup>(this, id);
+		}
+
+		// HostContextMenu and HostMenuPopup: GNUbase's entries for a parameter (or the whole plugin) and the popup
+		// at the click. The plugin asks on its main thread (the job thread of a host process); the menu is built from
+		// the snapshot the command thread left, and the UI follows the menu events that the engine announces.
+		bool populateHostContextMenu(uint32_t param, std::vector<plugin::MenuItem>& items) override
+		{
+			std::vector<hostmenu::Item> menu;
+			bool hasParameter = false;
+			if (!hostMenuItems(param, menu, hasParameter))
+				return false;
+			items = hostmenu::menuItems(menu);
+			return true;
+		}
+		bool performHostContextMenuAction(uint32_t param, uint32_t action) override
+		{
+			const std::shared_ptr<Instance> instance = m_instance.lock();
+			if (!instance)
+				return false;
+			const bool editor = action == hostmenu::g_remoteControlEditor;
+			const bool parameter = action == hostmenu::g_readAutomation || action == hostmenu::g_writeAutomation ||
+				action == hostmenu::g_addQuickControl || hostmenu::isQuickControlSlotAction(action);
+			if (!editor && !parameter)
+				return false;
+			if (parameter && param == plugin::g_noParam)
+				return false;
+			std::shared_ptr<const hostmenu::Snapshot> data;
+			{
+				const std::scoped_lock lock(m_shared->hostMenuMutex);
+				data = m_shared->hostMenuData;
+			}
+			if (!data)
+				return false;
+			const auto slot = data->slots.find(instance->slot);
+			if (slot == data->slots.end())
+				return false;
+			if (parameter)
+			{
+				std::string name;
+				if (!hostMenuParameterName(*instance, param, name))
+					return false;
+			}
+			if (!editor && action != hostmenu::g_addQuickControl && !hostmenu::isQuickControlSlotAction(action) &&
+				slot->second.track == 0 && slot->second.bus == 0)
+				return false;
+			if ((action == hostmenu::g_addQuickControl || hostmenu::isQuickControlSlotAction(action)) &&
+				slot->second.track == 0)
+				return false;
+			std::function<void(uint64_t, uint32_t, uint32_t)> perform;
+			{
+				const std::scoped_lock lock(m_shared->hostMenuMutex);
+				perform = m_shared->hostMenuAction;
+			}
+			if (!perform)
+				return false;
+			perform(instance->slot, param, action);
+			return true;
+		}
+		bool hostContextMenuCanPopup() const override { return true; }
+		bool hostContextMenuPopup(uint32_t param, int32_t x, int32_t y) override
+		{
+			const std::shared_ptr<Instance> instance = m_instance.lock();
+			if (!instance)
+				return false;
+			std::vector<hostmenu::Item> menu;
+			bool hasParameter = false;
+			if (!hostMenuItems(param, menu, hasParameter))
+				return false;
+			return openHostMenu(*instance, param, hasParameter, menu, {}, x, y, false) != 0;
+		}
+		uint32_t popUpHostMenu(
+			uint32_t param, const std::vector<plugin::MenuItem>& items, int32_t x, int32_t y) override
+		{
+			const std::shared_ptr<Instance> instance = m_instance.lock();
+			if (!instance)
+				return 0;
+			std::vector<hostmenu::Item> menu;
+			bool hasParameter = false;
+			if (!hostMenuItems(param, menu, hasParameter))
+				return 0;
+			hostmenu::appendPluginItems(items, menu);
+			std::vector<uint32_t> actions;
+			for (const plugin::MenuItem& item : items)
+				if (item.kind == plugin::MenuItem::Kind::Entry && item.enabled)
+					actions.push_back(item.action);
+			return openHostMenu(*instance, param, hasParameter, menu, std::move(actions), x, y, true);
 		}
 
 		void markStateDirty() override
@@ -752,6 +857,66 @@ namespace gnubase::engine::plugins
 		}
 
 	private:
+		bool hostMenuItems(uint32_t param, std::vector<hostmenu::Item>& items, bool& hasParameter) const
+		{
+			const std::shared_ptr<Instance> instance = m_instance.lock();
+			if (!instance)
+				return false;
+			std::shared_ptr<const hostmenu::Snapshot> data;
+			{
+				const std::scoped_lock lock(m_shared->hostMenuMutex);
+				data = m_shared->hostMenuData;
+			}
+			if (!data)
+				return false;
+			hasParameter = param != plugin::g_noParam;
+			std::string name;
+			if (hasParameter && !hostMenuParameterName(*instance, param, name))
+				return false;
+			return hostmenu::hostItems(*data, instance->slot, param, name, hasParameter, items);
+		}
+		static bool hostMenuParameterName(Instance& instance, uint32_t param, std::string& name)
+		{
+			const std::shared_ptr<PluginSlot> processor = instance.currentProcessor();
+			if (!processor || processor->failed())
+				return false;
+			for (const PluginParameter& each : processor->parameters())
+				if (each.info.id == param)
+				{
+					name = each.info.name;
+					return true;
+				}
+			return false;
+		}
+		uint32_t openHostMenu(Instance& instance, uint32_t param, bool hasParameter,
+			const std::vector<hostmenu::Item>& items, std::vector<uint32_t> actions, int32_t x, int32_t y,
+			bool pluginPopup)
+		{
+			const std::shared_ptr<PluginSlot> processor = instance.currentProcessor();
+			uint32_t popup = 0;
+			uint32_t previous = 0;
+			{
+				const std::scoped_lock lock(instance.mutex);
+				previous = instance.menuPopup;
+				if (++instance.nextMenuPopup == 0)
+					++instance.nextMenuPopup;
+				popup = instance.nextMenuPopup;
+				instance.menuPopup = popup;
+				instance.menuEpoch = processor ? processor->epoch() : 0;
+				instance.menuHadEditor = instance.editor && instance.guiOpen;
+				instance.menuActions = actions;
+			}
+			if (previous != 0)
+				m_shared->recordHostMenuEvent(
+					HostMenuEvent{false, instance.slot, previous, {{"slot", instance.slot}, {"popup", previous}}, {}});
+			Json data = {{"slot", instance.slot}, {"popup", popup},
+				{"parameter", hasParameter ? Json(param) : Json(nullptr)}, {"x", x}, {"y", y},
+				{"items", hostmenu::itemsJson(items)}};
+			m_shared->recordHostMenuEvent(
+				HostMenuEvent{true, instance.slot, popup, std::move(data), std::move(actions), pluginPopup});
+			m_shared->changed();
+			return popup;
+		}
 		bool setEditorShown(bool shown)
 		{
 			if (rt::isRealtimeContext() || m_shared->closing)
@@ -866,6 +1031,19 @@ namespace gnubase::engine::plugins
 
 	void SlotInstances::update(const std::vector<Wanted>& slots, double sampleRate, uint32_t maxFrames)
 	{
+		const auto closeMenu = [this](const std::shared_ptr<Instance>& instance)
+		{
+			uint32_t popup = 0;
+			{
+				const std::scoped_lock lock(instance->mutex);
+				popup = instance->menuPopup;
+				instance->menuPopup = 0;
+				instance->menuActions.clear();
+			}
+			if (popup != 0)
+				m_shared->recordHostMenuEvent(
+					HostMenuEvent{false, instance->slot, popup, {{"slot", instance->slot}, {"popup", popup}}, {}});
+		};
 		m_sampleRate = sampleRate;
 		m_maxFrames = maxFrames;
 		std::set<uint64_t> wanted;
@@ -888,6 +1066,7 @@ namespace gnubase::engine::plugins
 				// hardware connected in another way: a new instance.
 				if (instance->clearEditor())
 					recordClosed(m_closedEditors, slot.id);
+				closeMenu(instance);
 				instance->action = Action::Destroy;
 				m_leaving.push_back(instance);
 				instance.reset();
@@ -962,6 +1141,7 @@ namespace gnubase::engine::plugins
 			}
 			if (instance->second->clearEditor())
 				recordClosed(m_closedEditors, instance->first);
+			closeMenu(instance->second);
 			instance->second->action = Action::Destroy;
 			instance->second->inGraph = false;
 			m_leaving.push_back(instance->second);
@@ -1876,6 +2056,80 @@ namespace gnubase::engine::plugins
 			events.insert(events.end(), added.begin(), added.end());
 		}
 		return events;
+	}
+
+	void SlotInstances::setHostMenuData(std::shared_ptr<const hostmenu::Snapshot> snapshot)
+	{
+		const std::scoped_lock lock(m_shared->hostMenuMutex);
+		m_shared->hostMenuData = std::move(snapshot);
+	}
+
+	void SlotInstances::setHostMenuAction(
+		std::function<void(uint64_t slot, uint32_t parameter, uint32_t action)> action)
+	{
+		const std::scoped_lock lock(m_shared->hostMenuMutex);
+		m_shared->hostMenuAction = std::move(action);
+	}
+
+	std::vector<SlotInstances::HostMenuEvent> SlotInstances::takeHostMenuEvents()
+	{
+		std::vector<HostMenuEvent> events;
+		for (const auto& [slot, instance] : m_instances)
+		{
+			uint32_t popup = 0;
+			uint64_t epoch = 0;
+			bool hadEditor = false;
+			{
+				const std::scoped_lock lock(instance->mutex);
+				popup = instance->menuPopup;
+				epoch = instance->menuEpoch;
+				hadEditor = instance->menuHadEditor;
+			}
+			if (popup == 0)
+				continue;
+			const std::shared_ptr<PluginSlot> processor = instance->currentProcessor();
+			bool editorOpen = false;
+			{
+				const std::scoped_lock lock(instance->mutex);
+				editorOpen = instance->editor && instance->guiOpen;
+			}
+			if (processor && !processor->failed() && processor->epoch() == epoch && (!hadEditor || editorOpen))
+				continue;
+			{
+				const std::scoped_lock lock(instance->mutex);
+				if (instance->menuPopup != popup)
+					continue;
+				instance->menuPopup = 0;
+				instance->menuActions.clear();
+			}
+			events.push_back(HostMenuEvent{false, slot, popup, {{"slot", slot}, {"popup", popup}}, {}});
+		}
+		{
+			const std::scoped_lock lock(m_shared->hostMenuEventsMutex);
+			std::vector<HostMenuEvent> added = std::exchange(m_shared->hostMenuEvents, {});
+			events.insert(events.end(), added.begin(), added.end());
+		}
+		return events;
+	}
+
+	void SlotInstances::hostMenuClosed(uint64_t slot, uint32_t popup, bool chosen, uint32_t action)
+	{
+		const auto found = m_instances.find(slot);
+		if (found == m_instances.end())
+			return;
+		const std::shared_ptr<Instance>& instance = found->second;
+		std::shared_ptr<PluginSlot> processor;
+		{
+			const std::scoped_lock lock(instance->mutex);
+			if (instance->menuPopup != popup)
+				return;
+			instance->menuPopup = 0;
+			instance->menuActions.clear();
+			processor = instance->processor;
+		}
+		if (processor && !processor->failed())
+			if (auto* menu = plugin::extension<plugin::MenuPopup>(processor->plugin()))
+				menu->hostMenuClosed(popup, chosen, action);
 	}
 
 	bool SlotInstances::anyFound() const
