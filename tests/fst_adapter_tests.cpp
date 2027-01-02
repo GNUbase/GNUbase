@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -1156,6 +1157,10 @@ TEST_CASE("an FST editor opens embedded in an X11 frame window", "[integration]"
 	// The size it has once it is open, and the one it asks for. It can't be resized by the user.
 	CHECK(shows(320, 200));
 	CHECK(fake.ask(audioMasterSizeWindow, 640, 480) == 1);
+	// The frame has sent the new size on its own connection, and the server may still answer this one first.
+	const auto deadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
+	while (!shows(640, 480) && std::chrono::steady_clock::now() < deadline)
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	CHECK(shows(640, 480));
 	REQUIRE(ask(Message::GuiDestroy, {}));
 	CHECK(fake.window == nullptr);
