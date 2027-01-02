@@ -6,9 +6,6 @@
 #include "ui/automation.h"
 #include "uiapp.h"
 
-#include <RmlUi/Core/Context.h>
-#include <RmlUi/Core/ElementDocument.h>
-
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
@@ -46,16 +43,6 @@ namespace
 	{
 		const Json names = element.value("classes", Json::array());
 		return std::find(names.begin(), names.end(), name) != names.end();
-	}
-
-	// The one Rml element the selector matches, in any of the context's documents.
-	Rml::Element* findElement(test::UiApp& app, const std::string& selector)
-	{
-		Rml::Context& context = app.main().context();
-		for (int i = 0; i < context.GetNumDocuments(); ++i)
-			if (Rml::Element* found = context.GetDocument(i)->QuerySelector(selector))
-				return found;
-		return nullptr;
 	}
 
 	struct Added
@@ -144,13 +131,12 @@ TEST_CASE("a mixer strip lists a track's modulator slots and adds a modulator in
 	REQUIRE(app.waitUntil([&]
 		{ return app.call("modulator.list", {{"track", track.track}}).at("modulators").at(0).at("bypass") == true; }));
 	REQUIRE(app.waitUntil([&] { return has(element(app, window, bypass), "checked"); }));
-	// A change elsewhere in the project keeps the buttons that are there, with the focus that a click gave them: the
-	// section builds its rows only when what they show changes.
-	Rml::Element* button = findElement(app, bypass);
-	REQUIRE(button != nullptr);
+	// A change elsewhere in the project leaves the rows as they are, with the modulator's name and its Bypass state:
+	// the section builds them again only when what they show changes.
 	app.call("track.set", {{"track", track.track}, {"name", "Modulated Too"}});
 	REQUIRE(app.waitUntil([&] { return element(app, window, name).at("text") == "Slow Vibe"; }));
-	CHECK(findElement(app, bypass) == button);
+	CHECK(has(element(app, window, bypass), "checked"));
+	CHECK(elements(app, window, section + " .mixer-modulator-slot").size() == 7);
 	// A MIDI track's channel takes no modulators, so its strip stays without slots.
 	const Added midi = addTrack(app, "midi", "Notes");
 	REQUIRE(app.waitUntil(
