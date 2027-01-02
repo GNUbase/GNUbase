@@ -372,7 +372,7 @@ TEST_CASE("the track version commands are a key command category of their own", 
 	click(app, "#keycommands-search");
 	app.ui().text(std::nullopt, "trackVersions.");
 	app.shell().step(std::chrono::milliseconds(0));
-	REQUIRE(app.waitUntil([&] { return elements(app, "#keycommands-list listitem.command").size() == 6; }));
+	REQUIRE(app.waitUntil([&] { return elements(app, "#keycommands-list listitem.command").size() == 8; }));
 	CHECK(element(app, "#kc-area-trackVersions").at("visible") == true);
 	CHECK(elements(app, "#kc-area-track").empty()); // not the track category
 }

@@ -1303,12 +1303,13 @@ namespace gnubase::engine
 					moveTo(*segment, movedPitch(segment->pitch + segment->shift, semitones, mode));
 			});
 
-		const Json scale = objectSchema({{"root", {{"type", "integer"}, {"minimum", 0}, {"maximum", 11}}},
-											{"type", {{"type", "string"}, {"enum", midi::scaleTypeNames()}}}},
+		const Json scale = objectSchema(
+			{{"root", {{"type", "integer"}, {"minimum", 0}, {"maximum", 11}}}, {"type", {{"type", "string"}}}},
 			{"root", "type"});
 		edit("clip.quantizePitchSegments",
 			"Moves pitch segments to the nearest semitone (Correct Pitch, reference manual pp. 676-677), or with scale "
-			"to the nearest pitch of a scale (Quantize Pitches, p. 677): root 0 is C, type as midi.transpose's. amount "
+			"to the nearest pitch of a scale (Quantize Pitches, p. 677): root 0 is C, type as midi.scales lists them. "
+			"amount "
 			"is how much of the way they go, in percent (default 100). With snap relative they keep their deviation in "
 			"cents from the semitone they are nearest to; absolute (default) puts them on the pitch. " +
 				chosenText + clipText + "Emits clip.changed. " + resultText,

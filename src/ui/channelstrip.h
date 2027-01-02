@@ -44,16 +44,51 @@ namespace gnubase::ui::channelstrip
 	inline constexpr Range g_limiterRelease{1.0, 1000.0, 50.0};
 
 	// The controls of the settings in engine::g_stripFields but the modules' switches and types (reference manual pp.
-	// 485-488), slot after slot.
+	// 482-488, 505-508), slot after slot.
 	struct ModuleControl
 	{
 		engine::StripParameter::Id id;
 		const char* title;     // a text of the string table
-		const char* label;     // a switch's text, null for a number
+		const char* label;     // a switch's text, null for a number and for a list of choices
 		const char* shownWith; // the slot, and the type of its module that has the control unless all have it
 	};
 
-	inline constexpr std::array<ModuleControl, 22> g_moduleControls = {{
+	inline constexpr std::array<ModuleControl, 62> g_moduleControls = {{
+		{engine::StripParameter::GateAutoRelease, "channelStrip.autoRelease", "channelStrip.auto", "gate"},
+		{engine::StripParameter::GateFilter, "channelStrip.filter", "channelStrip.filterShort", "gate"},
+		{engine::StripParameter::GateFilterFrequency, "channelStrip.filterFrequency", nullptr, "gate"},
+		{engine::StripParameter::GateFilterQ, "mixer.qFactor", nullptr, "gate"},
+		{engine::StripParameter::GateListen, "channelStrip.listen", "channelStrip.listenShort", "gate"},
+		{engine::StripParameter::GateSideChain, "channelStrip.sideChain", "channelStrip.sideChainShort", "gate"},
+		{engine::StripParameter::CompressorAutoRelease, "channelStrip.autoRelease", "channelStrip.auto",
+			"compressor.standard"},
+		{engine::StripParameter::CompressorAutoMakeup, "channelStrip.autoMakeup", "channelStrip.autoGain",
+			"compressor.standard"},
+		{engine::StripParameter::TubeInput, "channelStrip.input", nullptr, "compressor.tube"},
+		{engine::StripParameter::TubeDrive, "channelStrip.drive", nullptr, "compressor.tube"},
+		{engine::StripParameter::TubeOutput, "channelStrip.output", nullptr, "compressor.tube"},
+		{engine::StripParameter::TubeMix, "channelStrip.mix", nullptr, "compressor.tube"},
+		{engine::StripParameter::TubeCharacter, "channelStrip.character", nullptr, "compressor.tube"},
+		{engine::StripParameter::TubeAttack, "channelStrip.attack", nullptr, "compressor.tube"},
+		{engine::StripParameter::TubeRelease, "channelStrip.release", nullptr, "compressor.tube"},
+		{engine::StripParameter::TubeAutoRelease, "channelStrip.autoRelease", "channelStrip.auto", "compressor.tube"},
+		{engine::StripParameter::TubeRatio, "mixer.ratio", nullptr, "compressor.tube"},
+		{engine::StripParameter::TubeFilter, "channelStrip.filter", "channelStrip.filterShort", "compressor.tube"},
+		{engine::StripParameter::TubeFilterType, "channelStrip.filterType", nullptr, "compressor.tube"},
+		{engine::StripParameter::TubeFilterFrequency, "channelStrip.filterFrequency", nullptr, "compressor.tube"},
+		{engine::StripParameter::TubeFilterQ, "mixer.qFactor", nullptr, "compressor.tube"},
+		{engine::StripParameter::TubeListen, "channelStrip.listen", "channelStrip.listenShort", "compressor.tube"},
+		{engine::StripParameter::VintageInput, "channelStrip.input", nullptr, "compressor.vintage"},
+		{engine::StripParameter::VintageOutput, "channelStrip.output", nullptr, "compressor.vintage"},
+		{engine::StripParameter::VintageMix, "channelStrip.mix", nullptr, "compressor.vintage"},
+		{engine::StripParameter::VintageAttack, "channelStrip.attack", nullptr, "compressor.vintage"},
+		{engine::StripParameter::VintageRelease, "channelStrip.release", nullptr, "compressor.vintage"},
+		{engine::StripParameter::VintageAutoRelease, "channelStrip.autoRelease", "channelStrip.auto",
+			"compressor.vintage"},
+		{engine::StripParameter::VintagePunch, "channelStrip.punch", "channelStrip.punchShort", "compressor.vintage"},
+		{engine::StripParameter::VintageRatio, "mixer.ratio", nullptr, "compressor.vintage"},
+		{engine::StripParameter::CompressorSideChain, "channelStrip.sideChain", "channelStrip.sideChainShort",
+			"compressor"},
 		{engine::StripParameter::DeEsserThreshold, "channelStrip.deEsserThreshold", nullptr, "tools.deEsser"},
 		{engine::StripParameter::DeEsserReduction, "channelStrip.deEsserReduction", nullptr, "tools.deEsser"},
 		{engine::StripParameter::DeEsserRelease, "channelStrip.deEsserRelease", nullptr, "tools.deEsser"},
@@ -66,6 +101,7 @@ namespace gnubase::ui::channelstrip
 		{engine::StripParameter::ShaperLength, "channelStrip.shaperLength", nullptr, "tools.envelopeShaper"},
 		{engine::StripParameter::ShaperRelease, "channelStrip.shaperRelease", nullptr, "tools.envelopeShaper"},
 		{engine::StripParameter::ShaperOutput, "channelStrip.shaperOutput", nullptr, "tools.envelopeShaper"},
+		{engine::StripParameter::ToolsSideChain, "channelStrip.sideChain", "channelStrip.sideChainShort", "tools"},
 		{engine::StripParameter::SaturationDrive, "channelStrip.saturationDrive", nullptr, "saturation"},
 		{engine::StripParameter::SaturationLow, "channelStrip.saturationLow", nullptr, "saturation"},
 		{engine::StripParameter::SaturationOutput, "channelStrip.saturationOutput", nullptr, "saturation"},
@@ -73,11 +109,21 @@ namespace gnubase::ui::channelstrip
 		{engine::StripParameter::SaturationDual, "channelStrip.saturationDual", "channelStrip.dual", "saturation.tape"},
 		{engine::StripParameter::SaturationAutoGain, "channelStrip.saturationAutoGain", "channelStrip.autoGain",
 			"saturation.tape"},
+		{engine::StripParameter::LimiterAutoRelease, "channelStrip.autoRelease", "channelStrip.auto",
+			"limiter.brickwall"},
 		{engine::StripParameter::MaximizerOptimize, "channelStrip.maximizerOptimize", nullptr, "limiter.maximizer"},
 		{engine::StripParameter::MaximizerMix, "channelStrip.maximizerMix", nullptr, "limiter.maximizer"},
 		{engine::StripParameter::MaximizerOutput, "channelStrip.maximizerOutput", nullptr, "limiter.maximizer"},
 		{engine::StripParameter::MaximizerSoftClip, "channelStrip.maximizerSoftClip", "channelStrip.softClip",
 			"limiter.maximizer"},
+		{engine::StripParameter::MaximizerMode, "channelStrip.maximizerMode", nullptr, "limiter.maximizer"},
+		{engine::StripParameter::MaximizerRelease, "channelStrip.maximizerRelease", nullptr, "limiter.maximizer"},
+		{engine::StripParameter::MaximizerRecover, "channelStrip.maximizerRecover", nullptr, "limiter.maximizer"},
+		{engine::StripParameter::StandardLimiterInput, "channelStrip.input", nullptr, "limiter.standard"},
+		{engine::StripParameter::StandardLimiterOutput, "channelStrip.output", nullptr, "limiter.standard"},
+		{engine::StripParameter::StandardLimiterRelease, "channelStrip.release", nullptr, "limiter.standard"},
+		{engine::StripParameter::StandardLimiterAutoRelease, "channelStrip.autoRelease", "channelStrip.auto",
+			"limiter.standard"},
 	}};
 
 	// The RML of an element with the types of its slot's module that show it (ModuleControl::shownWith).
@@ -88,24 +134,32 @@ namespace gnubase::ui::channelstrip
 		return rml;
 	}
 
-	// The RML of a slot's controls: number and toggle make one from its channel.set path, its title and its range and
-	// unit or its label.
-	template <typename Number, typename Toggle>
-	std::string moduleControls(const std::string& slot, const Number& number, const Toggle& toggle)
+	// The RML of a slot's controls: number, toggle and choice make one from its channel.set path, its title and its
+	// range and unit or its label. sideChains: whether the channel can have side-chain sources, which a bus can't.
+	template <typename Number, typename Toggle, typename Choice> std::string moduleControls(
+		const std::string& slot, bool sideChains, const Number& number, const Toggle& toggle, const Choice& choice)
 	{
+		using Strip = engine::StripParameter;
 		std::string rml;
 		for (const ModuleControl& control : g_moduleControls)
 		{
 			const std::string with = control.shownWith;
 			const engine::StripField* field = engine::findStripField(control.id);
 			const engine::processors::ParameterInfo* info = engine::findStripParameter(control.id);
-			if (with.substr(0, with.find('.')) != slot || field == nullptr || info == nullptr)
+			if (with.substr(0, with.find('.')) != slot || field == nullptr || info == nullptr ||
+				(!sideChains &&
+					(control.id == Strip::GateSideChain || control.id == Strip::CompressorSideChain ||
+						control.id == Strip::ToolsSideChain)))
 				continue;
 			const std::string path = std::string("strip.") + field->module + "." + field->key;
-			rml += shownWith(control.label != nullptr
-					? toggle(path, control.title, control.label)
-					: number(path, control.title, Range{info->minimum, info->maximum, info->defaultValue}, info->unit),
-				with);
+			if (control.label != nullptr)
+				rml += shownWith(toggle(path, control.title, control.label), with);
+			else if (engine::choiceCount(*field) != 0)
+				rml += shownWith(choice(path, control.title), with);
+			else
+				rml += shownWith(
+					number(path, control.title, Range{info->minimum, info->maximum, info->defaultValue}, info->unit),
+					with);
 		}
 		return rml;
 	}
@@ -176,7 +230,22 @@ namespace gnubase::ui::channelstrip
 			return {{"tape", strings.text("channelStrip.tape")}, {"tube", strings.text("channelStrip.tube")}};
 		if (param == "strip.limiter.type")
 			return {{"brickwall", strings.text("channelStrip.brickwall")},
-				{"maximizer", strings.text("channelStrip.maximizer")}};
+				{"maximizer", strings.text("channelStrip.maximizer")},
+				{"standard", strings.text("channelStrip.standardLimiter")}};
+		if (param == "strip.maximizer.mode")
+			return {{"classic", strings.text("channelStrip.classic")}, {"modern", strings.text("channelStrip.modern")}};
+		if (param == "strip.compressor.type")
+			return {{"standard", strings.text("channelStrip.standardCompressor")},
+				{"tube", strings.text("channelStrip.tubeCompressor")},
+				{"vintage", strings.text("channelStrip.vintageCompressor")}};
+		if (param == "strip.tubeCompressor.ratio")
+			return {{"low", strings.text("channelStrip.lowRatio")}, {"high", strings.text("channelStrip.highRatio")}};
+		if (param == "strip.tubeCompressor.filterType")
+			return {{"lowPass", strings.text("channelStrip.lowPass")},
+				{"bandPass", strings.text("channelStrip.bandPass")},
+				{"highPass", strings.text("channelStrip.highPass")}};
+		if (param == "strip.vintageCompressor.ratio")
+			return {{"2:1", "2:1"}, {"4:1", "4:1"}, {"8:1", "8:1"}, {"20:1", "20:1"}};
 		return {};
 	}
 }

@@ -146,9 +146,9 @@ namespace gnubase::engine
 		// A progression of chords by position in ticks, with their voicings in a style and scales: the chord track's
 		// scale events without automatic scales, otherwise the chords'. The events' own voicings (p. 1333) are
 		// inversions in the chord track's library, so another library plays without them; with Adaptive Voicings only
-		// the first chord's counts.
+		// the first chord's counts. start (Start Voicing, p. 1335) inverts the first chord's voicing further.
 		Progression progressionOf(const Project& project, const std::vector<ChordSource>& chords, bool scaleEvents,
-			const midi::VoicingStyle& style)
+			const midi::VoicingStyle& style, int start = 0)
 		{
 			const ChordTrack& track = project.chords;
 			const midi::VoicingSettings settings{track.octaveOffset, track.adaptiveVoicings};
@@ -167,6 +167,8 @@ namespace gnubase::engine
 				harmony.voicing = midi::voiceChord(harmony.chord, settings, previous, style);
 				if (style.library == track.voicing.library && (!track.adaptiveVoicings || previous.empty()))
 					harmony.voicing = invertedInRange(std::move(harmony.voicing), voicing);
+				if (previous.empty() && !harmony.voicing.empty())
+					harmony.voicing = invertedInRange(std::move(harmony.voicing), start);
 				if (!harmony.voicing.empty())
 					previous = harmony.voicing;
 				progression.emplace_back(position, std::move(harmony));
@@ -318,7 +320,7 @@ namespace gnubase::engine
 				source.push_back({{"position", chord.position}, {"chord", chord.chord}, {"voicing", chord.voicing}});
 			return {{"track", track}, {"mode", follow.mode}, {"source", source}, {"voicings", follow.voicings},
 				{"voice", midi::voiceNames().at(static_cast<size_t>(std::clamp(follow.voice, 0, 3)))},
-				{"master", follow.master}, {"liveInput", follow.liveInput}};
+				{"master", follow.master}, {"liveInput", follow.liveInput}, {"startVoicing", follow.startVoicing}};
 		}
 
 		Json voicingJson(const ChordVoicing& voicing)
@@ -508,7 +510,8 @@ namespace gnubase::engine
 		m_shift = project.chords.shiftChords;
 		const midi::VoicingStyle style = trackStyle(project, found->second);
 		m_from = progressionOf(project, found->second.source, false, style);
-		m_to = progressionOf(project, chordTrackSource(project), !project.chords.automaticScales, style);
+		m_to = progressionOf(project, chordTrackSource(project), !project.chords.automaticScales, style,
+			m_mode == "voicings" ? found->second.startVoicing : 0);
 	}
 
 	int ChordFollower::pitch(int pitch, time::Ticks at) const
@@ -580,6 +583,29 @@ namespace gnubase::engine
 	bool hasChordTrack(const Project& project)
 	{
 		return chordTrack(project) != nullptr;
+	}
+
+	bool hasChordEvent(const Project& project, ObjectId id)
+	{
+		return chordTrack(project) != nullptr &&
+			std::any_of(project.chords.events.begin(), project.chords.events.end(),
+				[id](const ChordEvent& event) { return event.id == id; });
+	}
+
+	void ProjectModel::setScales(const Json& setting, CommandContext* context)
+	{
+		if (setting == m_scales)
+			return;
+		m_scales = setting;
+		std::vector<midi::UserScale> own;
+		for (const Json& scale : setting.value("own", Json::array()))
+			own.push_back({scale.at("name").get<std::string>(), scale.at("pitches").get<std::vector<int>>(),
+				scale.value("use", true)});
+		midi::setUserScales(own, setting.value("unused", std::vector<std::string>()));
+		if (context == nullptr || chordTrack(m_project) == nullptr)
+			return;
+		publishAsSaved();
+		context->emit("chord.changed", chordJson(m_project));
 	}
 
 	void followInSingleVoice(Project& project, ObjectId track, int voice)
@@ -778,6 +804,7 @@ namespace gnubase::engine
 				follow.master = 0;
 			follow.liveInput =
 				audio ? std::string("off") : known(liveInputNames(), item.value("liveInput", std::string()), "off");
+			follow.startVoicing = std::clamp(item.value("startVoicing", 0), -g_maxVoicing, g_maxVoicing);
 			chords.follow[follower] = follow;
 		}
 	}
@@ -807,6 +834,34 @@ namespace gnubase::engine
 			objectSchema({{"event", idSchema}, {"position", integerSchema}, {"chord", stringSchema},
 							 {"scale", stringSchema}, {"voicing", integerSchema}},
 				{"event"});
+		engine.registerCommand(
+			{"midi.scales", 1,
+				"The musical scales (reference manual pp. 1331-1332), which the commands that take a scale type know, "
+				"such as chord.add's scale, midi.transpose and clip.quantizePitchSegments: the factory scales, then "
+				"the "
+				"user's own, each with its name, pitches (semitones above the root, from 0 up), factory and use, "
+				"whether "
+				"the lists of scales offer it. The user setting midi.scales adds, changes and removes the user's own "
+				"and "
+				"takes factory scales out of use (settings.set; settings.reset for the factory defaults).",
+				objectSchema({}), objectSchema({{"scales", {{"type", "array"}}}}, {"scales"}), true},
+			[this](CommandContext&)
+			{
+				const auto unused = m_scales.value("unused", std::vector<std::string>());
+				Json scales = Json::array();
+				for (const std::string& name : midi::scaleTypeNames())
+					scales.push_back({{"name", name},
+						{"pitches", midi::scaleSteps(midi::scaleTypeFromName(name).value_or(midi::ScaleType::Major))},
+						{"factory", true}, {"use", !among(unused, name)}});
+				for (const Json& own : m_scales.value("own", Json::array()))
+				{
+					std::set<int> pitches = own.at("pitches").get<std::set<int>>();
+					pitches.insert(0);
+					scales.push_back({{"name", own.at("name")}, {"pitches", pitches}, {"factory", false},
+						{"use", own.value("use", true)}});
+				}
+				return Json{{"scales", scales}};
+			});
 		const Json partResult = {
 			{"type", "object"}, {"properties", {{"part", {{"type", "object"}}}}}, {"required", {"part"}}};
 
@@ -996,17 +1051,21 @@ namespace gnubase::engine
 				"(the default, the chord track's voicings) or a library, basic, piano or guitar. master: a Single "
 				"Voice track's master track, whose voicings it takes, 0 for none. liveInput (Live Input, p. 1338): "
 				"chords or scales move the notes played into the track to the nearest note of the chord or scale "
-				"playing at the transport position, off doesn't. Without mode, the mode stays.",
+				"playing at the transport position, off doesn't. startVoicing (Start Voicing, p. 1335): with mode "
+				"voicings the inversion, -12 to 12, that the track's first chord is voiced in, as chord.set's voicing "
+				"has them; with adaptiveVoicings (chord.setTrack) the following chords take the voicings nearest to "
+				"it. Without mode, the mode stays.",
 				objectSchema({{"track", idSchema}, {"mode", {{"type", "string"}, {"enum", midi::followModeNames()}}},
 								 {"sync", {{"type", "string"}, {"enum", {"direct", "analyze", "known"}}}},
 								 {"chord", stringSchema}, {"voice", {{"type", "string"}, {"enum", midi::voiceNames()}}},
 								 {"voicings", {{"type", "string"}, {"enum", trackVoicingNames()}}},
-								 {"master", idSchema}, {"liveInput", {{"type", "string"}, {"enum", liveInputNames()}}}},
+								 {"master", idSchema}, {"liveInput", {{"type", "string"}, {"enum", liveInputNames()}}},
+								 {"startVoicing", integerSchema}},
 					{"track"}),
 				objectSchema({{"track", integerSchema}, {"mode", stringSchema}, {"source", {{"type", "array"}}},
 								 {"voicings", stringSchema}, {"voice", stringSchema}, {"master", integerSchema},
-								 {"liveInput", stringSchema}},
-					{"track", "mode", "source", "voicings", "voice", "master", "liveInput"}),
+								 {"liveInput", stringSchema}, {"startVoicing", integerSchema}},
+					{"track", "mode", "source", "voicings", "voice", "master", "liveInput", "startVoicing"}),
 				false},
 			[](Project& project, CommandContext& context)
 			{
@@ -1037,6 +1096,8 @@ namespace gnubase::engine
 				follow.liveInput = parameters.value("liveInput", follow.liveInput);
 				require(among(liveInputNames(), follow.liveInput), "unknown liveInput " + follow.liveInput);
 				require(among(trackVoicingNames(), follow.voicings), "unknown voicings " + follow.voicings);
+				follow.startVoicing = parameters.value("startVoicing", follow.startVoicing);
+				require(std::abs(follow.startVoicing) <= g_maxVoicing, "startVoicing must be -12 to 12");
 				if (!parameters.contains("mode") && !parameters.contains("sync"))
 				{
 					context.emit("chord.changed", chordJson(project));

@@ -159,8 +159,8 @@ no editor is displayed in the lower zone.
     [section=strip]                audio channels, hidden by default: a .strip-row each for the gate, compressor,
                                    tools, saturation and limiter: their on buttons, their fields
                                    (strip.gate.threshold, strip.deEsser.reduction, strip.saturation.drive etc.) and the
-                                   last three's type lists (select[param="strip.tools.type"], strip.saturation.type,
-                                   strip.limiter.type); [strip-module] controls show with their type only
+                                   type lists of all but the gate (select[param="strip.tools.type"],
+                                   strip.saturation.type etc.); [strip-module] controls show with their type only
     [section=surround]             audio channels with the surround panner, hidden by default: panner.inspector-panner,
                                    the panner's miniature view with its speaker buttons; a double click opens the
                                    panner's window ([surround.md](surround.md), p. 820)
@@ -348,7 +348,7 @@ no editor is displayed in the lower zone.
   parameters are read with `quickControl.list` and `parameter.list` whenever the track shown or the project read
   changes.
 - **Chords** (pp. 1338-1340, [chord-track.md](chord-track.md)): MIDI and instrument tracks' Follow Chord Track
-  (`chord.follow` `mode`), with Single Voice its voice and master, This Track's Voicings and Live Input, and audio
+  (`chord.follow` `mode`), with Single Voice its voice and master, This Track's Voicings, with Voicings its Start Voicing, and Live Input, and audio
   tracks' Follow Chord Track, which is Off or Single Voice with its voice, This Track's Voicings and master, while the
   project has a chord track. The first mode chosen for a track opens the Follow Chord Track dialog.
 - **Chord Track** (pp. 1329, 1333-1335): the chord track's Adaptive Voicings, Automatic Scales, Acoustic Feedback,

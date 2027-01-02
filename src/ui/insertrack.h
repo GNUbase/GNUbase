@@ -115,7 +115,7 @@ namespace gnubase::ui
 		void historyChanged(const engine::Event& event);
 		void requestParameters(uint64_t channel, const std::string& key);
 		void requestSideChainRouting(const engine::Json& slot);
-		void openSideChainRouting(uint64_t slot);
+		void openSideChainRouting(uint64_t slot, bool strip = false); // strip: slot is a channel's id
 		std::string hostedSlotsKey(const engine::Json& channel) const;
 		std::vector<const engine::Json*> parametersOf(
 			uint64_t channel, uint64_t slot, const engine::Json* builtinPlugin) const;
