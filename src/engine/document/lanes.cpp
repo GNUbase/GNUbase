@@ -291,7 +291,7 @@ namespace gnubase::engine
 		{
 			Project project = onlyAudioOf(whole, track);
 			const Playlist before = playlistOf(project, track, mutedLikeDeleted);
-			const std::vector<Trim> wanted = hiddenTrims(project, before, mutedLikeDeleted, false);
+			std::vector<Trim> wanted = hiddenTrims(project, before, mutedLikeDeleted, false);
 			// All at once, as for takes comped with the comp tool; only if something changes one by one.
 			const Json none = Json::object();
 			CommandContext quiet(none); // what the trials announce goes nowhere
