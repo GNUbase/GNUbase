@@ -151,6 +151,7 @@ namespace gnubase::engine
 				track.children.clear();
 				// ponytail: freeze files belong to the other project's media folder; copies come unfrozen.
 				track.frozen.reset();
+				track.soloLanes.clear(); // off, as the channel's buttons (copyChannel)
 				if (track.drumMap != 0)
 					track.drumMap = drumMap(track.drumMap);
 				if (track.articulationMap != 0)

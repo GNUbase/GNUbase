@@ -13,6 +13,7 @@
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Elements/ElementFormControl.h>
 #include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/EventListener.h>
@@ -20,6 +21,7 @@
 #include <RmlUi/Core/Input.h>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -374,6 +376,67 @@ TEST_CASE("live reload tells a document that it was loaded again, and which docu
 	fixture.ui.shell.step(milliseconds(0));
 	REQUIRE(fixture.window.context().GetNumDocuments() == 1);
 	CHECK(fixture.window.context().GetDocument(0) == listener.loaded);
+}
+
+TEST_CASE("a click into the placeholder of an empty text field puts the cursor where typing starts", "[unit]")
+{
+	OneWindow fixture;
+	REQUIRE(ui::RmlUi::loadFont(font("Inter-Regular.ttf")));
+	// Placeholders longer than the empty value's buffer, so that AddressSanitizer sees a read past it (#3320).
+	show(fixture.window, R"(<rml><head><style>
+			body, div, input, textarea { display: block; font-family: Inter; font-size: 20dp; }
+			input, textarea { width: 360dp; }
+			textarea { height: 120dp; }
+		</style></head>
+		<body><input type="text" id="line" placeholder="Search in all of the settings"/>
+			<textarea id="lines" placeholder="The first of the lines&#10;and the second of them"></textarea></body></rml>)");
+	fixture.ui.shell.step(milliseconds(0));
+	const auto [id, y] = GENERATE(std::pair{"line", 10}, std::pair{"lines", 30}); // 30: in the second line
+	auto* field = rmlui_dynamic_cast<Rml::ElementFormControl*>(&find(fixture.window, id));
+	REQUIRE(field != nullptr);
+	Rml::Context& context = fixture.window.context();
+	const Rml::Vector2f start = field->GetAbsoluteOffset(Rml::BoxArea::Content);
+	context.ProcessMouseMove(static_cast<int>(start.x) + 150, static_cast<int>(start.y) + y, 0);
+	REQUIRE(context.GetHoverElement() == field);
+	context.ProcessMouseButtonDown(0, 0);
+	context.ProcessMouseButtonUp(0, 0);
+	CHECK(field->GetValue().empty());
+	context.ProcessTextInput("ab");
+	CHECK(field->GetValue() == "ab");
+}
+
+TEST_CASE("an element moved out of a removed one forgets it before the next layout", "[unit]")
+{
+	OneWindow fixture;
+	show(fixture.window, R"(<rml><head><style>
+			body, div { display: block; }
+			body { width: 300dp; }
+			#panel, #other { height: 100dp; }
+		</style></head>
+		<body><div id="old"><div id="panel"><div id="inner"><div id="innermost"/></div></div></div><div id="other"/></body></rml>)");
+	fixture.ui.shell.step(milliseconds(0));
+	Rml::Context& context = fixture.window.context();
+	Rml::Element& old = find(fixture.window, "old");
+	Rml::Element& panel = find(fixture.window, "panel");
+	Rml::Element& inner = find(fixture.window, "inner");
+	Rml::Element& innermost = find(fixture.window, "innermost");
+	context.ProcessMouseMove(10, 10, 0);
+	REQUIRE(context.GetHoverElement()->GetId() == "panel");
+	REQUIRE(panel.GetOffsetParent() == &old);
+	REQUIRE(innermost.GetOffsetParent() == &inner);
+
+	// As docking moves a panel to another zone, whose old one goes. The update looks for the element under the mouse
+	// before it lays out (#3320).
+	Rml::ElementPtr moved = old.RemoveChild(&panel);
+	CHECK(panel.GetOffsetParent() == nullptr);
+	CHECK(inner.GetOffsetParent() == &panel);
+	CHECK(innermost.GetOffsetParent() == &inner);
+	Rml::Element& other = find(fixture.window, "other");
+	other.AppendChild(std::move(moved));
+	old.GetParentNode()->RemoveChild(&old).reset();
+	context.Update();
+	CHECK(panel.GetOffsetParent() == &other);
+	CHECK(context.GetHoverElement()->GetId() == "panel");
 }
 
 TEST_CASE("the shell runs periodic tasks between its waits for events", "[unit]")

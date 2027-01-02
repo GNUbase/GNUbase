@@ -1439,8 +1439,9 @@ TEST_CASE("a track's lanes come between its own lane and its automation tracks, 
 	f.app.shell().step(std::chrono::milliseconds(0));
 	const Json trackRow = elements(f.app, row(f.track)).at(0).at("box");
 	CHECK(trackRow.at("height").get<int>() == static_cast<int>(4 * ui::g_trackHeight));
-	CHECK(elements(f.app, ".automation-row").size() == 1);
-	CHECK(elements(f.app, ".automation-row").at(0).at("box").at("y") == f.box(volume).at("y"));
+	// The lanes' headers are rows without an automation lane.
+	CHECK(elements(f.app, ".automation-row[lane]").size() == 1);
+	CHECK(elements(f.app, ".automation-row[lane]").at(0).at("box").at("y") == f.box(volume).at("y"));
 	// The command again hides them.
 	f.app.keys().run("track.toggleLanesSelected", Json::object(), f.app.main(), nullptr);
 	REQUIRE(f.app.waitUntil([&] { return f.display.laneTakes() == std::vector<int>{-1, -1}; }));

@@ -690,6 +690,97 @@ TEST_CASE("a chord event's own voicing inverts its voicing in the chord track's 
 	CHECK(run(loaded.client, "chord.get") == saved);
 }
 
+TEST_CASE("Start Voicing: a following track's voicings start from the inversion chosen for it", "[integration]")
+{
+	// Reference manual p. 1335 (#3372).
+	Song song;
+	Client& client = song.client;
+	song.chords({"C", "G"});
+	run(client, "chord.toMidi", {{"track", song.track}});
+	CHECK(song.pitches() == Bars{{48, 60, 64, 67}, {55, 59, 62, 67}, {}, {}});
+	const Json follow = run(client, "chord.follow", {{"track", song.track}, {"startVoicing", 1}});
+	CHECK(follow.at("startVoicing") == 1);
+	// The first chord inverted, the next one adaptive after it; the chord track's own voicings stay.
+	CHECK(song.pitches() == Bars{{48, 64, 67, 72}, {55, 62, 67, 71}, {}, {}});
+	CHECK(run(client, "chord.get").at("events")[0].at("pitches") == Json{48, 60, 64, 67});
+	// It comes on top of the first chord's own voicing.
+	run(client, "chord.set",
+		{{"events", {{{"event", run(client, "chord.get").at("events")[0].at("id")}, {"voicing", -1}}}}});
+	CHECK(song.pitches()[0] == std::vector<int>{48, 60, 64, 67});
+	// Without Adaptive Voicings, only the first chord.
+	run(client, "chord.setTrack", {{"adaptiveVoicings", false}});
+	run(client, "chord.follow", {{"track", song.track}, {"startVoicing", 2}});
+	CHECK(song.pitches() == Bars{{48, 64, 67, 72}, {55, 59, 62, 67}, {}, {}});
+	// Only with the mode Voicings: the soprano of the chord track's voicing.
+	run(client, "chord.follow", {{"track", song.track}, {"mode", "singleVoice"}, {"voice", "soprano"}});
+	CHECK(song.pitches()[0] == std::vector<int>(4, 64));
+	CHECK(reject(client, "chord.follow", {{"track", song.track}, {"startVoicing", 13}}).find("-12 to 12") !=
+		std::string::npos);
+
+	const gnubase::test::TempDir dir;
+	const std::string path = (dir.path() / "Song.dawproject").u8string();
+	run(client, "project.save", {{"path", path}});
+	Song loaded;
+	run(loaded.client, "project.load", {{"path", path}});
+	CHECK(run(loaded.client, "chord.get").at("follow")[0].at("startVoicing") == 2);
+}
+
+TEST_CASE("the user's own musical scales work where a scale type does", "[integration]")
+{
+	// Reference manual pp. 1331-1332 (#3372).
+	Song song;
+	Client& client = song.client;
+	const auto scale = [&client](const std::string& name)
+	{
+		Json found;
+		const Json listed = run(client, "midi.scales");
+		for (const Json& each : listed.at("scales"))
+			if (each.at("name") == name)
+				found = each;
+		return found;
+	};
+	CHECK(scale("dorian") ==
+		Json{{"name", "dorian"}, {"pitches", {0, 2, 3, 5, 7, 9, 10}}, {"factory", true}, {"use", true}});
+	CHECK(reject(client, "chord.add", {{"position", 0}, {"scale", "C Two Notes"}}).find("scale") != std::string::npos);
+	const auto set = [&client](const Json& pitches)
+	{
+		run(client, "settings.set",
+			{{"key", "midi.scales"},
+				{"value", {{"unused", {"blues"}}, {"own", {{{"name", "Two Notes"}, {"pitches", pitches}}}}}}});
+	};
+	set({6});
+	CHECK(scale("blues").at("use") == false);
+	// The root belongs to every scale.
+	CHECK(scale("Two Notes") == Json{{"name", "Two Notes"}, {"pitches", {0, 6}}, {"factory", false}, {"use", true}});
+
+	// A scale event, the chord track's scale without Automatic Scales, which a track follows.
+	song.play({{60}, {64}, {67}, {71}});
+	song.chords({"C"});
+	run(client, "chord.setTrack", {{"automaticScales", false}});
+	CHECK(
+		run(client, "chord.add", {{"position", 0}, {"scale", "C Two Notes"}}).at("event").at("scale") == "C Two Notes");
+	run(client, "chord.follow", {{"track", song.track}, {"mode", "scales"}});
+	CHECK(song.pitches() == Bars{{60}, {66}, {66}, {72}});
+	// A change of the scale is heard without an edit of the project, and is none.
+	const Json history = run(client, "history.get");
+	set({0, 7});
+	CHECK(song.pitches() == Bars{{60}, {67}, {67}, {72}});
+	CHECK(run(client, "history.get") == history);
+	const Json fifths = {{"root", 0}, {"type", "Two Notes"}};
+	run(client, "midi.transpose",
+		{{"parts", {song.part}}, {"fromScale", {{"root", 0}, {"type", "major"}}}, {"toScale", fifths}});
+	const Json part = run(client, "project.get").at("midiParts")[0];
+	CHECK(part.at("notes")[1].at("pitch") == 67);
+
+	// Factory Defaults: no command takes the scale anymore, and its event plays the chord's own scale.
+	run(client, "settings.reset", {{"key", "midi.scales"}});
+	CHECK(scale("blues").at("use") == true);
+	CHECK(scale("Two Notes").is_null());
+	CHECK(reject(client, "midi.transpose", {{"parts", {song.part}}, {"fromScale", fifths}, {"toScale", fifths}})
+			  .find("scale type") != std::string::npos);
+	CHECK(song.pitches() == Bars{{60}, {67}, {67}, {72}});
+}
+
 TEST_CASE("Create Chord Events with Detect Arpeggios and Interpret Sustain Pedal", "[integration]")
 {
 	Song song;

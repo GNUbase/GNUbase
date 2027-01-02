@@ -66,7 +66,9 @@ ends the next one.
 
 The editor is a window of its plug-in host process. With `area`, `extension.openEditor` and `extension.placeEditor` put
 it over a part of the desktop without a title bar or borders, which is how the lower zone shows it
-([plugin-editor-windows.md](plugin-editor-windows.md#docked-editors)).
+([plugin-editor-windows.md](plugin-editor-windows.md#docked-editors)). `extension.editorPressed` announces each mouse
+button that goes down in it. It opens at the UI scale times the plug-in's own factor, which `plugin.setEditorScale`
+sets, as every plug-in's editor does.
 
 If the extension follows other processes, their result is rendered again into a temporary file for the editor, which the
 project doesn't keep.
@@ -125,6 +127,8 @@ why in a dialog.
   first selected audio event that has an extension, or else that of the first event of the selected track. One editor is
   open at a time. While Add Event or Remove Event is on and the tab shows, selecting events in the project window gives
   them the extension or takes theirs away. Open in Separate Window makes the editor a window of its own, Open in Lower Zone puts it back.
+  The Functions menu has User Interface Scaling and Allow Window to be Resized, what a plug-in's
+  [editor header](plugin-editor-windows.md#header) has for an editor without a slot.
   While a menu, a dialog or another window shows in front of the panel, the window is minimized, or the panel doesn't
   show, the editor waits off the desktop.
 - After a drag of events from a track with an extension to one without, a question about these events follows (pp. 705,

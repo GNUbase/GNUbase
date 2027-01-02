@@ -842,6 +842,11 @@ TEST_CASE("pad modifier buttons play the pad, the keyboard shows the notes, and 
 	CHECK(window.app.waitUntil([&] { return window.hasClass(Window::pad(5), "level-0"); }));
 
 	// Assign from MIDI Input on the selected pad: its red frame until it's off again.
+	// While the chord editor listens for a chord event (#3372), the first click takes the input over.
+	const auto event = window.call("chord.add", {{"position", 0}}).at("event").at("id");
+	window.call("chordPads.listen", {{"chordEvent", event}});
+	REQUIRE(window.app.waitUntil([&] { return window.app.appUi().binding().waiting("chordPads.listen") == 0; }));
+	window.step();
 	window.click("#chord-pads-assignMidi");
 	REQUIRE(window.app.waitUntil([&] { return window.hasClass(Window::pad(0), "listening"); }));
 	CHECK(window.call("chordPads.get").at("listening") == Json{{"assign", 0}});

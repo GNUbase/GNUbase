@@ -1002,6 +1002,16 @@ namespace gnubase::engine
 		return json;
 	}
 
+	std::vector<int> soloLanesFromJson(const Json& json)
+	{
+		std::set<int> lanes;
+		if (json.is_array())
+			for (const Json& lane : json)
+				if (lane.is_number_integer() && lane.get<int64_t>() >= 0 && lane.get<int64_t>() <= 1000)
+					lanes.insert(lane.get<int>());
+		return {lanes.begin(), lanes.end()};
+	}
+
 	Json toJson(const Track& track)
 	{
 		Json json = {{"id", track.id}, {"type", trackTypeName(track.type)}, {"name", track.name},
@@ -1042,6 +1052,8 @@ namespace gnubase::engine
 			json["timeOffset"] = track.timeOffset;
 			json["timeOffsetOn"] = track.timeOffsetOn;
 		}
+		if (hasLanes(track.type))
+			json["soloLanes"] = track.soloLanes;
 		if (hasVersions(track.type))
 		{
 			// The versions without their events and parts, which toJson(const Project&) has.
@@ -2017,7 +2029,7 @@ namespace gnubase::engine
 		for (const VisibilityConfiguration& configuration : visibility.configurations)
 			configurations.push_back({{"name", configuration.name}, {"hidden", configuration.hidden}});
 		return {{"hidden", visibility.hidden}, {"sync", visibility.sync}, {"configurations", configurations},
-			{"configuration", visibility.configuration}};
+			{"configuration", visibility.configuration}, {"hiddenTypes", visibility.hiddenTypes}};
 	}
 
 	TrackVisibility trackVisibilityFromJson(const Json& json)
@@ -2048,15 +2060,33 @@ namespace gnubase::engine
 		if (const auto configuration = json.find("configuration");
 			configuration != json.end() && configuration->is_string())
 			visibility.configuration = configuration->get<std::string>();
+		if (const auto types = json.find("hiddenTypes"); types != json.end() && types->is_array())
+			for (const Json& type : *types)
+				if (type.is_string())
+					visibility.hiddenTypes.push_back(type.get<std::string>());
 		return visibility;
 	}
 
-	Json toJson(const TrackLayout& layout)
+	Json toJson(const TrackLayout& layout, const Project& project)
 	{
 		Json heights = Json::array();
 		for (const auto& [track, height] : layout.heights)
 			heights.push_back({{"track", track}, {"height", height}});
-		return {{"heights", heights}, {"folded", layout.folded}};
+		Json json = {{"heights", std::move(heights)}, {"folded", layout.folded}};
+		for (const auto& [id, lanes] : layout.laneHeights)
+			if (const auto track = project.trackById.find(id); track != project.trackById.end())
+			{
+				std::map<int, double> byLane;
+				const std::vector<int>& order = track->second.laneOrder;
+				for (const auto& [key, height] : lanes)
+				{
+					const auto at = std::find(order.begin(), order.end(), key);
+					byLane[at == order.end() ? key : static_cast<int>(at - order.begin())] = height;
+				}
+				for (const auto& [lane, height] : byLane)
+					json["laneHeights"].push_back({{"track", id}, {"lane", lane}, {"height", height}});
+			}
+		return json;
 	}
 
 	TrackLayout trackLayoutFromJson(const Json& json)
@@ -2067,6 +2097,14 @@ namespace gnubase::engine
 				if (item.is_object() && item.value("track", Json()).is_number_unsigned() &&
 					item.value("height", Json()).is_number() && std::isfinite(item.at("height").get<double>()))
 					layout.heights[item.at("track").get<ObjectId>()] =
+						std::clamp(item.at("height").get<double>(), g_minTrackHeight, g_maxTrackHeight);
+		if (const auto heights = json.find("laneHeights"); heights != json.end() && heights->is_array())
+			for (const Json& item : *heights)
+				if (item.is_object() && item.value("track", Json()).is_number_unsigned() &&
+					item.value("lane", Json()).is_number_integer() && item.at("lane").get<int64_t>() >= 0 &&
+					item.at("lane").get<int64_t>() <= g_lastLane && item.value("height", Json()).is_number() &&
+					std::isfinite(item.at("height").get<double>()))
+					layout.laneHeights[item.at("track").get<ObjectId>()][item.at("lane").get<int>()] =
 						std::clamp(item.at("height").get<double>(), g_minTrackHeight, g_maxTrackHeight);
 		if (const auto folded = json.find("folded"); folded != json.end() && folded->is_array())
 			for (const Json& id : *folded)
@@ -2241,7 +2279,7 @@ namespace gnubase::engine
 			{"activeMarkerTrack", project.activeMarkerTrack}, {"snap", toJson(project.snap)},
 			{"nudge", toJson(project.nudge)}, {"mixers", mixersJson(project.mixers)},
 			{"mixerSnapshots", mixerSnapshotsJson(project.mixerSnapshots)},
-			{"trackVisibility", toJson(project.trackVisibility)}, {"trackLayout", toJson(project.trackLayout)},
+			{"trackVisibility", toJson(project.trackVisibility)}, {"trackLayout", toJson(project.trackLayout, project)},
 			{"metronome", metronome::toJson(project.metronome)}, {"workspaces", toJson(project.workspaces)},
 			{"exportQueue", exportQueueJson(project.exportQueue)}};
 		json.update(toJson(project.setup));
@@ -3763,6 +3801,34 @@ namespace gnubase::engine
 
 	namespace
 	{
+		// The track list's layout, of files from before #491 none.
+		void readTrackLayout(Project& project, const Json& json)
+		{
+			project.trackLayout = trackLayoutFromJson(json.value("trackLayout", Json::object()));
+			// Only the project's tracks and busses have heights, only lanes of tracks with lanes, and only folders
+			// fold: a hand-edited file's others are left out (#991).
+			std::map<ObjectId, double>& heights = project.trackLayout.heights;
+			for (auto height = heights.begin(); height != heights.end();)
+				height = project.trackById.count(height->first) != 0 || isBus(project, height->first)
+					? std::next(height)
+					: heights.erase(height);
+			auto& laneHeights = project.trackLayout.laneHeights;
+			for (auto lanes = laneHeights.begin(); lanes != laneHeights.end();)
+				if (const auto track = project.trackById.find(lanes->first);
+					track != project.trackById.end() && hasLanes(track->second.type))
+					++lanes;
+				else
+					lanes = laneHeights.erase(lanes);
+			std::vector<ObjectId>& folded = project.trackLayout.folded;
+			folded.erase(std::remove_if(folded.begin(), folded.end(),
+							 [&project](ObjectId id)
+							 {
+								 const auto track = project.trackById.find(id);
+								 return track == project.trackById.end() || track->second.type != TrackType::Folder;
+							 }),
+				folded.end());
+		}
+
 		void readSavedConfigurations(Project& project, const Json& json)
 		{
 			project.workspaces = workspacesFromJson(json.value("workspaces", Json::object()));   // before #163: none
@@ -3979,6 +4045,8 @@ namespace gnubase::engine
 			if (const Json extension = item.value("extension", Json(nullptr));
 				track.type == TrackType::Audio && extension.is_object())
 				track.extension = {extension.value("plugin", std::string()), extension.value("name", std::string())};
+			if (hasLanes(track.type)) // files from before #3371 solo none
+				track.soloLanes = soloLanesFromJson(item.value("soloLanes", Json::array()));
 			if (track.type == TrackType::Audio) // files from before #3373 have none
 				track.recordFolder = item.value("recordFolder", std::string());
 			// Files from before #195 have no quick controls.
@@ -5175,25 +5243,8 @@ namespace gnubase::engine
 				name != "lower" && view.value("linked", false)}; // before #542: none; the lower zone is never linked
 		// Files from before #166 have none.
 		project.trackVisibility = trackVisibilityFromJson(json.value("trackVisibility", Json::object()));
-		project.trackLayout = trackLayoutFromJson(json.value("trackLayout", Json::object())); // before #491: none
+		readTrackLayout(project, json);
 		readSavedConfigurations(project, json);
-		{
-			// Only the project's tracks and busses have heights and only folders fold: a hand-edited file's others are
-			// left out (#991).
-			std::map<ObjectId, double>& heights = project.trackLayout.heights;
-			for (auto height = heights.begin(); height != heights.end();)
-				height = project.trackById.count(height->first) != 0 || isBus(project, height->first)
-					? std::next(height)
-					: heights.erase(height);
-			std::vector<ObjectId>& folded = project.trackLayout.folded;
-			folded.erase(std::remove_if(folded.begin(), folded.end(),
-							 [&project](ObjectId id)
-							 {
-								 const auto track = project.trackById.find(id);
-								 return track == project.trackById.end() || track->second.type != TrackType::Folder;
-							 }),
-				folded.end());
-		}
 		// A file's track visibility is checked as trackVisibility.set checks it, and hidden folders hide
 		// the tracks inside them (#906).
 		sanitizeTrackVisibility(project);

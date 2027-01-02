@@ -90,6 +90,38 @@
 			min-width: 72dp;
 		}
 
+		/* The lanes' headers (docs/features/comping.md), rows as the automation tracks': the name, then Solo. */
+		.track-list .lane-row .lane-name
+		{
+			width: 120dp;
+			height: 18dp;
+			padding: 0 4dp;
+			box-sizing: border-box;
+			line-height: 18dp;
+		}
+
+		.track-list .lane-row .lane-solo
+		{
+			width: 22dp;
+			height: 18dp;
+			margin-left: 2dp;
+			padding: 0;
+			text-align: center;
+		}
+
+		/* The handle of the take under the mouse (docs/features/comping.md), in the middle of its lower border. */
+		.event-display .take-handle
+		{
+			display: none;
+			position: absolute;
+			pointer-events: none;
+		}
+
+		.event-display .take-handle.shown
+		{
+			display: block;
+		}
+
 		/* A chord or scale event is as high as its name, so that Resolve Display Conflicts has room for a second row
 		   (docs/features/chord-track.md). */
 		.chord-row .chord-event, .scale-row .scale-event
@@ -226,6 +258,9 @@
 					<div class="track-list-header">
 						<button id="add-track" command="project.addTrack" class="icon-only" data-i18n-title="toolbar.addTrack" onclick="gnubase.ui.command{command = 'project.addTrack'}"><svg class="icon" src="../icons/general-add.svg"/></button>
 						<button id="track-controls-settings" command="track.controlsSettings" class="icon-only" data-i18n-title="toolbar.trackControlsSettings" onclick="gnubase.ui.command{command = 'track.controlsSettings'}"><svg class="icon" src="../icons/general-settings.svg"/></button>
+						<button id="track-type-filter" menu="track-type-filter-menu" class="icon-only" data-i18n-help="help.trackList.typeFilter" data-i18n-title="trackVisibility.filterTip"><svg class="icon" src="../icons/general-filter.svg"/></button>
+						<button id="track-visibility-agents" menu="track-visibility-agents-menu" class="icon-only" data-i18n-help="help.trackList.agents" data-i18n-title="trackVisibility.agentsTip"><svg class="icon" src="../icons/track-visibility.svg"/></button>
+						<span id="visible-track-count" data-i18n-help="help.trackList.visibleTracks" data-i18n-title="trackVisibility.countTip"/>
 					</div>
 					<!-- The track controls preset in use, and Switch Presets (reference manual p. 191) -->
 					<div class="track-list-footer">
@@ -514,6 +549,7 @@
 				<menuitem command="track.createChordEventsSelected" data-i18n="menu.project.createChordEvents">Create Chord Events...</menuitem>
 				<menuitem command="track.mapToChordTrackSelected" data-i18n="menu.project.mapToChordTrack">Map to Chord Track...</menuitem>
 				<menuitem command="track.assignVoicesSelected" data-i18n="menu.project.assignVoicesToNotes">Assign Voices to Notes</menuitem>
+				<menuitem command="window.musicalScales" data-i18n="menu.project.musicalScales">Set up Musical Scales...</menuitem>
 				<menuitem command="window.chordEditor" data-i18n="menu.project.showHideChordEditor">Show/Hide Chord Editor</menuitem>
 			</menu>
 		</menuitem>
@@ -543,6 +579,10 @@
 				<menuseparator/>
 				<menuitem command="trackVersions.selectSameId" data-i18n="menu.project.selectTracksWithSameVersionId">Select Tracks with Same Version ID</menuitem>
 				<menuitem command="trackVersions.assignCommonId" data-i18n="menu.project.assignCommonVersionId">Assign Common Version ID</menuitem>
+				<menuseparator/>
+				<!-- To and from lanes (reference manual p. 237). -->
+				<menuitem command="trackVersions.toLanes" data-i18n="menu.project.createLanesFromVersions">Create Lanes from Versions</menuitem>
+				<menuitem command="trackVersions.fromLanes" data-i18n="menu.project.createVersionsFromLanes">Create Versions from Lanes</menuitem>
 				<menuseparator/>
 				<menuitem data-i18n-help="help.activateVersion" help-link="track-versions.md" id="track-versions-list-submenu"><span data-i18n="menu.project.activateVersion">Activate Version</span>
 					<menu id="track-versions-list"/>
@@ -815,6 +855,8 @@
 		<menuitem command="track.autoFades" data-i18n="menu.trackList.autoFadesSettings">Auto Fades Settings...</menuitem>
 		<menuitem command="track.controlsSettings" data-i18n="menu.trackList.trackControlsSettings">Track Controls Settings...</menuitem>
 	</menu>
+	<!-- The events stacked where a click on a take's handle is (reference manual p. 226), which ui::EventDisplay fills. -->
+	<menu data-i18n-help="help.toFront" help-link="comping.md" id="to-front-menu"/>
 	<!-- The parameter selector of an automation track, which ui::TrackList fills (reference manual p. 880) -->
 	<menu data-i18n-help="help.automationParameterMenu" id="automation-parameter-menu"/>
 	<!-- The automation panel's Automation Functions menu (reference manual p. 889, docs/features/automation-panel.md),
@@ -1202,6 +1244,10 @@
 		<menuitem class="hidden" data-i18n-help="help.toFront" help-link="comping.md" id="to-front-submenu"><span data-i18n="menu.eventDisplay.toFront">To Front</span>
 			<menu/>
 		</menuitem>
+		<!-- Set to Region lists the regions of the event's clip, such as a cycle recording's takes (p. 226). -->
+		<menuitem class="hidden" data-i18n-help="help.setToRegion" help-link="comping.md" id="to-region-submenu"><span data-i18n="menu.eventDisplay.setToRegion">Set to Region</span>
+			<menu/>
+		</menuitem>
 		<menuitem command="edit.toFront" data-i18n="menu.edit.eventsToFront">Events to Front</menuitem>
 		<menuitem command="edit.toBack" data-i18n="menu.edit.eventsToBack">Events to Back</menuitem>
 		<menuseparator/>
@@ -1215,5 +1261,20 @@
 		<menuitem id="suspend-auto-scroll" data-i18n="autoScroll.suspendWhenEditing">Suspend Auto-Scroll when Editing</menuitem>
 	</menu>
 	<menu id="track-visibility-configurations-menu"/>
+	<!-- Set Track Type Filter (reference manual pp. 58, 67-68): a check per track type the project has, filled by
+	     ui::TrackVisibility. -->
+	<menu data-i18n-help="help.trackList.typeFilter" help-link="track-visibility.md" id="track-type-filter-menu"/>
+	<!-- Set Track Visibility Agents (reference manual pp. 58, 67-68, 456-457). -->
+	<menu data-i18n-help="help.trackList.agents" help-link="track-visibility.md" id="track-visibility-agents-menu">
+		<menuitem agent="showAll" data-i18n="trackVisibility.agentShowAll">Show All Tracks</menuitem>
+		<menuitem agent="showSelected" data-i18n="trackVisibility.agentShowSelected">Show Only Selected Tracks</menuitem>
+		<menuitem agent="hideSelected" data-i18n="trackVisibility.agentHideSelected">Hide Selected Tracks</menuitem>
+		<menuitem agent="data-all" data-i18n="trackVisibility.agentDataAll">Show Tracks with Data</menuitem>
+		<menuitem agent="data-cursor" data-i18n="trackVisibility.agentDataCursor">Show Tracks with Data at the Cursor Position</menuitem>
+		<menuitem agent="data-locators" data-i18n="trackVisibility.agentDataLocators">Show Tracks with Data between the Locators</menuitem>
+		<menuseparator/>
+		<menuitem agent="undo" data-i18n="trackVisibility.agentUndo">Undo Visibility Change</menuitem>
+		<menuitem agent="redo" data-i18n="trackVisibility.agentRedo">Redo Visibility Change</menuitem>
+	</menu>
 </body>
 </rml>

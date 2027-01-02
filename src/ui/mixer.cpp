@@ -5346,6 +5346,15 @@ namespace gnubase::ui
 		}
 	}
 
+	void Mixer::OnDetach(Rml::Element* element)
+	{
+		if (element != m_strips.get())
+			return;
+		m_strips.reset();
+		m_stripOf.clear();
+		m_unfilled.clear();
+	}
+
 	void Mixer::ProcessEvent(Rml::Event& event)
 	{
 		if (m_latencyDialog && event.GetCurrentElement() == m_latencyDialog.get())

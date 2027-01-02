@@ -246,7 +246,8 @@ namespace
 	}
 
 	// Audits the open menu that selector names and every submenu it holds, opening each submenu in turn through the
-	// item that holds it, as the mouse does. Returns how many submenus it audited.
+	// item that holds it, as the mouse does. Items the menu hides, such as Set to Region without regions, have none to
+	// open. Returns how many submenus it audited.
 	int auditOpenedMenu(
 		test::UiApp& app, const std::string& selector, std::optional<ui::WindowId> window = std::nullopt)
 	{
@@ -261,7 +262,7 @@ namespace
 		int audited = 0;
 		for (const Json& item : children[0].value("children", Json::array()))
 		{
-			if (item.value("tag", std::string()) != "menuitem")
+			if (item.value("tag", std::string()) != "menuitem" || !item.value("visible", false))
 				continue;
 			const Json itemChildren = item.value("children", Json::array());
 			if (std::none_of(itemChildren.begin(), itemChildren.end(),
@@ -1629,9 +1630,12 @@ TEST_CASE("the project window's remaining menus have no untranslated text in pse
 	waitForElement(app, std::nullopt, "#right-zone .automation-functions");
 	CHECK(auditPopupMenu(app, "#right-zone .automation-functions", "automation-functions-menu") == 0);
 
-	// Track visibility: a configuration's name is user data on the button and in the menu.
+	// Track visibility: a configuration's name is user data on the button and in the menu. Move Configuration to
+	// Position opens with two configurations or more.
 	app.call("trackVisibility.set",
-		{{"configurations", {{{"name", "Mix"}, {"hidden", Json::array()}}}}, {"configuration", "Mix"}});
+		{{"configurations",
+			 {{{"name", "Mix"}, {"hidden", Json::array()}}, {{"name", "Drums"}, {"hidden", Json::array()}}}},
+			{"configuration", "Mix"}});
 	REQUIRE(app.waitUntil(
 		[&app]
 		{
@@ -1640,7 +1644,7 @@ TEST_CASE("the project window's remaining menus have no untranslated text in pse
 						.at("elements")
 						.empty();
 		}));
-	CHECK(auditPopupMenu(app, "#track-visibility-configurations", "track-visibility-configurations-menu") == 0);
+	CHECK(auditPopupMenu(app, "#track-visibility-configurations", "track-visibility-configurations-menu") == 1);
 
 	// Add Configuration and its name-taken message with the user's name in its own span.
 	click(app, std::nullopt, "#track-visibility-configurations");
@@ -1904,6 +1908,11 @@ TEST_CASE("the chord track dialogs have no untranslated text in pseudo mode", "[
 	auditAndCancel(app, "create-chord-events");
 	run(app, "track.mapToChordTrackSelected");
 	auditAndCancel(app, "map-to-chord-track");
+	app.call("settings.set",
+		{{"key", "midi.scales"},
+			{"value", {{"own", {{{"name", "Same as major"}, {"pitches", {2, 4, 5, 7, 9, 11}}}}}}}});
+	run(app, "window.musicalScales");
+	auditAndCancel(app, "musical-scales");
 
 	// The Follow Chord Track dialog, which the first mode chosen for a track opens.
 	app.call("track.add", {{"type", "chord"}});

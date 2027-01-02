@@ -1055,6 +1055,39 @@ namespace gnubase::engine
 			});
 
 		model.addEdit(engine,
+			{"event.setToRegion", 1,
+				"Set to Region (reference manual p. 226): makes an audio event play a region of its clip, such as "
+				"another "
+				"take of a cycle recording, whose clip has a region per take. The event keeps its position, lane and "
+				"place in the stack, starts in the clip where the region does and gets its length. Quantizing it goes "
+				"on "
+				"from there (quantize.reset). Refused for a locked event. Returns the event.",
+				objectSchema({{"event", integer}, {"region", integer}}, {"event", "region"}),
+				objectSchema({{"event", {{"type", "object"}}}}, {"event"}), false},
+			"Set to Region",
+			[&model](Project& project, CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				const auto id = parameters.at("event").get<ObjectId>();
+				const auto found = project.audioEvents.find(id);
+				require(found != project.audioEvents.end(), "no audio event " + std::to_string(id));
+				AudioEvent& event = found->second;
+				require(!isLocked(project, event), "event " + std::to_string(id) + " is locked");
+				const ClipRegion region = regionOf(project.clips.at(event.clip), parameters);
+				if (event.offset == region.start && event.length == region.end - region.start)
+				{
+					context.markUnchanged();
+					return Json{{"event", toJson(event)}};
+				}
+				// Its audio from before quantizing or slicing is another take's.
+				event.quantizeOrigin.reset();
+				event.sliceOrigin.reset();
+				event.slicedFrom = 0;
+				return model.runEdit("audioEvent.set", project,
+					{{"event", id}, {"offset", region.start}, {"length", region.end - region.start}}, context);
+			});
+
+		model.addEdit(engine,
 			{"clip.removeRegion", 1,
 				"Removes a region from a clip (Remove Region, reference manual p. 626). Emits clip.changed.",
 				objectSchema({{"clip", integer}, {"region", integer}}, {"clip", "region"}),
