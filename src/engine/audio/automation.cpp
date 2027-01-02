@@ -2051,6 +2051,20 @@ namespace gnubase::engine
 				std::array<float, g_maxFormatSpeakers> input{};
 				std::array<float, g_maxFormatSpeakers> speakersDecoded{};
 				std::array<float, g_maxFormatSpeakers> binauralDecoded{};
+				// Another set of head-related transfer functions in this graph than the one the graph before it
+				// played crossfades in over g_faderSmoothing, so that a new file or mode doesn't click (#190). The
+				// delay lines serve both while their components and taps are the same.
+				if (panning.binauralPrevious != nullptr)
+				{
+					const BinauralFilters* const previous = panning.binauralPrevious.get();
+					if (previous != m_binauralPrevious && previous != binauralFilters &&
+						previous->components == binauralFilters->components && previous->taps == binauralFilters->taps)
+					{
+						m_binauralPrevious = previous;
+						m_binauralFadeLength = m_smoothing > 0 ? m_smoothing : 256;
+						m_binauralFade = m_binauralFadeLength;
+					}
+				}
 				const bool canBinaural = binauralFilters != nullptr && binauralState != nullptr && to == 2 &&
 					from == binauralFilters->components && binauralState->components == binauralFilters->components &&
 					binauralState->taps == binauralFilters->taps &&
@@ -2085,13 +2099,28 @@ namespace gnubase::engine
 					}
 					const float headphoneMix =
 						canBinaural ? static_cast<float>(std::clamp(settings.decoderHeadphones, 0.0, 1.0)) : 0.0f;
+					if (m_binauralFade > 0)
+						--m_binauralFade;
 					if (canBinaural)
 					{
 						// The lines take every frame, also in Speakers mode, so that they hold the sound that played
 						// before the switch when the Headphones glide fades the speakers' decode into this one.
 						binauralPush(*binauralFilters, *binauralState, field);
 						if (headphoneMix > 0.0f)
+						{
 							binauralConvolve(*binauralFilters, *binauralState, binauralDecoded[0], binauralDecoded[1]);
+							if (m_binauralFade > 0 && m_binauralPrevious != nullptr &&
+								m_binauralPrevious != binauralFilters)
+							{
+								float oldLeft = 0.0f;
+								float oldRight = 0.0f;
+								binauralConvolve(*m_binauralPrevious, *binauralState, oldLeft, oldRight);
+								const auto past = static_cast<float>(m_binauralFade) /
+									static_cast<float>(std::max(m_binauralFadeLength, 1u));
+								binauralDecoded[0] = (binauralDecoded[0] * (1.0f - past)) + (oldLeft * past);
+								binauralDecoded[1] = (binauralDecoded[1] * (1.0f - past)) + (oldRight * past);
+							}
+						}
 					}
 					if (headphoneMix < 1.0f)
 					{
@@ -2523,8 +2552,8 @@ namespace gnubase::engine
 		std::shared_ptr<PreFaderTap> tap, Panner panner, PanLaw law, double pan, SurroundPan surround,
 		ChannelFormat output, SpeakerStates speakers, std::shared_ptr<const ConverterMatrix> converter)
 		: m_state(std::move(state)), m_slot(slot), m_gain(gain), m_tap(std::move(tap)),
-		  m_panning{panner, StereoPanner::Balance, false, law, output, {}, {}, {}, {}, speakers, false, -1, nullptr,
-			  nullptr, nullptr},
+		  m_panning{panner, StereoPanner::Balance, false, law, output, {}, {}, {}, {}, {}, speakers, false, -1,
+			  nullptr, nullptr, nullptr},
 		  m_pan(pan), m_surround(surround), m_converter(std::move(converter)),
 		  m_converterState(m_converter != nullptr ? m_state->cueSends[m_slot].converter : nullptr)
 	{

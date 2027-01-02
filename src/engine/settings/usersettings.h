@@ -48,6 +48,10 @@ namespace gnubase::engine::settings
 	inline constexpr Key<bool> g_linkStartStopSync{"link.startStopSync"};
 	inline constexpr Key<std::string> g_headTrackingDevice{"headTracking.device"};
 	inline constexpr Key<int64_t> g_headTrackingPort{"headTracking.port"};
+	// The Ambisonics decoder's binaural decoding (#190, reference manual pp. 860-861): Standard uses the built-in
+	// head-related transfer functions, File the measurements of the SOFA file that hrtf.file names.
+	inline constexpr Key<std::string> g_hrtfMode{"hrtf.mode"};
+	inline constexpr Key<std::string> g_hrtfFile{"hrtf.file"};
 	inline constexpr Key<bool> g_meterHoldOnStop{"meter.holdOnStop"};
 	inline constexpr Key<bool> g_meterMeasureLoudness{"meter.measureLoudness"};
 	inline constexpr Key<std::string> g_meterPosition{"meter.position"};

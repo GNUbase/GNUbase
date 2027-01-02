@@ -371,6 +371,10 @@ namespace gnubase::engine
 		// For Panner::Decoder in Headphones mode on a stereo destination: the built-in HRTF filters for the channel's
 		// Ambisonics order, computed with the graph off the audio thread, and the delay lines of this graph.
 		std::shared_ptr<const BinauralFilters> binaural;
+		// The filters the graph before this one decoded with, while it plays: another set of them crossfades into
+		// this one over g_faderSmoothing, as the Headphones switch glides, so that the change doesn't click (#190).
+		// Only a set of the same components and taps, which the delay lines serve as well.
+		std::shared_ptr<const BinauralFilters> binauralPrevious;
 		std::shared_ptr<BinauralState> binauralState;
 		// The head tracking orientation that the decoder turns the sound field by while decoderHeadTracking is on.
 		const HeadTracking* headTracking = nullptr;
@@ -508,6 +512,11 @@ namespace gnubase::engine
 		RotationGains m_rotationTo{};
 		uint32_t m_rotationDone = 0;
 		uint32_t m_rotationLength = 0;
+		// The filters of the graph before this one that the decoder crossfades from, and the frames the fade has left:
+		// a graph that carries another set of head-related transfer functions fades it in (#190).
+		const BinauralFilters* m_binauralPrevious = nullptr;
+		uint32_t m_binauralFade = 0;
+		uint32_t m_binauralFadeLength = 0;
 		uint32_t m_rotationRamp = 0;
 		bool m_rotationDirty = false;
 		bool m_rotationUsed = false;
@@ -598,8 +607,10 @@ namespace gnubase::engine
 		StripSections sections;
 		std::shared_ptr<ChannelFader> fader = std::make_shared<ChannelFader>();
 		// Command thread: the binaural decoder's delay lines of the last graph that had any, handed to a new graph
-		// when the filters have the same components and taps so that the convolution goes on without a gap.
+		// when the filters have the same components and taps so that the convolution goes on without a gap, and the
+		// filters of the last graph that decoded, which the new one crossfades from when it carries another set.
 		std::shared_ptr<BinauralState> binauralState;
+		std::shared_ptr<const BinauralFilters> binaural;
 		// Audio thread: an input or output bus's fader, as a linear gain. The bus node's BusStrip glides along it, and
 		// it keeps across graph rebuilds, so a bus.set volume while playing ramps instead of jumping. -1 before the
 		// bus's first block, which takes the volume at once (#2950).

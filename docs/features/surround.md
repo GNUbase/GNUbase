@@ -133,21 +133,39 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
 - **Binaural decoding** (`decoderHeadphones`, pp. 858-861). In Headphones mode a stereo destination's two outputs carry
   the binaural signals for the left and the right ear instead of the two speakers' decoding: the decoder's flips, Front
   Focus and its head tracking or yaw, pitch and roll turn apply first, then every Ambisonics component is convolved with
-  a filter for each ear, and the output gain and fader apply as in Speakers mode. The filters come from the built-in
-  head-related transfer function set (`src/engine/audio/hrtf.h`), derived from the SADIE II Database's KU100
-  measurements (Apache-2.0, [third-party.md](../third-party.md), `resources/hrtf/README.md`): a 26-point Lebedev grid of
-  virtual loudspeakers for each Ambisonics order, with max-rE weights, normalized to an average power of 1 over the
-  sphere, 256 taps at 48 kHz and resampled to the project's sample rate with the sample-rate converter when the graph is
-  built. A source on the left is louder on the left ear and one on the right on the right ear; with the head turned, the
-  field turns before the convolution, so a source in front of the turned head is heard in front. On a mono or wider
-  destination the decoder keeps decoding to its speakers. The built-in set is in Git LFS; the filters are computed off
-  the audio thread and the convolution's delay lines belong to the graph: a graph whose filters have the same components
-  and taps takes the previous graph's lines over, so the sound goes on across a graph change, and any other gets its
-  own, so the graph still playing keeps its lines. The convolution sums in sixteen fixed partial sums in a loop over the
-  lanes, so it vectorizes on every compiler and gives the same result everywhere. While the decoder plays, the delay
-  lines take every frame, so they hold the sound that played before the switch when Headphones glides over 5 ms: the
-  speakers' decode fades into the binaural one with the switch's value, so the switch neither clicks nor drops out, and
-  processing allocates nothing.
+  a filter for each ear, and the output gain and fader apply as in Speakers mode. A source on the left is louder on the
+  left ear and one on the right on the right ear; with the head turned, the field turns before the convolution, so a
+  source in front of the turned head is heard in front. On a mono or wider destination the decoder keeps decoding to its
+  speakers. The filters come from the built-in head-related transfer function set in Standard mode, derived from the
+  SADIE II Database's KU100 measurements (Apache-2.0, [third-party.md](../third-party.md), `resources/hrtf/README.md`):
+  a 26-point Lebedev grid of virtual loudspeakers for each Ambisonics order, with max-rE weights, normalized to an
+  average power of 1 over the sphere, 256 taps at 48 kHz and resampled to the project's sample rate with the sample-rate
+  converter when the graph is built. File mode takes them from the user's SOFA file instead: see the next point. The
+  built-in set is in Git LFS; the filters are computed off the audio thread and the convolution's delay lines belong to
+  the graph: a graph whose filters have the same components and taps takes the previous graph's lines over, so the sound
+  goes on across a graph change, and any other gets its own, so the graph still playing keeps its lines. The convolution
+  sums in sixteen fixed partial sums in a loop over the lanes, so it vectorizes on every compiler and gives the same
+  result everywhere. While the decoder plays, the delay lines take every frame, so they hold the sound that played
+  before the switch when Headphones glides over 5 ms: the speakers' decode fades into the binaural one with the switch's
+  value, so the switch neither clicks nor drops out, and processing allocates nothing.
+- **Head-related transfer functions from a SOFA file** (`hrtf.mode`, `hrtf.file`, p. 860). Headphones mode decodes with
+  the built-in set or with the measurements of a SOFA file (AES69), which `hrtf.set` loads and which the user settings
+  `hrtf.mode` (`standard` or `file`) and `hrtf.file` (an absolute path, empty for none) keep: the choice is the user's,
+  as the rest of the control room's are, and not the project's. `hrtf.get` gives the mode, the file, `available`,
+  whether the decoder plays the file's measurements, and `error`, why it does not. Without a file, or with one that
+  cannot be used, File mode plays the built-in set and says why, and the render is the built-in one's bit for bit. The
+  filters are made as the built-in set's are: the measurements closest to the 26 directions of the decoder's grid,
+  combined with max-rE weights into one filter per component and ear, normalized to an average power of 1 over the
+  sphere and resampled to the project's sample rate with the sample-rate converter (`src/engine/audio/hrtfsource.h`, the
+  reader is libmysofa under `ext/libmysofa`). A file from outside is untrusted: at most 64 MB, 8192 measurements and
+  4096 taps are read, a measurement may lie at most 30 degrees from a grid direction, the file must hold two ears and a
+  sample rate between 8 and 384 kHz, and anything else is refused with a message instead of played. Reading the file,
+  resampling its measurements and making the filters happen on the command thread, while the graph is built; a new mode
+  or file makes the engine build the graph again, and the graph that plays keeps the filters it was built with. A graph
+  that carries another set than the one before it crossfades into it over 5 ms, as the Headphones switch glides, while
+  both sets have the same components and taps and the graph's delay lines serve both. The file's measurements are kept
+  until the mode, the path or the file itself changes, and another file that takes its place is remembered, so going
+  back to it reads nothing again.
 - **Head-locked signals** (`decoderSideChain`, pp. 861, 865). An Ambisonics channel's `decoderSideChain` names the
   channel whose post-fader audio goes into the decoder's side-chain input, or 0 for none: typically a group channel
   the background music plays into, whose own output plays nowhere. The decoder adds that audio to its output after
@@ -285,34 +303,36 @@ settings (the manual does not exclude it).
   disabled speakers, including a source moving across the middle with C disabled, solo and mute that keep the others'
   level, and Ambisonics ignoring the states; Ambisonics encoding in ACN and SN3D up to the fourth order, conversion
   between AmbiX and FuMa with each maxN weight measured over the sphere, decoding for 5.1, stereo and mono by order, and
-  rotation; the Field Size of an Ambisonics panner, which plays its sources farther away and quieter by the inverse
-  of the distance and leaves a speaker destination alone; the panner through the engine on 5.1, 7.1.4 and 3OA
-  busses; its bypass, which leaves out the speaker states
-  too; its parameters, automation without steps and gliding changes; undo, saving, linking and refused values; the
-  speaker states through `channel.set`, undone, saved, linked with the pan by the flags given and refused where there is
-  no panner, and gliding the gains over 5 ms when they change while it plays; the Object Mode's speaker zones, Speaker
-  Snap and Object Size on the gains, through `channel.set`, undone,
-  saved, refused as an empty list and shaping the output only on an object's source track, also after the object is
-  removed and undone, and their gains gliding over 5 ms while Object Size is dragged and a snapped position moves;
-  interleaved and split exports of 7.1.4; the Ambisonics Rotator and Converter on group channels; the Ambisonics
-  decoder's flips, gain, LFE also across a graph change, Front Focus's weighting of directions on stereo and 5.1, also
-  with a small sector and smooth azimuth steps, the facing direction Follow Head uses, yaw, pitch and roll turning the
-  sound field, head tracking turning it and Follow Head's sector, the first turn starting from no rotation, a yaw, head
-  tracking and Follow Head glide, gliding switches, exports left unturned and listed parameters; its Headphones mode
-  decoding binaurally on a stereo destination, with left and right sources on their ears, Flip L/R swapping them, output
-  gain, a centered front and fourth order, a yaw of 90 degrees turning the front to one ear, on wider destinations
-  keeping the speakers' decode; the head-locked signal of its side-chain staying unturned while the field turns, its
-  gain, the source and Head-Lock saved and undone, playing through an insert before the fader, heard when the channel
-  that decodes or the signal's own track is soloed either way, carried by an export that leaves a channel before it
-  out, taken away with its source or when the channel stops decoding, a source refused that would make a loop or has no
-  audio, and a Head-Lock change gliding while it plays; `tests/trackpresets_tests.cpp` and
-  `tests/dawproject_tests.cpp` leave the source behind in the project it was made in, where a track comes from another
-  project, and where a file names a source that is gone, has no audio or makes a loop; the Headphones switch gliding
-  without a click or a gap, the channel's order switched
-  while it plays on a device, delay lines for 1OA at 192 kHz not used for 3OA at 48 kHz, and the built-in HRTF filters
-  for every order and sample rate with the same response at 44.1, 48 and 96 kHz up to 16 kHz; a `[benchmark]` test
-  reporting the convolution's real-time cost; and 25-component fourth-order Ambisonics through the strip's low cut,
-  limiter and meter, a bypassed plugin's delay, and an export imported again onto a 4OA track.
+  rotation; the Field Size of an Ambisonics panner, which plays its sources farther away and quieter by the inverse of
+  the distance and leaves a speaker destination alone; the panner through the engine on 5.1, 7.1.4 and 3OA busses; its
+  bypass, which leaves out the speaker states too; its parameters, automation without steps and gliding changes; undo,
+  saving, linking and refused values; the speaker states through `channel.set`, undone, saved, linked with the pan by
+  the flags given and refused where there is no panner, and gliding the gains over 5 ms when they change while it plays;
+  the Object Mode's speaker zones, Speaker Snap and Object Size on the gains, through `channel.set`, undone, saved,
+  refused as an empty list and shaping the output only on an object's source track, also after the object is removed and
+  undone, and their gains gliding over 5 ms while Object Size is dragged and a snapped position moves; interleaved and
+  split exports of 7.1.4; the Ambisonics Rotator and Converter on group channels; the Ambisonics decoder's flips, gain,
+  LFE also across a graph change, Front Focus's weighting of directions on stereo and 5.1, also with a small sector and
+  smooth azimuth steps, the facing direction Follow Head uses, yaw, pitch and roll turning the sound field, head
+  tracking turning it and Follow Head's sector, the first turn starting from no rotation, a yaw, head tracking and
+  Follow Head glide, gliding switches, exports left unturned and listed parameters; its Headphones mode decoding
+  binaurally on a stereo destination, with left and right sources on their ears, Flip L/R swapping them, output gain, a
+  centered front and fourth order, a yaw of 90 degrees turning the front to one ear, on wider destinations keeping the
+  speakers' decode; the head-locked signal of its side-chain staying unturned while the field turns, its gain, the
+  source and Head-Lock saved and undone, playing through an insert before the fader, heard when the channel that decodes
+  or the signal's own track is soloed either way, carried by an export that leaves a channel before it out, taken away
+  with its source or when the channel stops decoding, a source refused that would make a loop or has no audio, and a
+  Head-Lock change gliding while it plays; `tests/trackpresets_tests.cpp` and `tests/dawproject_tests.cpp` leave the
+  source behind in the project it was made in, where a track comes from another project, and where a file names a source
+  that is gone, has no audio or makes a loop; the Headphones switch gliding without a click or a gap, the channel's
+  order switched while it plays on a device, delay lines for 1OA at 192 kHz not used for 3OA at 48 kHz, and the built-in
+  HRTF filters for every order and sample rate with the same response at 44.1, 48 and 96 kHz up to 16 kHz; a
+  `[benchmark]` test reporting the convolution's real-time cost; and 25-component fourth-order Ambisonics through the
+  strip's low cut, limiter and meter, a bypassed plugin's delay, and an export imported again onto a 4OA track. The
+  decoder's head-related transfer functions from a SOFA file: a left and a right source on their ears, a file at another
+  sample rate resampled to the project's, the built-in set playing bit for bit the same while File mode has no file, a
+  path that leads nowhere, a file that is not a SOFA file and a truncated one, each refused with a message, the file's
+  measurements then playing, and the render bit-identical with one, two and four processing threads.
 - `tests/formatconverter_tests.cpp`: the converter's defaults are the downmix tables gain for gain, for every pair of
   speaker formats, and it takes the place of the panner exactly where a wider channel reaches a narrower one; its
   levels, its input and output solo and mute, its solo buttons, its listens and the Lt/Rt matrix shape the downmix; the

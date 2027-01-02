@@ -1237,8 +1237,11 @@ namespace gnubase::engine
 		const bool prefetching = prefetchLevel().has_value();
 		if (m_device && prefetchLevel() != m_prefetchLevel)
 			applyPrefetch(m_device->running());
+		// Another set of head-related transfer functions for the decoder needs a graph that carries it (#190).
+		const bool hrtfChanged = m_hrtf.takeChanged();
 		if (m_device &&
-			(m_snapshots.latest().revision != m_revision || autoMonitoring() != m_autoMonitoring || controlRoomMoved ||
+			(hrtfChanged || m_snapshots.latest().revision != m_revision || autoMonitoring() != m_autoMonitoring ||
+				controlRoomMoved ||
 				listenGains() != m_listenGains || m_settings.get(settings::g_audioMutePreSends) != m_mutePreSends ||
 				meterPosition() != m_meterPosition || eqQuick() != m_eqQuick || deviceOutputs() != m_deviceOutputs ||
 				m_settings.value("audio.externalEffects") != m_externalEffects ||
@@ -3405,10 +3408,12 @@ namespace gnubase::engine
 				decodeGains =
 					std::make_shared<std::vector<float>>(conversionGains(channel.format, channel.panned, 1.0));
 			std::shared_ptr<const BinauralFilters> binaural;
+			// The filters the graph before this one decoded with, for the crossfade to the ones above (#190).
+			std::shared_ptr<const BinauralFilters> binauralPrevious;
 			std::shared_ptr<BinauralState> binauralState;
 			if (channel.panner == Panner::Decoder && channel.panned == ChannelFormat::Stereo)
 			{
-				binaural = binauralFilters(ambisonicsOrder(channel.format), snapshot.sampleRate);
+				binaural = m_hrtf.filters(ambisonicsOrder(channel.format), snapshot.sampleRate);
 				if (binaural)
 				{
 					const size_t needed = binaural->components * binaural->taps * 2;
@@ -3422,6 +3427,13 @@ namespace gnubase::engine
 					}
 					binauralState = state->binauralState;
 				}
+				binauralPrevious = std::exchange(state->binaural, binaural);
+				if (binauralPrevious == binaural)
+					binauralPrevious.reset();
+			}
+			else
+			{
+				state->binaural.reset();
 			}
 			if (!binauralState)
 				state->binauralState.reset();
@@ -3447,7 +3459,8 @@ namespace gnubase::engine
 				prepareConverterGains(state->converterGains, converter->gains);
 			}
 			const Panning panning{channel.panner, channel.stereoPanner, channel.panBypass, snapshot.panLaw,
-				channel.panned, decodeGains, binaural, binauralState, &m_headTracking, channel.sections.speakers,
+				channel.panned, decodeGains, binaural, binauralPrevious, binauralState, &m_headTracking,
+				channel.sections.speakers,
 				channel.objectMode,
 				channel.panner == Panner::Decoder && channel.decoderSideChain >= 0
 					? static_cast<int>(g_decoderSideChainInput)
@@ -3588,7 +3601,7 @@ namespace gnubase::engine
 				strip->pan(saved,
 					{saved.panner, saved.linkPan ? channel.stereoPanner : saved.stereo,
 						saved.linkPan && channel.panBypass, snapshot.panLaw,
-						saved.panner == Panner::Surround ? target : ChannelFormat::None, {}, {}, {}, {}, saved.speakers,
+						saved.panner == Panner::Surround ? target : ChannelFormat::None, {}, {}, {}, {}, {}, saved.speakers,
 						false, -1, nullptr, nullptr, nullptr},
 					positions);
 				desc.nodes[sendNode++].processor = std::move(strip);
@@ -6609,6 +6622,7 @@ namespace gnubase::engine
 		m_midi.registerCommands(engine);
 		m_controlRoom.registerCommands(engine);
 		m_headTracking.registerCommands(engine);
+		m_hrtf.registerCommands(engine);
 		m_sync.registerCommands(engine, m_midi);
 		m_link.registerCommands(engine, [this] { return m_transport.playing(); });
 		registerMidiTapCommands(engine);

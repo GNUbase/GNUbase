@@ -175,6 +175,41 @@ target_compile_definitions(miniz PUBLIC MINIZ_NO_TIME)
 # miniz adds /Zi: its files share one .pdb, which compiles through sccache can't write in parallel. Four small files,
 # so they skip the compiler cache.
 set_target_properties(miniz PROPERTIES C_COMPILER_LAUNCHER "")
+# libmysofa reads SOFA files, which hold measured HRTFs, for the Ambisonics decoder (#190, features/surround.md). Its
+# own CMake files want zlib and, on Windows, nuget to fetch it, and their tests are off in this copy: we compile its
+# sources here instead, and miniz's zlib-compatible interface stands in for zlib. Static, and only what the reader
+# needs (no programs, samples or tests).
+add_library(mysofa STATIC
+	ext/libmysofa/src/hdf/btree.c
+	ext/libmysofa/src/hdf/dataobject.c
+	ext/libmysofa/src/hdf/fractalhead.c
+	ext/libmysofa/src/hdf/gcol.c
+	ext/libmysofa/src/hdf/gunzip.c
+	ext/libmysofa/src/hdf/superblock.c
+	ext/libmysofa/src/hrtf/cache.c
+	ext/libmysofa/src/hrtf/check.c
+	ext/libmysofa/src/hrtf/easy.c
+	ext/libmysofa/src/hrtf/interpolate.c
+	ext/libmysofa/src/hrtf/kdtree.c
+	ext/libmysofa/src/hrtf/lookup.c
+	ext/libmysofa/src/hrtf/loudness.c
+	ext/libmysofa/src/hrtf/minphase.c
+	ext/libmysofa/src/hrtf/neighbors.c
+	ext/libmysofa/src/hrtf/reader.c
+	ext/libmysofa/src/hrtf/resample.c
+	ext/libmysofa/src/hrtf/spherical.c
+	ext/libmysofa/src/hrtf/tools.c
+	ext/libmysofa/src/resampler/speex_resampler.c)
+# The headers libmysofa's configure step would generate, and zlib's interface: see cmake/libmysofa-shim.
+target_include_directories(mysofa SYSTEM PUBLIC ${PROJECT_SOURCE_DIR}/ext/libmysofa/src/hrtf
+	${PROJECT_SOURCE_DIR}/cmake/libmysofa-shim PRIVATE ${PROJECT_SOURCE_DIR}/ext/libmysofa/src)
+target_link_libraries(mysofa PUBLIC miniz $<$<PLATFORM_ID:Linux>:m>)
+# Its C sources are checked as they are, without our warnings, so it gets the same treatment as the other ext/ folders.
+target_compile_options(mysofa PRIVATE $<$<C_COMPILER_ID:MSVC>:/W0> $<$<NOT:$<C_COMPILER_ID:MSVC>>:-w>)
+# It reads files from outside, so the sanitizer builds check it too; the flags are GCC's and Clang's, not MSVC's.
+if(GNUBASE_SANITIZERS AND NOT MSVC)
+	gnubase_sanitize(mysofa)
+endif()
 # cpp-httplib for the MCP server's HTTP transport: header-only, without TLS or compression.
 add_library(cpp-httplib INTERFACE)
 target_include_directories(cpp-httplib SYSTEM INTERFACE ${PROJECT_SOURCE_DIR}/ext/cpp-httplib)

@@ -147,6 +147,12 @@ namespace gnubase::engine
 	// average over all directions; LFE stays silent. An order meets another component by component.
 	std::vector<float> ambisonicsGains(ChannelFormat from, ChannelFormat to);
 
+	// The gains of a direction in Ambisonics' axes, x to the front, y to the left and z up and of any length, in the
+	// components of the Ambisonics sound field: the real spherical harmonics (ACN order, SN3D) up to the fourth order
+	// that encode a source there, as the panner does. All zero for a direction of no length, which has none.
+	// Real-time safe; no allocations.
+	void ambisonicsHarmonics(double x, double y, double z, std::array<double, g_maxFormatSpeakers>& gains) noexcept;
+
 	// gains[to][from] for the components of a sound field as a listener hears it whose head turned to the right by yaw,
 	// then up by pitch, then towards the right shoulder by roll, in degrees. Real-time safe.
 	using RotationGains = std::array<std::array<float, g_maxFormatSpeakers>, g_maxFormatSpeakers>;

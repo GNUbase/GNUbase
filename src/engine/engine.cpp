@@ -596,6 +596,7 @@ namespace gnubase::engine
 		m_audio->syncSettingsChanged();
 		m_audio->link().apply(m_settings->get(settings::g_linkEnabled), m_settings->get(settings::g_linkStartStopSync));
 		m_audio->headTracking().apply(context);
+		m_audio->hrtf().apply(context);
 		m_audio->applyTransportModes();
 		m_audio->setMeterResetOnStart(m_settings->get(settings::g_meterResetOnStart));
 		m_audio->setMeterLoudness(

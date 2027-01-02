@@ -18,7 +18,10 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <numeric>
@@ -2714,5 +2717,206 @@ TEST_CASE("a decoder yaw change while playing glides", "[integration]")
 			{{"decoderHeadTracking", true}, {"decoderFrontFocus", true}, {"decoderOffFocus", -24.0},
 				{"decoderSize", 30.0}, {"decoderFollowHead", true}});
 		steps(room, 4, [&] { run(room.client, "headTracking.set", {{"yaw", 90.0}}); });
+	}
+}
+
+namespace
+{
+	// A small SOFA file that tools/hrtf/make_test_sofa.py writes from made-up measurements, at 48 or 44.1 kHz.
+	std::string sofaFile(const char* name)
+	{
+		return (std::filesystem::path(GNUBASE_TEST_DATA_DIR) / "hrtf" / name).u8string();
+	}
+
+	// A stereo room whose 1OA group the decoder decodes binaurally, for a source at pan.
+	class SofaRoom
+	{
+	public:
+		explicit SofaRoom(double pan) : room("stereo", "mono", 2000.0)
+		{
+			group = decodedGroup(room, "1OA");
+			room.set({{"pan", pan}, {"surround", {{"front", 0.0}}}});
+			setDecoder(room, group, {{"decoderHeadphones", true}});
+		}
+
+		// hrtf.set, which chooses the decoder's head-related transfer functions.
+		Json set(Json parameters) { return run(room.client, "hrtf.set", std::move(parameters)); }
+
+		// The level of the left and the right ear of a render.
+		std::vector<double> ears()
+		{
+			run(room.client, "audio.render", {{"frames", 4000}});
+			return room.levels(2, 500, g_frames);
+		}
+
+		// Both ears' samples of a render, one after the other.
+		std::vector<float> samples()
+		{
+			run(room.client, "audio.render", {{"frames", 4000}});
+			std::vector<float> both = room.output(2, 0, 4000);
+			const std::vector<float> right = room.output(3, 0, 4000);
+			both.insert(both.end(), right.begin(), right.end());
+			return both;
+		}
+
+		Room room;
+		ObjectId group = 0;
+	};
+
+	// The bytes of a file.
+	std::string bytes(const std::filesystem::path& file)
+	{
+		std::ifstream stream(file, std::ios::binary);
+		return std::string((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
+	}
+
+	void writeBytes(const std::filesystem::path& file, const std::string& data)
+	{
+		std::ofstream stream(file, std::ios::binary);
+		stream.write(data.data(), static_cast<std::streamsize>(data.size()));
+	}
+}
+
+TEST_CASE("a SOFA file gives the decoder its own head-related transfer functions", "[integration]")
+{
+	// The file's responses arrive at the ear on the side of a source first and loudest, so a source hard left is
+	// louder in the left ear and one hard right in the right ear.
+	{
+		SofaRoom room(-1.0);
+		const Json state = room.set({{"mode", "file"}, {"file", sofaFile("decoder-48000hz.sofa")}});
+		CHECK(state.at("mode") == "file");
+		CHECK(state.at("file") == sofaFile("decoder-48000hz.sofa"));
+		CHECK(state.at("available") == true);
+		CHECK(state.at("error").get<std::string>().empty());
+		CHECK(run(room.room.client, "hrtf.get").at("available") == true);
+		const std::vector<double> ears = room.ears();
+		REQUIRE(ears[0] > 0.01);
+		CHECK(ears[0] > 1.5 * ears[1]);
+	}
+	{
+		SofaRoom room(1.0);
+		REQUIRE(room.set({{"mode", "file"}, {"file", sofaFile("decoder-48000hz.sofa")}}).at("available") == true);
+		const std::vector<double> ears = room.ears();
+		REQUIRE(ears[1] > 0.01);
+		CHECK(ears[1] > 1.5 * ears[0]);
+	}
+	// The file's measurements are the decoder's own: they don't decode like the built-in set does.
+	{
+		SofaRoom room(-1.0);
+		const std::vector<double> builtIn = room.ears();
+		REQUIRE(room.set({{"file", sofaFile("decoder-48000hz.sofa")}}).at("available") == true);
+		CHECK(room.set({{"mode", "file"}}).at("available") == true);
+		const std::vector<double> file = room.ears();
+		CHECK(file[0] != Approx(builtIn[0]).margin(1e-3));
+	}
+}
+
+TEST_CASE("a SOFA file at another sample rate is resampled to the project's", "[integration]")
+{
+	// The project plays at 48 kHz and the file measures at 44.1: its responses are resampled, and the ears still
+	// separate a source on their side.
+	SofaRoom left(-1.0);
+	REQUIRE(left.set({{"mode", "file"}, {"file", sofaFile("decoder-44100hz.sofa")}}).at("available") == true);
+	const std::vector<double> ears = left.ears();
+	REQUIRE(ears[0] > 0.01);
+	CHECK(ears[0] > 1.5 * ears[1]);
+	SofaRoom right(1.0);
+	REQUIRE(right.set({{"mode", "file"}, {"file", sofaFile("decoder-44100hz.sofa")}}).at("available") == true);
+	const std::vector<double> other = right.ears();
+	REQUIRE(other[1] > 0.01);
+	CHECK(other[1] > 1.5 * other[0]);
+}
+
+TEST_CASE("File mode plays the built-in transfer functions when the file cannot be read", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	SofaRoom room(-1.0);
+	const std::vector<float> builtIn = room.samples();
+	REQUIRE(!builtIn.empty());
+	// No file yet: File mode says so and the built-in set plays, bit for bit the same.
+	const Json noFile = room.set({{"mode", "file"}});
+	CHECK(noFile.at("mode") == "file");
+	CHECK(noFile.at("available") == false);
+	CHECK_THAT(noFile.at("error").get<std::string>(), ContainsSubstring("no SOFA file"));
+	CHECK(room.samples() == builtIn);
+	// A path that leads nowhere.
+	const Json missing = room.set({{"file", (dir.path() / "nothing.sofa").u8string()}});
+	CHECK(missing.at("available") == false);
+	CHECK(!missing.at("error").get<std::string>().empty());
+	CHECK(room.samples() == builtIn);
+	// A file that is not a SOFA file at all.
+	const std::filesystem::path broken = dir.path() / "broken.sofa";
+	writeBytes(broken, std::string(4096, 'Z'));
+	const Json refused = room.set({{"file", broken.u8string()}});
+	CHECK(refused.at("available") == false);
+	CHECK_THAT(refused.at("error").get<std::string>(), ContainsSubstring("not a SOFA file"));
+	CHECK(room.samples() == builtIn);
+	// A truncated file: the first half of one that works.
+	const std::string whole = bytes(sofaFile("decoder-48000hz.sofa"));
+	REQUIRE(whole.size() > 4096);
+	const std::filesystem::path truncated = dir.path() / "truncated.sofa";
+	writeBytes(truncated, whole.substr(0, whole.size() / 2));
+	const Json cut = room.set({{"file", truncated.u8string()}});
+	CHECK(cut.at("available") == false);
+	CHECK(!cut.at("error").get<std::string>().empty());
+	CHECK(room.samples() == builtIn);
+	// The whole file plays, and sounds like the file rather than like the built-in set.
+	CHECK(room.set({{"file", sofaFile("decoder-48000hz.sofa")}}).at("available") == true);
+	const std::vector<float> file = room.samples();
+	REQUIRE(file.size() == builtIn.size());
+	CHECK(file != builtIn);
+}
+
+TEST_CASE("the decoder's SOFA filters render bit-identically with any number of processing threads", "[integration]")
+{
+	const auto render = [](int threads)
+	{
+		SofaRoom room(-1.0);
+		run(room.room.client, "audio.setProcessing", {{"threads", threads}});
+		REQUIRE(room.set({{"mode", "file"}, {"file", sofaFile("decoder-48000hz.sofa")}}).at("available") == true);
+		return room.samples();
+	};
+	const std::vector<float> one = render(1);
+	REQUIRE(!one.empty());
+	bool sound = false;
+	for (const float sample : one)
+		sound = sound || sample != 0.0f;
+	REQUIRE(sound);
+	for (const int threads : {2, 4})
+	{
+		CAPTURE(threads);
+		const std::vector<float> many = render(threads);
+		REQUIRE(many.size() == one.size());
+		CHECK(std::memcmp(many.data(), one.data(), one.size() * sizeof(float)) == 0);
+	}
+}
+
+TEST_CASE("another set of head-related transfer functions crossfades while the decoder plays", "[integration]")
+{
+	// The two files measure the same way, so their filters have the same components and taps and the decoder's delay
+	// lines serve both: the set that takes over fades in over 5 ms, as the Headphones switch does, and neither ear
+	// steps at a block's edge.
+	SofaRoom room(-1.0);
+	REQUIRE(room.set({{"mode", "file"}, {"file", sofaFile("decoder-48000hz.sofa")}}).at("available") == true);
+	run(room.room.client, "transport.play");
+	run(room.room.client, "audio.render", {{"frames", 4092}});
+	REQUIRE(room.set({{"file", sofaFile("decoder-48000hz-flipped.sofa")}}).at("available") == true);
+	run(room.room.client, "audio.render", {{"frames", 600}});
+	run(room.room.client, "transport.stop");
+	for (const int output : {2, 3})
+	{
+		const std::vector<float> samples = room.room.output(output, 0, 4692);
+		double peak = 0.0;
+		double most = 0.0;
+		for (size_t i = 0; i < samples.size(); ++i)
+		{
+			peak = std::max(peak, static_cast<double>(std::abs(samples[i])));
+			if (i > 0)
+				most = std::max(most, static_cast<double>(std::abs(samples[i] - samples[i - 1])));
+		}
+		INFO("peak " << peak << " step " << most);
+		const double steepest = peak * (2.0 * g_pi * 2000.0 / 48000.0);
+		CHECK(peak > 0.05);
+		CHECK(most < steepest + (peak * 0.02) + 0.01);
 	}
 }

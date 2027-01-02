@@ -156,31 +156,12 @@ namespace gnubase::engine
 			}
 		}
 
-		// The real spherical harmonics (ACN order, SN3D) up to the fourth order in the direction of a point.
+		// The direction of a point in the room in Ambisonics' axes: x to the front, y to the left, z up.
 		void encodeDirection(const RoomPosition& at, Gains& gains) noexcept
 		{
-			// Ambisonics' axes: x to the front, y to the left, z up.
 			const double length = std::sqrt((at.x * at.x) + (at.y * at.y) + (at.z * at.z));
 			const double scale = length > 0.0 ? 1.0 / length : 0.0;
-			const double x = at.y * scale;
-			const double y = -at.x * scale;
-			const double z = at.z * scale;
-			const double r3 = std::sqrt(3.0);
-			const double z2 = z * z;
-			const double xy = x * y;
-			const double xx = x * x;
-			const double yy = y * y;
-			gains = {1.0, y, z, x, r3 * xy, r3 * y * z, ((3.0 * z2) - 1.0) / 2.0, r3 * x * z, r3 / 2.0 * (xx - yy),
-				std::sqrt(5.0 / 8.0) * y * ((3.0 * xx) - yy), std::sqrt(15.0) * xy * z,
-				std::sqrt(3.0 / 8.0) * y * ((5.0 * z2) - 1.0), z * ((5.0 * z2) - 3.0) / 2.0,
-				std::sqrt(3.0 / 8.0) * x * ((5.0 * z2) - 1.0), std::sqrt(15.0) / 2.0 * z * (xx - yy),
-				std::sqrt(5.0 / 8.0) * x * (xx - (3.0 * yy)), std::sqrt(35.0) / 2.0 * xy * (xx - yy),
-				std::sqrt(35.0 / 8.0) * z * y * ((3.0 * xx) - yy), std::sqrt(5.0) / 2.0 * xy * ((7.0 * z2) - 1.0),
-				std::sqrt(5.0 / 8.0) * y * z * ((7.0 * z2) - 3.0), ((35.0 * z2 * z2) - (30.0 * z2) + 3.0) / 8.0,
-				std::sqrt(5.0 / 8.0) * x * z * ((7.0 * z2) - 3.0),
-				std::sqrt(5.0) / 4.0 * ((7.0 * z2) - 1.0) * (xx - yy),
-				std::sqrt(35.0 / 8.0) * z * x * (xx - (3.0 * yy)),
-				std::sqrt(35.0) / 8.0 * ((xx * xx) - (6.0 * xx * yy) + (yy * yy))};
+			ambisonicsHarmonics(at.y * scale, -at.x * scale, at.z * scale, gains);
 		}
 
 		// The components of a source at a point in the room. Closer to the listener than the walls, its direction
@@ -204,6 +185,31 @@ namespace gnubase::engine
 				return 2;
 			return component < 16 ? 3 : 4;
 		}
+	}
+
+	void ambisonicsHarmonics(double x, double y, double z, std::array<double, g_maxFormatSpeakers>& gains) noexcept
+	{
+		const double length = std::sqrt((x * x) + (y * y) + (z * z));
+		const double scale = length > 0.0 ? 1.0 / length : 0.0;
+		x *= scale;
+		y *= scale;
+		z *= scale;
+		const double r3 = std::sqrt(3.0);
+		const double z2 = z * z;
+		const double xy = x * y;
+		const double xx = x * x;
+		const double yy = y * y;
+		gains = {1.0, y, z, x, r3 * xy, r3 * y * z, ((3.0 * z2) - 1.0) / 2.0, r3 * x * z, r3 / 2.0 * (xx - yy),
+			std::sqrt(5.0 / 8.0) * y * ((3.0 * xx) - yy), std::sqrt(15.0) * xy * z,
+			std::sqrt(3.0 / 8.0) * y * ((5.0 * z2) - 1.0), z * ((5.0 * z2) - 3.0) / 2.0,
+			std::sqrt(3.0 / 8.0) * x * ((5.0 * z2) - 1.0), std::sqrt(15.0) / 2.0 * z * (xx - yy),
+			std::sqrt(5.0 / 8.0) * x * (xx - (3.0 * yy)), std::sqrt(35.0) / 2.0 * xy * (xx - yy),
+			std::sqrt(35.0 / 8.0) * z * y * ((3.0 * xx) - yy), std::sqrt(5.0) / 2.0 * xy * ((7.0 * z2) - 1.0),
+			std::sqrt(5.0 / 8.0) * y * z * ((7.0 * z2) - 3.0), ((35.0 * z2 * z2) - (30.0 * z2) + 3.0) / 8.0,
+			std::sqrt(5.0 / 8.0) * x * z * ((7.0 * z2) - 3.0),
+			std::sqrt(5.0) / 4.0 * ((7.0 * z2) - 1.0) * (xx - yy),
+			std::sqrt(35.0 / 8.0) * z * x * (xx - (3.0 * yy)),
+			std::sqrt(35.0 / 8.0) * ((xx * xx) - (6.0 * xx * yy) + (yy * yy))};
 	}
 
 	bool operator==(const SurroundPan& a, const SurroundPan& b)

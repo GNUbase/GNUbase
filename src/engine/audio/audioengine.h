@@ -9,6 +9,7 @@
 #include "engine/audio/externalinstruments.h"
 #include "engine/audio/hardwarerender.h"
 #include "engine/audio/headtracking.h"
+#include "engine/audio/hrtfsource.h"
 #include "engine/audio/linksync.h"
 #include "engine/audio/meters.h"
 #include "engine/audio/midiports.h"
@@ -136,6 +137,8 @@ namespace gnubase::engine
 		SyncOutput& syncSetup() { return m_sync; }
 		// Head tracking, for its user settings and the decoder.
 		HeadTracking& headTracking() { return m_headTracking; }
+		// The decoder's head-related transfer functions, for their user settings and the graph.
+		HrtfSource& hrtf() { return m_hrtf; }
 		// Command thread: Ableton Link, for its user settings and tests.
 		LinkSync& link() { return m_link; }
 		// The user setting meter.resetOnStart.
@@ -1392,6 +1395,7 @@ namespace gnubase::engine
 		std::shared_ptr<ExtensionPreview> m_extensions; // none in an export's private engine
 		ControlRoom m_controlRoom{m_settings};
 		HeadTracking m_headTracking{m_settings};
+		HrtfSource m_hrtf{m_settings};
 		rt::TripleBuffer<PerformanceData> m_performance;
 		std::atomic<bool> m_resetPerformance{false};
 		PerformanceHistory m_performanceHistory; // written like m_meter

@@ -1286,6 +1286,17 @@ namespace gnubase::engine::settings
 					"The UDP port on which head tracking's OSC server listens when headTracking.device is osc "
 					"(reference manual p. 863).",
 					Json{{"type", "integer"}, {"minimum", 1}, {"maximum", 65535}}, 7000},
+				{"hrtf.mode",
+					"The head-related transfer functions the Ambisonics decoder decodes with when its Headphones mode "
+					"is on (reference manual p. 860, docs/features/surround.md): standard for the built-in set, file for "
+					"the measurements of the SOFA file that hrtf.file names. Without a file the decoder plays the "
+					"built-in set and hrtf.get says why (see hrtf.set).",
+					Json{{"type", "string"}, {"enum", {"standard", "file"}}}, "standard"},
+				{"hrtf.file",
+					"The SOFA file whose head-related transfer functions the Ambisonics decoder decodes with, as an "
+					"absolute path (reference manual pp. 860-861, docs/features/surround.md). Empty until the user loads "
+					"one; hrtf.get says whether the file can be read (see hrtf.set).",
+					Json{{"type", "string"}}, ""},
 				{"meter.resetOnStart",
 					"Reset on Start: the loudness meter, and the main mix's peak and RMS maxima, start over when "
 					"playback starts (see meter.get).",

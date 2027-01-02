@@ -312,6 +312,7 @@ add_library(gnubase-engine STATIC
 	audio/headtracking.cpp audio/headtracking.h
 	audio/heardagain.h
 	audio/hrtf.cpp audio/hrtf.h
+	audio/hrtfsource.cpp audio/hrtfsource.h
 	audio/linksession.cpp audio/linksession.h
 	audio/linksync.cpp audio/linksync.h
 	audio/ltcreader.cpp audio/ltcreader.h
@@ -532,5 +533,5 @@ add_library(gnubase-engine STATIC
 target_include_directories(gnubase-engine PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(gnubase-engine PRIVATE GNUBASE_VERSION="${PROJECT_VERSION}"
 	GNUBASE_SOURCE_RESOURCES_DIR="${PROJECT_SOURCE_DIR}/resources")
-target_link_libraries(gnubase-engine PUBLIC gnubase-audiofile gnubase-platform gnubase-plugin gnubase-plugin-remote nlohmann_json::nlohmann_json PRIVATE ableton-link gnubase-rubberband pugixml::pugixml miniz $<$<PLATFORM_ID:Windows>:ws2_32>)
+target_link_libraries(gnubase-engine PUBLIC gnubase-audiofile gnubase-platform gnubase-plugin gnubase-plugin-remote nlohmann_json::nlohmann_json PRIVATE ableton-link gnubase-rubberband pugixml::pugixml miniz mysofa $<$<PLATFORM_ID:Windows>:ws2_32>)
 gnubase_target_defaults(gnubase-engine)

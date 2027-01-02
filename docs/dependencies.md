@@ -59,6 +59,7 @@ Used unchanged, pinned to an upstream release tag.
 | `ext/r8brain` | [avaneev/r8brain-free-src](https://github.com/avaneev/r8brain-free-src) | `version-6.5` |
 | `ext/pugixml` | [zeux/pugixml](https://github.com/zeux/pugixml) | `v1.16` |
 | `ext/miniz` | [richgel999/miniz](https://github.com/richgel999/miniz) | `3.1.2` |
+| `ext/libmysofa` | [GNUbase/libmysofa](https://github.com/GNUbase/libmysofa) | commit `70b077a`, release 1.3.5 without its tests, sample files and editor files; it reads SOFA files for the Ambisonics decoder ([features/surround.md](features/surround.md)) |
 | `ext/cpp-httplib` | [yhirose/cpp-httplib](https://github.com/yhirose/cpp-httplib) | `v0.61.0` |
 | `ext/lua` | [lua/lua](https://github.com/lua/lua) (the Lua team's repository) | `v5.4.9` |
 | `ext/lunasvg` | [sammycage/lunasvg](https://github.com/sammycage/lunasvg) | commit `470e78e`, `v3.5.0` and its fixes since, among them the build option that keeps SVGs from reading files |
