@@ -1968,22 +1968,17 @@ TEST_CASE("input transformers change what a track's MIDI input plays", "[integra
 		const Json everySecond = rules({isNote, filter("lastEvent", "everyOther", "eventCounter", 2)}, "delete");
 		f.transformer({{"mode", "track"}, {"modules", Json::array({module(everySecond)})}});
 		CHECK(f.play({{0x90, 60, 100}, {0x90, 62, 100}, {0xB0, 1, 5}, {0x90, 64, 100}, {0x90, 65, 100}}) ==
-			"90 3c 64
-b0 01 05
-90 40 64
-");
+			"90 3c 64\nb0 01 05\n90 40 64\n");
 		// The count goes on over the modules' events: the 6th note of the run is the next one that comes.
-		CHECK(f.play({{0x90, 67, 100}, {0x90, 69, 100}}) == "90 43 64
-");
+		CHECK(f.play({{0x90, 67, 100}, {0x90, 69, 100}}) == "90 43 64\n");
 		// Switching the module off and on starts it again, as changing its rules does.
 		f.transformer({{"modules", Json::array({module(everySecond, false)})}});
 		f.transformer({{"modules", Json::array({module(everySecond)})}});
-		CHECK(f.play({{0x90, 60, 100}, {0x90, 62, 100}}) == "90 3c 64
-");
-		f.transformer({{"modules", Json::array({module(rules({isNote}, "transform", {action("subtype", "add", 1)}))})}});
+		CHECK(f.play({{0x90, 60, 100}, {0x90, 62, 100}}) == "90 3c 64\n");
+		f.transformer(
+			{{"modules", Json::array({module(rules({isNote}, "transform", {action("subtype", "add", 1)}))})}});
 		f.transformer({{"modules", Json::array({module(everySecond)})}});
-		CHECK(f.play({{0x90, 60, 100}, {0x90, 62, 100}}) == "90 3c 64
-");
+		CHECK(f.play({{0x90, 60, 100}, {0x90, 62, 100}}) == "90 3c 64\n");
 	}
 	SECTION("presets turn events into others: a sustain pedal plays a bass drum, aftertouch modulation")
 	{

@@ -1321,9 +1321,10 @@ TEST_CASE("project rules find, delete, select and trim automation tracks and the
 	};
 	const auto addPoints = [&f](ObjectId id, std::vector<Json> list)
 	{
+		const Json added =
+			run(f.client, "automationPoint.add", {{"lane", id}, {"points", std::move(list)}}).at("points");
 		Ids ids;
-		for (const Json& point :
-			run(f.client, "automationPoint.add", {{"lane", id}, {"points", std::move(list)}}).at("points"))
+		for (const Json& point : added)
 			ids.push_back(point.at("id").get<ObjectId>());
 		return ids;
 	};
@@ -1331,14 +1332,16 @@ TEST_CASE("project rules find, delete, select and trim automation tracks and the
 	const auto curve = [&f](ObjectId id) { return f.object("automation", id).at("points"); };
 	const auto valueOf = [&f](ObjectId id, ObjectId point)
 	{
-		for (const Json& each : f.object("automation", id).at("points"))
+		const Json points = f.object("automation", id).at("points");
+		for (const Json& each : points)
 			if (each.at("id") == point)
 				return each.at("value").get<double>();
 		return 0.0;
 	};
 	const auto positionOf = [&f](ObjectId id, ObjectId point)
 	{
-		for (const Json& each : f.object("automation", id).at("points"))
+		const Json points = f.object("automation", id).at("points");
+		for (const Json& each : points)
 			if (each.at("id") == point)
 				return each.at("position").get<int64_t>();
 		return int64_t{-1};
@@ -1371,10 +1374,12 @@ TEST_CASE("project rules find, delete, select and trim automation tracks and the
 		CHECK(found.at("events") == Json::array());
 		// A lane or a point that the project window selects, as the command gives it, is an element of its own, and a
 		// point of a selected track has a selected parent.
-		found = f.find({{"rules", rules({has("isSelected")}, "select")}, {"selected", {volume, loud[1]}}});
+		found = f.find({{"rules", rules({filter("property", "propertyIsSet", "isSelected")}, "select")},
+			{"selected", {volume, loud[1]}}});
 		CHECK(found.at("tracks") == Json::array({volume}));
 		CHECK(found.at("events") == Json::array({loud[1]}));
-		found = f.find({{"rules", rules({has("parentIsSelected")}, "select")}, {"selected", {f.vocals}}});
+		found = f.find({{"rules", rules({filter("property", "propertyIsSet", "parentIsSelected")}, "select")},
+			{"selected", {f.vocals}}});
 		CHECK(found.at("tracks") == Json::array({volume, pan}));
 		CHECK(found.at("events") == Json::array({loud[0], loud[1], sides[0]}));
 	}
@@ -1413,8 +1418,8 @@ TEST_CASE("project rules find, delete, select and trim automation tracks and the
 		// A quarter note is 480 ticks of 480 to a quarter note, and the track's time base is musical here.
 		CHECK(positionOf(volume, loud[0]) == g_beatTicks);
 		CHECK(positionOf(volume, loud[1]) == 2 * g_beatTicks);
-		// The points of the other lanes stay where they are.
-		CHECK(positionOf(pan, sides[0]) == 0);
+		// Every point that was found moves, those of the other lanes too: nothing narrows the rules to one lane.
+		CHECK(positionOf(pan, sides[0]) == g_beatTicks);
 	}
 
 	SECTION("Trim changes the values of volume and send level points in dB only")
@@ -1438,14 +1443,14 @@ TEST_CASE("project rules find, delete, select and trim automation tracks and the
 
 		// The values stop at the parameter's range: at the project's maximum volume here.
 		run(f.client, "automationPoint.set",
-			{{"lane", volume}, {"points", {{{"id", loud[0]}, {"value", 5.0}}, {{"id", loud[1]}, {"value", 20.0}}}}});
+			{{"lane", volume}, {"points", {{{"id", loud[0]}, {"value", 5.0}}, {{"id", loud[1]}, {"value", -140.0}}}}});
 		applied = run(f.client, "project.applyRules",
 			{{"rules",
 				rules({filter("mediaType", "equal", "automation"), filter("containerType", "equal", "event")},
 					"transform", {action("trim", "setFixed", 100.0)})}});
 		CHECK(valueOf(volume, loud[0]) == 6.0);
 		CHECK(valueOf(volume, loud[1]) == 6.0);
-		CHECK(applied.at("unchanged") == 0);
+		CHECK(applied.at("unchanged") == 1); // the pan lane's point, which Trim leaves alone
 		// A point at silence (-infinity) stays there, and counts as left alone, while the others go down.
 		run(f.client, "automationPoint.set",
 			{{"lane", volume}, {"points", {{{"id", loud[1]}, {"value", g_minChannelVolume}}}}});
@@ -1455,7 +1460,7 @@ TEST_CASE("project rules find, delete, select and trim automation tracks and the
 					"transform", {action("trim", "decrementVolume", 3.0)})}});
 		CHECK(valueOf(volume, loud[0]) == 3.0);
 		CHECK(valueOf(volume, loud[1]) == g_minChannelVolume);
-		CHECK(applied.at("unchanged") == 1);
+		CHECK(applied.at("unchanged") == 2); // the point at silence, and the pan lane's
 	}
 }
 
@@ -1495,11 +1500,11 @@ TEST_CASE("project rules count the elements that reach a last event line", "[int
 							  .at("lane")
 							  .at("id")
 							  .get<ObjectId>();
+	const Json added = run(f.client, "automationPoint.add",
+		{{"lane", lane},
+			{"points", {{{"position", 0}, {"value", 0.0}}, {{"position", g_beatTicks}, {"value", -3.0}}}}});
 	Ids points;
-	for (const Json& point : run(f.client, "automationPoint.add",
-			 {{"lane", lane},
-				 {"points", {{{"position", 0}, {"value", 0.0}}, {{"position", g_beatTicks}, {"value", -3.0}}}}})
-			 .at("points"))
+	for (const Json& point : added.at("points"))
 		points.push_back(point.at("id").get<ObjectId>());
 	CHECK(found({filter("mediaType", "equal", "automation"), filter("containerType", "equal", "event"),
 			  lastEvent(2)}) == Ids{points[1]});
@@ -1510,12 +1515,12 @@ TEST_CASE("a last event line whose values are not a count is refused", "[unit]")
 	// Its condition is every other event only, its parameter 1 names the counter the rules read, and its parameter 2
 	// is a whole number of at least 1.
 	CHECK_THROWS_WITH(projectRulesFromJson(rules({filter("lastEvent", "equal", "eventCounter", 2)}, "select")),
-		ContainsSubstring("everyOther only"));
+		ContainsSubstring("lastEvent has no condition equal"));
 	CHECK_THROWS_WITH(projectRulesFromJson(rules({filter("lastEvent", "everyOther", "events", 2)}, "select")),
 		ContainsSubstring("is no counter"));
 	CHECK_THROWS_WITH(projectRulesFromJson(rules({filter("lastEvent", "everyOther", "eventCounter", 0)}, "select")),
 		ContainsSubstring("whole number of at least 1"));
 	// An action line has no last event target.
-	CHECK_THROWS_WITH(
-		projectRulesFromJson(rules({}, "transform", {action("lastEvent", "add", 1)})), ContainsSubstring("is unknown"));
+	CHECK_THROWS_WITH(projectRulesFromJson(rules({}, "transform", {action("lastEvent", "add", 1)})),
+		ContainsSubstring("must be one of"));
 }
