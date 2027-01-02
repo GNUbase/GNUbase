@@ -1503,6 +1503,16 @@ namespace gnubase::app
 				  // Not under the input that reached the header, whose document a press in a menu closes.
 				  m_shell.post([this] { closePluginEditorHeaderMenus(0); });
 			  })),
+		  m_extensionEditorPressed(m_binding.on("extension.editorPressed",
+			  [this](const engine::Event&)
+			  {
+				  m_shell.post(
+					  [this]
+					  {
+						  closePluginEditorHeaderMenus(0);
+						  raiseExtension();
+					  });
+			  })),
 		  m_pluginEditorKey(
 			  m_binding.on("plugin.editorKey", [this](const engine::Event& event) { editorKey(event.data); })),
 		  m_editInstrumentJobFinished(m_binding.on(

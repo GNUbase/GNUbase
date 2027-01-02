@@ -713,6 +713,8 @@ namespace gnubase::engine
 	{
 		for (const plugins::SlotInstances::EditorEvent& event : m_instances->takeEditorEvents())
 		{
+			if (event.kind == plugins::SlotInstances::EditorEvent::Kind::Pressed)
+				context.emit("extension.editorPressed", {{"clip", event.slot}});
 			if (event.kind != plugins::SlotInstances::EditorEvent::Kind::Closed)
 				continue;
 			context.emit("extension.editorClosed", {{"clip", event.slot}});
@@ -869,7 +871,8 @@ namespace gnubase::engine
 				"pixels (on macOS in points from the primary monitor's upper left corner), a new editor has no window "
 				"of its own but covers it, as in the project window's lower zone, "
 				"and "
-				"docked says whether it does: only on Windows and macOS so far (extension.placeEditor).",
+				"docked says whether it does: only on Windows and macOS so far (extension.placeEditor). "
+				"extension.editorPressed follows each time a mouse button goes down in the editor.",
 				objectSchema({{"clip", integer}, {"event", integer},
 					{"scale", {{"type", "number"}, {"exclusiveMinimum", 0}}}, {"area", areaSchema}}),
 				jobResult, false},

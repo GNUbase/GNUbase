@@ -95,7 +95,8 @@ namespace gnubase::engine
 		void close(ObjectId clip, bool discard);
 		// The edits that the plugins reported since: each starts a job.
 		void update();
-		// Announces the editors that closed since, also those whose plugin failed or whose extension is gone. The
+		// Announces the editors that closed since, also those whose plugin failed or whose extension is gone, and the
+		// presses in editors. The
 		// engine calls it after every command, so that none is mistaken for the clip's next editor.
 		void announceClosed(CommandContext& context);
 		// An edit's job for that instance is done.
