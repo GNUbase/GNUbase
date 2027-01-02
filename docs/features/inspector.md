@@ -440,10 +440,8 @@ no editor is displayed in the lower zone.
 
 The info line's other fields (offset, fades, snap point; audio events' global transpose and root key), hiding fields
 from its context menu, and its own modifier setting (Preferences, Editing - Tool Modifiers); the inspector's other
-sections (chords, articulations, the equalizer's curve display, fader, cue sends, remote controls), the Channel Panner
-submenu on the Surround Pan section's miniature, which the manual names there too (p. 831) and which the mixer's
-miniature has alone yet ([surround.md](surround.md)), send panners and their link to the channel panner, send
-automation (#108), the folder track inspector's list of the tracks inside, the
+sections (chords, articulations, the equalizer's curve display, fader, cue sends, remote controls), send panners and
+their link to the channel panner, send automation (#108), the folder track inspector's list of the tracks inside, the
 editor tab and the tempo and marker track inspectors, Expand Sections Exclusively, and the Channel zone's channel strip
 (#107). Set up Sections for the inspector in a window of its own, where `#inspector-setup`, which is in the project
 window's document, doesn't open, waits for #517.
@@ -542,7 +540,10 @@ changes and undo show again, and that the sections are unavailable on MIDI and V
 The Surround Pan test in `tests/inspector_tests.cpp` shows the section of an audio channel on a 5.1 output in Set up
 Sections, its miniature with the destination's speakers around the room and the source's handle, the speaker buttons'
 solo, mute and disable and Ctrl/Cmd-click soloing alone through `channel.set`, and the section unavailable on a MIDI
-track.
+track. Another test picks the channel's panner there (reference manual pp. 831-835): a right click on the miniature
+opens the Channel Panner submenu with the panner the routing gives checked, the converter is one undo step whose name
+then takes the miniature's place, a double click on that name opens the converter's panel, and the name's own submenu
+brings the panner back.
 
 The pseudo-mode audit in `tests/inspector_tests.cpp` opens the inspector on a track of every kind: an audio track that
 plays into a 5.1 output bus, has two versions and sends to an effect channel, a MIDI track, a layered instrument, and

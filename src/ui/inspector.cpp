@@ -1010,12 +1010,12 @@ namespace gnubase::ui
 	Inspector::Inspector(EngineBinding& binding, const StringTable& strings, Rml::Element& root,
 		std::function<void(uint64_t track)> editChannel, std::function<void(uint64_t track)> setupArticulations,
 		std::function<void(uint64_t track, bool project)> openInputTransformer, std::function<void()> openArranger,
-		std::function<void(uint64_t channel)> openPanner)
+		std::function<void(uint64_t channel)> openPanner, std::function<void(uint64_t channel)> openConverter)
 		: m_binding(binding), m_strings(strings), m_stepOwner(binding.stepOwner("inspector")),
 		  m_names(binding, [this] { m_stale = true; }), m_root(root.GetObserverPtr()), m_arrangerDrop(g_arrangerDrop),
 		  m_editChannel(std::move(editChannel)), m_openPanner(std::move(openPanner)),
-		  m_setupArticulations(std::move(setupArticulations)), m_openInputTransformer(std::move(openInputTransformer)),
-		  m_openArranger(std::move(openArranger)),
+		  m_openConverter(std::move(openConverter)), m_setupArticulations(std::move(setupArticulations)),
+		  m_openInputTransformer(std::move(openInputTransformer)), m_openArranger(std::move(openArranger)),
 		  // Another project replaces the edits in progress: the ids they were for may be the new project's too.
 		  m_reset(binding.on("project.reset",
 			  [this](const engine::Event&)
@@ -1159,10 +1159,13 @@ namespace gnubase::ui
 				section->SetInnerRML(channelStripSectionRml(name, m_strings));
 		if (Rml::Element* section = root.QuerySelector("[section=surround]"))
 			// The Surround Pan section (reference manual p. 820): the panner's miniature view, where the channel has
-			// the surround panner. A double click on it opens the panner's window (p. 815).
+			// the surround panner. A double click on it opens the panner's window (p. 815). Where the format converter
+			// stands in for the panner, its name takes the miniature's place (pp. 831-835), so that the Channel Panner
+			// submenu stays reachable and a double click opens the converter's panel.
 			section->SetInnerRML(
 				R"(<button class="section-header" data-i18n="inspector.section.surround"/><div class="section-body">)"
-				R"(<panner class="inspector-panner"/></div>)");
+				R"(<panner class="inspector-panner"/><div class="inspector-panner-converter")"
+				R"( data-i18n="mixer.pannerConverter"/></div>)");
 		if (Rml::Element* section = root.QuerySelector("[section=sends]"))
 		{
 			std::string rml = R"(<button class="section-header" data-i18n="inspector.section.sends"/>)"
@@ -1252,13 +1255,18 @@ namespace gnubase::ui
 				R"(</menu><menu id="inspector-quickcontrols-targets" data-i18n-help="help.inspector.quickControlsMenu"/><menu id="inspector-send-menu" data-i18n-help="help.inspector.sendMenu">)"
 				R"(<menuitem class="send-pre" data-i18n="mixer.moveToPreFader"/>)"
 				R"(<menuitem class="send-add-effect" data-i18n="mixer.addEffectTrackToSendMenu"/></menu>)"
+				// The Channel Panner submenu (reference manual pp. 831-833), which the Surround Pan section's
+				// miniature and the converter's name open.
+				R"(<menu id="inspector-panner-menu" data-i18n-help="help.inspector.pannerMenu">)"
+				R"(<menuitem channel-panner="panner" data-i18n="mixer.pannerSurround"/>)"
+				R"(<menuitem channel-panner="converter" data-i18n="mixer.pannerConverter"/></menu>)"
 				R"(<menu id="inspector-parameter-menu"/>)");
 			// The menus' own help texts, while they are still in the holder: localize skips the element it starts
 			// from, so the <menu> itself would keep no help after it moves out (#1869). The rest of the document
 			// is the app's own.
 			localize(*holder, m_strings);
 			for (Rml::ObserverPtr<Rml::Element>* kept : {&m_stepMenu, &m_retrospectiveMenu, &m_expressionMenu,
-					 &m_quickMenu, &m_quickTargetMenu, &m_sendMenu, &m_parameterMenu})
+					 &m_quickMenu, &m_quickTargetMenu, &m_sendMenu, &m_pannerMenu, &m_parameterMenu})
 			{
 				Rml::Element* menu = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
 				menu->AddEventListener(Rml::EventId::Click, this);
@@ -1453,7 +1461,7 @@ namespace gnubase::ui
 			showSends();
 		if (any({"pre", "eq", "strip"}))
 			showChannelStrip(m_channel);
-		if (any({"pan", "surround", "speakerStates"}))
+		if (any({"pan", "surround", "speakerStates", "channelPanner"}))
 			showPanner();
 		for (const char* section : {"midiInserts", "midiSends"})
 			if (any({section}))
@@ -1673,8 +1681,9 @@ namespace gnubase::ui
 		}
 		m_modulatorMenu.reset(); // before the menus they are in
 		m_sendModulatorMenu.reset();
-		for (Rml::Element* menu : {m_stepMenu.get(), m_retrospectiveMenu.get(), m_expressionMenu.get(),
-				 m_quickMenu.get(), m_quickTargetMenu.get(), m_sendMenu.get(), m_parameterMenu.get()})
+		for (Rml::Element* menu :
+			{m_stepMenu.get(), m_retrospectiveMenu.get(), m_expressionMenu.get(), m_quickMenu.get(),
+				m_quickTargetMenu.get(), m_sendMenu.get(), m_pannerMenu.get(), m_parameterMenu.get()})
 			if (menu != nullptr)
 			{
 				menu->RemoveEventListener(Rml::EventId::Click, this);
@@ -1708,8 +1717,19 @@ namespace gnubase::ui
 	{
 		if (!m_root || !m_channel.is_object())
 			return;
+		Rml::Element* section = m_root->QuerySelector("[section=surround]");
 		auto* view = dynamic_cast<PannerView*>(m_root->QuerySelector("panner.inspector-panner"));
-		if (view == nullptr || pannerOf(*m_project, m_channel) != engine::Panner::Surround)
+		if (section == nullptr || view == nullptr)
+			return;
+		const engine::Panner panner = pannerOf(*m_project, m_channel);
+		// The format converter stands in the panner's place where the channel plays it: its name takes the miniature's
+		// place, and the Channel Panner submenu (pp. 831-833) stays on whatever the section shows.
+		section->SetClass("converter", panner == engine::Panner::Converter);
+		const std::string menu = channelPannerChoosable(*m_project, m_channel) ? "inspector-panner-menu" : "";
+		for (const char* selector : {"panner.inspector-panner", ".inspector-panner-converter"})
+			if (Rml::Element* control = section->QuerySelector(selector))
+				control->SetAttribute("contextmenu", menu);
+		if (panner != engine::Panner::Surround)
 			return;
 		if (m_binding.sending(stepKey(m_stepOwner, m_channel.at("id"), "panner")))
 			return; // the view stays ahead of the engine while a change waits
@@ -1723,6 +1743,22 @@ namespace gnubase::ui
 			engine::sectionsFromJson({{"surround", m_binding.playing(m_channel, "surround").at("surround")}}).surround;
 		state.speakers = speakerStatesOf(m_channel);
 		view->show(state);
+	}
+
+	void Inspector::checkPannerMenu()
+	{
+		if (!m_channel.is_object() || !m_pannerMenu)
+			return;
+		const std::string chosen = m_channel.value("channelPanner", std::string("panner"));
+		Rml::ElementList items;
+		m_pannerMenu->QuerySelectorAll(items, "[channel-panner]");
+		for (Rml::Element* item : items)
+		{
+			if (item->GetAttribute<Rml::String>("channel-panner", "") == chosen)
+				item->SetAttribute("checked", "");
+			else
+				item->RemoveAttribute("checked");
+		}
 	}
 
 	void Inspector::changePanner(const Rml::Event& event)
@@ -2244,8 +2280,10 @@ namespace gnubase::ui
 		available("[section=strip]", audio);
 		available("[section=inserts]", audio);
 		available("[section=sends]", audio);
-		available(
-			"[section=surround]", channel != nullptr && pannerOf(*m_project, m_channel) == engine::Panner::Surround);
+		available("[section=surround]",
+			channel != nullptr &&
+				(pannerOf(*m_project, m_channel) == engine::Panner::Surround ||
+					pannerOf(*m_project, m_channel) == engine::Panner::Converter));
 		const bool noteTrack = channel != nullptr && (type == "midi" || type == "instrument");
 		const bool audioTrack = channel != nullptr && type == "audio";
 		available("[section=modifiers]", noteTrack);
@@ -3939,6 +3977,14 @@ namespace gnubase::ui
 
 		// An Arranger Events row.
 		constexpr const char* g_eventRow = ".inspector-arranger-events .arranger-row";
+
+		// Whether an element is the Surround Pan section's converter name or within it: Closest starts at the parent,
+		// so a click on the name itself needs Matches (reference manual pp. 831-835).
+		bool atConverterName(Rml::Element& element)
+		{
+			const char* const selector = ".inspector-panner-converter";
+			return element.Matches(selector) || element.Closest(selector) != nullptr;
+		}
 	}
 
 	void Inspector::ProcessEvent(Rml::Event& event)
@@ -4020,6 +4066,11 @@ namespace gnubase::ui
 					document->AddEventListener(Rml::EventId::Mouseup, this);
 				}
 			}
+			// A right click on the Surround Pan section's miniature or the converter's name checks the Channel Panner
+			// submenu's entry the channel plays, before the menu shows (pp. 831-833).
+			if (event.GetParameter<int>("button", 0) == 1 && m_channel.is_object() &&
+				(pannerViewAt(*target) != nullptr || atConverterName(*target)))
+				checkPannerMenu();
 			// A right click in the Current Arranger Chain list touches the step it is on, for Remove Touched.
 			if (event.GetParameter<int>("button", 0) == 1)
 			{
@@ -4069,6 +4120,17 @@ namespace gnubase::ui
 			}
 			break;
 		case Rml::EventId::Click:
+			// The Channel Panner submenu's choice (pp. 831-833): the panner the routing gives, or the converter. The
+			// click may be on the item's text.
+			if (const Rml::Element* item =
+					target->HasAttribute("channel-panner") ? target : target->Closest("[channel-panner]");
+				item != nullptr && m_channel.is_object() && !item->HasAttribute("disabled"))
+			{
+				const std::string choice = item->GetAttribute<Rml::String>("channel-panner", "");
+				if (choice != m_channel.value("channelPanner", std::string("panner")))
+					m_binding.send(
+						"channel.set", {{"channel", m_channel.at("id")}, {"channelPanner", choice}}, whenRefused());
+			}
 			if (m_sendMenu && target->Closest("menu") == m_sendMenu.get() && !target->HasAttribute("disabled"))
 			{
 				const Json* channel = findIn(m_project, "channels", m_sendChannel);
@@ -4313,6 +4375,10 @@ namespace gnubase::ui
 			if (pannerViewAt(*target) != nullptr && !target->HasAttribute("speaker"))
 				if (m_channel.is_object() && m_openPanner)
 					m_openPanner(m_channel.at("id").get<uint64_t>());
+			// A double click on the converter's name in the panner's place opens its panel (pp. 833-835).
+			if (atConverterName(*target) && m_channel.is_object() && m_openConverter &&
+				pannerOf(*m_project, m_channel) == engine::Panner::Converter)
+				m_openConverter(m_channel.at("id").get<uint64_t>());
 			// A time signature event's pattern opens the Click Pattern Editor on its own pattern (pp. 183, 321).
 			if (const Rml::Element* pattern = target->IsClassSet("signature-event-pattern")
 					? target

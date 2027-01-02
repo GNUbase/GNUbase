@@ -3518,9 +3518,9 @@ namespace gnubase::engine
 				if (level != std::end(g_converterLevels))
 				{
 					const double moved = now.at(key).get<double>() - was.at(key).get<double>();
-					settings[key] = absolute ? now.at(key).get<double>()
-											 : std::clamp(to.*(level->second) + moved, g_minConverterLevel,
-												   g_maxConverterLevel);
+					settings[key] = absolute
+						? now.at(key).get<double>()
+						: std::clamp(to.*(level->second) + moved, g_minConverterLevel, g_maxConverterLevel);
 					continue;
 				}
 				if (key == "inputs" || key == "outputs")

@@ -107,3 +107,23 @@ panner .panner-zone.hidden
 	height: 160dp;
 	margin: 4dp;
 }
+
+/* The format converter's name in the panner's place in the inspector's Surround Pan section (reference manual pp.
+   831-835): the Channel Panner submenu stays reachable where the miniature is gone, and a double click on the name
+   opens the converter's panel. */
+.inspector-section .inspector-panner-converter
+{
+	display: none;
+	margin: 4dp;
+	text-align: center;
+}
+
+.inspector-section.converter .inspector-panner-converter
+{
+	display: block;
+}
+
+.inspector-section.converter panner.inspector-panner
+{
+	display: none;
+}

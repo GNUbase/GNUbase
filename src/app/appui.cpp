@@ -6653,7 +6653,9 @@ namespace gnubase::app
 			},
 			[this] { m_shell.post([this] { openArranger(); }); },
 			// A double click on the inspector's panner miniature (reference manual p. 815).
-			[this](uint64_t channel) { m_shell.post([this, channel] { openPanner(channel); }); });
+			[this](uint64_t channel) { m_shell.post([this, channel] { openPanner(channel); }); },
+			// A double click on the converter's name in the panner's place (pp. 833-835).
+			[this](uint64_t channel) { m_shell.post([this, channel] { openConverter(channel); }); });
 		m_inspector = inspector;
 		inspector->setAddEffectTrack(
 			[this](Rml::Element& from, const std::vector<uint64_t>& selected, int send)

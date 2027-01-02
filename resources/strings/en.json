@@ -1713,6 +1713,7 @@
 	"help.inspector.modifiers": "The MIDI modifiers: what they change, their targets and their ranges.",
 	"help.inspector.notepad": "A notepad for notes about the track.",
 	"help.inspector.noteExpression": "The note expressions of the selected notes.",
+	"help.inspector.pannerMenu": "Picks the panner the Surround Pan section's channel plays: the one its routing gives, the surround panner, or the format converter in its place.",
 	"help.inspector.pre": "The channel strip's pre section: pre-gain, phase and the low-cut and high-cut filters.",
 	"help.inspector.quickControls": "The quick controls: remote-controlled parameters of the track's plug-ins.",
 	"help.inspector.quickControlsMenu": "The quick controls' presets and assignments.",

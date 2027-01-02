@@ -58,12 +58,14 @@ namespace gnubase::ui
 		// editChannel opens a track's channel settings, setupArticulations the articulation map setup (#175),
 		// openInputTransformer the project input transformer (project) or the track's (#966), openArranger the
 		// arranger editor (Open Arranger Editor on the Arranger Track section), openPanner the panner's window for a
-		// channel (a double click on the Surround Pan section's panner miniature, reference manual p. 815).
+		// channel (a double click on the Surround Pan section's panner miniature, reference manual p. 815), and
+		// openConverter the format converter's panel (a double click on its name in the panner's place, pp. 833-835).
 		Inspector(EngineBinding& binding, const StringTable& strings, Rml::Element& root,
 			std::function<void(uint64_t track)> editChannel = {},
 			std::function<void(uint64_t track)> setupArticulations = {},
 			std::function<void(uint64_t track, bool project)> openInputTransformer = {},
-			std::function<void()> openArranger = {}, std::function<void(uint64_t channel)> openPanner = {});
+			std::function<void()> openArranger = {}, std::function<void(uint64_t channel)> openPanner = {},
+			std::function<void(uint64_t channel)> openConverter = {});
 		~Inspector() override;
 		Inspector(const Inspector&) = delete;
 		Inspector& operator=(const Inspector&) = delete;
@@ -141,8 +143,10 @@ namespace gnubase::ui
 		void showChannelStrip(const engine::Json& channel);
 		void changeChannelStrip(Rml::Element& control, const Rml::Event& event);
 		// The Surround Pan section's panner miniature (reference manual p. 820), where the channel has the surround
-		// panner.
+		// panner, and the converter's name where that stands in its place (pp. 831-835).
 		void showPanner();
+		// Checks the Channel Panner submenu's entry of the choice the channel has, before the menu opens (pp. 831-833).
+		void checkPannerMenu();
 		// What a drag in the panner miniature changed.
 		void changePanner(const Rml::Event& event);
 		// A click on the panner miniature's speaker button (p. 829): solo, mute or disable that speaker.
@@ -291,6 +295,7 @@ namespace gnubase::ui
 		const std::string m_arrangerDrop; // custom event name, constructed before teardown removes the listener
 		std::function<void(uint64_t track)> m_editChannel;
 		std::function<void(uint64_t channel)> m_openPanner;
+		std::function<void(uint64_t channel)> m_openConverter;
 		std::function<void(uint64_t track)> m_setupArticulations;
 		std::function<void(uint64_t track, bool project)> m_openInputTransformer;
 		std::function<void()> m_openArranger;
@@ -377,10 +382,11 @@ namespace gnubase::ui
 		std::function<void(uint64_t, const std::vector<engine::Json>&)> m_showAutomation;
 		std::function<void(uint64_t slot)> m_openRemoteControlEditor;
 		Rml::ObserverPtr<Rml::Element> m_sendMenu;
-		bool m_onlyUsed = false;                 // its Show only used Expressions is on (#2120)
-		std::set<std::string> m_usedExpressions; // the expressions the track's notes have points of
-		Subscription m_activity;                 // midi.activity, for MIDI Learn
-		std::set<std::string> m_notInAllInputs;  // "backend id" of the MIDI inputs that aren't among all MIDI inputs
+		Rml::ObserverPtr<Rml::Element> m_pannerMenu; // the Surround Pan section's, the Channel Panner submenu in it
+		bool m_onlyUsed = false;                     // its Show only used Expressions is on (#2120)
+		std::set<std::string> m_usedExpressions;     // the expressions the track's notes have points of
+		Subscription m_activity;                     // midi.activity, for MIDI Learn
+		std::set<std::string> m_notInAllInputs; // "backend id" of the MIDI inputs that aren't among all MIDI inputs
 		// The visible MIDI inputs, by midi.portSettings key, with the names they show as, for a track's MIDI input
 		// (#641); asked for once a MIDI or instrument track shows.
 		std::vector<std::pair<std::string, std::string>> m_inputPorts;

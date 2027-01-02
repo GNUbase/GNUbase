@@ -1866,6 +1866,74 @@ TEST_CASE("the inspector's Surround Pan section shows the panner's miniature and
 	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, section, "unavailable"); }));
 }
 
+TEST_CASE("the inspector's Surround Pan section picks the channel's panner and opens the converter's panel", "[ui]")
+{
+	Window window(1024, midi::makeBackends(), 700);
+	const uint64_t audio = window.addTrack({{"type", "audio"}, {"name", "Vox"}});
+	const uint64_t room = window.call("bus.add", {{"direction", "output"}, {"name", "Room"}, {"format", "5.1"}})
+							  .at("bus")
+							  .at("id")
+							  .get<uint64_t>();
+	window.call("channel.set", {{"channel", window.channel(audio).at("id")}, {"output", room}});
+	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("tracks").size() == 1; }));
+	window.list.select({audio});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Vox"));
+	const std::string section = ".inspector [sections=inspector] > [section=surround]";
+	REQUIRE(window.app.waitUntil([&] { return elements(window.app, section).size() == 1; }));
+	window.click(".inspector [row=volume] .inspector-label", ui::MouseButton::Right);
+	REQUIRE(hasClass(window.app, "#inspector-setup", "open"));
+	window.click("#inspector-setup [setup-section=surround]");
+	REQUIRE(window.app.waitUntil([&] { return !hasClass(window.app, section, "hidden"); }));
+	window.app.ui().key(std::nullopt, "Escape");
+	const std::string view = section + " panner.inspector-panner";
+	const std::string name = section + " .inspector-panner-converter";
+	REQUIRE(window.app.waitUntil([&] { return elements(window.app, view + " .panner-handle").size() == 1; }));
+	const uint64_t channel = window.channel(audio).at("id").get<uint64_t>();
+	const auto chosen = [&] { return window.find("channels", channel).value("channelPanner", std::string("panner")); };
+	// The Channel Panner menu (pp. 831-833): a right click on the miniature opens it, with the panner the routing gives
+	// checked.
+	const auto menuOpen = [&] { return element(window.app, "#inspector-panner-menu").at("visible") == true; };
+	const auto openMenu = [&](const std::string& control)
+	{
+		window.app.ui().click(std::nullopt, {control, 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+		window.app.shell().step(std::chrono::milliseconds(0));
+		REQUIRE(window.app.waitUntil(menuOpen));
+	};
+	const auto checked = [&](const char* choice)
+	{
+		return element(window.app, std::string("#inspector-panner-menu menuitem[channel-panner=") + choice + "]")
+			.value("attributes", Json::object())
+			.contains("checked");
+	};
+	openMenu(view);
+	CHECK(checked("panner"));
+	CHECK(!checked("converter"));
+	// The converter is one undo step, and its name takes the miniature's place, so that the menu stays reachable.
+	const int64_t history = window.call("history.get").at("position").get<int64_t>();
+	window.click("#inspector-panner-menu menuitem[channel-panner=converter]");
+	REQUIRE(window.app.waitUntil([&] { return chosen() == "converter"; }));
+	CHECK(window.call("history.get").at("position").get<int64_t>() == history + 1);
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, section, "converter"); }));
+	CHECK(!element(window.app, view).at("visible").get<bool>());
+	REQUIRE(window.app.waitUntil([&] { return element(window.app, name).at("visible").get<bool>(); }));
+	// A double click on the name opens the converter's panel (pp. 833-835).
+	const size_t windows = window.app.shell().windows().size();
+	window.click(name, ui::MouseButton::Left, 2);
+	REQUIRE(window.app.waitUntil([&] { return window.app.shell().windows().size() == windows + 1; }));
+	// The name's own menu checks the converter and brings the panner back.
+	openMenu(name);
+	CHECK(checked("converter"));
+	CHECK(!checked("panner"));
+	window.click("#inspector-panner-menu menuitem[channel-panner=panner]");
+	REQUIRE(window.app.waitUntil([&] { return chosen() == "panner"; }));
+	REQUIRE(window.app.waitUntil([&] { return !hasClass(window.app, section, "converter"); }));
+	REQUIRE(window.app.waitUntil([&] { return element(window.app, view).at("visible").get<bool>(); }));
+	// A MIDI channel has no panner: its section is unavailable.
+	const uint64_t midi = window.addTrack({{"type", "midi"}, {"name", "Keys"}});
+	window.list.select({midi});
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, section, "unavailable"); }));
+}
+
 TEST_CASE("the inspector's Inserts section selects effects with search and favorites, and bypasses, deactivates and "
 		  "removes them",
 	"[ui]")

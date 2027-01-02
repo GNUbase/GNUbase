@@ -93,7 +93,10 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   the destination's own node before: so a 5.1 track on a stereo bus has a stereo PostPanner meter, gives its post-fader
   plugins stereo where it gave them 5.1, sends post-fader side-chain sources stereo, and exports as stereo from its
   `output` (p. 835). The settings are the channel's `converter` in `channel.set` (and its `cueSends`') and in the
-  project file; they stay where the channel has no converter, for the next destination that needs one.
+  project file; they stay where the channel has no converter, for the next destination that needs one. The settings
+  belong to the pan: a link group that links the pan moves a channel's levels by as much as the channel's moved,
+  stopping at their ends, and takes its switches and the speaker states the change names as the channel has them now,
+  with `absolute` taking them all as they are (p. 460).
   | Key | Range | Default | |
   |---|---|---|---|
   | `centerLevel`, `lfeLevel`, `surroundLevel`, `sideLevel`, `topLevel` | -144 to 12 dB | 0 | Center Level, LFE Fader Level, Surround Level, Side Level and Top Level: the channels a downmix folds (p. 834) |
@@ -122,7 +125,10 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   Ambisonics decodes. A choice stays where the channel's destination makes it not apply, for the next one that does,
   as the converter's settings do; `channelPannerFor` reads it wherever the channel's panner does, in the graph, the
   parameters the channel offers, the joystick and an ADM object's bed. It is part of the pan, so resetting the mixer
-  channels and mixer snapshots take it along, and pasting channel settings leaves it alone.
+  channels and mixer snapshots take it along, and pasting channel settings leaves it alone. The submenu is on the
+  miniature in the mixer (p. 831), on the send and cue send miniatures, and on the Surround Pan section's miniature in
+  the inspector; where a channel plays the converter, its name takes the miniature's place there too, so the submenu
+  stays reachable and a double click on the name opens the converter's panel (pp. 833-835).
 - **Automation.** The settings are parameters of the channel strip (`strip` targets with the ids 80 to 106,
   `StripParameter::SurroundFront` and on), so `parameter.list`, automation lanes, quick controls, write automation and
   `channel.set` treat them as the others. `parameter.list` has the panner's on a channel with the surround panner and
@@ -304,20 +310,17 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
 
 ## Not yet
 
-Moving a source out of the pan area in the views (p. 822; overview mode shows positions outside the room that
-automation or the engine sets, but a drag stops at the walls); the elevation patterns (pp. 819, 828-829), whose
-patterns the manual names but whose curves it leaves to the elevation modes it cites; panning surround and 3D
-channels, and so the Channel Panner submenu's entries for a surround or 3D channel on a wider destination (pp.
-832-833); the Channel Panner submenu in the inspector's Surround Pan section, which the manual names as well (p.
-831) and which the mixer has alone yet; the format converter's automation, its presets and its use as an insert
-effect with a format of its own per slot (pp. 831-836), its settings in link groups, and its panel for a cue send's
-converter. In Ambisonics:
-field size and distance in the panner (p. 857), binaural decoding from SOFA files and the decoder's other HRTF modes
-(pp. 860-861), the fourth order at 192 kHz, which needs more than one core with MSVC and Clang and which partitioned
-convolution would solve, tracking devices other than the OSC server and the Head Tracking window's Rescan Connected
-Devices, Keep Inactive Devices Initialized and Enable Head Tracking, head-locked signals, the Control Room's automatic
-decoder and the decoder as an insert effect, and remote control of a 360-degree video player (pp. 858-869); automating
-the Object Mode's settings (the manual does not exclude it).
+Moving a source out of the pan area in the views (p. 822; overview mode shows positions outside the room that automation
+or the engine sets, but a drag stops at the walls); the elevation patterns (pp. 819, 828-829), whose patterns the manual
+names but whose curves it leaves to the elevation modes it cites; panning surround and 3D channels, and so the Channel
+Panner submenu's entries for a surround or 3D channel on a wider destination (pp. 832-833); the format converter's
+automation, its presets and its use as an insert effect with a format of its own per slot (pp. 831-836), and its panel
+for a cue send's converter. In Ambisonics: field size and distance in the panner (p. 857), binaural decoding from SOFA
+files and the decoder's other HRTF modes (pp. 860-861), the fourth order at 192 kHz, which needs more than one core with
+MSVC and Clang and which partitioned convolution would solve, tracking devices other than the OSC server and the Head
+Tracking window's Rescan Connected Devices, Keep Inactive Devices Initialized and Enable Head Tracking, head-locked
+signals, the Control Room's automatic decoder and the decoder as an insert effect, and remote control of a 360-degree
+video player (pp. 858-869); automating the Object Mode's settings (the manual does not exclude it).
 
 ## Checks
 
@@ -347,7 +350,7 @@ the Object Mode's settings (the manual does not exclude it).
   for every order and sample rate with the same response at 44.1, 48 and 96 kHz up to 16 kHz; a `[benchmark]` test
   reporting the convolution's real-time cost; and 25-component fourth-order Ambisonics through the strip's low cut,
   limiter and meter, a bypassed plugin's delay, and an export imported again onto a 4OA track.
-- `tests/formatconverter_tests.cpp`: the converter's defaults are the downmix tables gain for gain, for every pair of
+  - `tests/formatconverter_tests.cpp`: the converter's defaults are the downmix tables gain for gain, for every pair of
   speaker formats, and it takes the place of the panner exactly where a wider channel reaches a narrower one; its
   levels, its input and output solo and mute, its solo buttons, its listens and the Lt/Rt matrix shape the downmix; the
   low-pass on the LFE channel and the phase shift of the surround channels; a 5.1 track's downmix on a stereo output
@@ -357,7 +360,10 @@ the Object Mode's settings (the manual does not exclude it).
   choice gives, including one that doesn't apply to the destination; a stereo track on a 5.1 main mix that plays its
   surround panner, whose L and R speakers the converter chosen plays the two sides on instead, 6 dB down by its global
   gain where the panner plays them at unity, its parameters gone from `parameter.list`, the choice as one undo step,
-  refused under another name, taking the surround panner's parameters with it, and its saving with the channel.
+  refused under another name, taking the surround panner's parameters with it, and its saving with the channel. The
+  settings and the choice follow a linked group's pan, the levels by as much as the channel's moved and the switches and
+  the named speaker states as it has them now, whole with `absolute`, and a group that doesn't link the pan leaves them
+  alone.
 - `tests/formatconverterui_tests.cpp`: the panel that a double click on the converter's name in the panner's place
   opens, the channel's name at its top, its input and output configurations, its Input and Output sections hidden
   until their buttons show them and a button per channel there, its six levels at 0 dB, the knobs and switches

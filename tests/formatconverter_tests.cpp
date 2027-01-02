@@ -426,10 +426,8 @@ TEST_CASE("the converter's settings and the Channel Panner choice follow a linke
 	const Json stereo = run(client, "bus.add", {{"direction", "output"}, {"name", "Stereo"}, {"format", "stereo"}});
 	const auto trackOn = [&client](const std::string& format, ObjectId output)
 	{
-		const ObjectId channel = run(client, "track.add", {{"type", "audio"}, {"format", format}})
-									 .at("channel")
-									 .at("id")
-									 .get<ObjectId>();
+		const ObjectId channel =
+			run(client, "track.add", {{"type", "audio"}, {"format", format}}).at("channel").at("id").get<ObjectId>();
 		run(client, "channel.set", {{"channel", channel}, {"output", output}});
 		return channel;
 	};
@@ -446,9 +444,8 @@ TEST_CASE("the converter's settings and the Channel Panner choice follow a linke
 	run(client, "channel.set", {{"channel", first}, {"converter", {{"centerLevel", -9.0}}}});
 	CHECK(converterOf(second).value("centerLevel", 0.0) == Approx(-9.0));
 	// The switches and the speaker states the change names come as the channel has them now.
-	run(client, "channel.set", {{"channel", first},
-								   {"converter",
-									   {{"soloSurround", true}, {"inputs", {{"mute", Json::array({"R"})}}}}}});
+	run(client, "channel.set",
+		{{"channel", first}, {"converter", {{"soloSurround", true}, {"inputs", {{"mute", Json::array({"R"})}}}}}});
 	CHECK(converterOf(second).value("soloSurround", false) == true);
 	CHECK(converterOf(second).at("inputs").at("mute") == Json::array({"R"}));
 	// With absolute, the whole setting comes as the channel's is.
