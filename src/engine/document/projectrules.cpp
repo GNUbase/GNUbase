@@ -210,13 +210,18 @@ namespace gnubase::engine
 				fits = in(O::Mute, O::Write);
 				action.text = text(item, "parameter1", name,
 					action.operation == O::TimeDomain || action.operation == O::Folder ? "toggle" : "on");
-				if (action.operation == O::TimeDomain   ? !isOneOf(g_timeDomains, action.text)
-						: action.operation == O::Folder ? !isOneOf(g_foldStates, action.text)
-														: !isOneOf(g_switches, action.text))
-					throw std::invalid_argument(name + ".parameter1 must be " +
-						(action.operation == O::TimeDomain      ? "musical, linear or toggle"
-								: action.operation == O::Folder ? "open, close or toggle"
-																: "on, off or toggle"));
+				if (action.operation == O::TimeDomain)
+				{
+					if (!isOneOf(g_timeDomains, action.text))
+						throw std::invalid_argument(name + ".parameter1 must be musical, linear or toggle");
+				}
+				else if (action.operation == O::Folder)
+				{
+					if (!isOneOf(g_foldStates, action.text))
+						throw std::invalid_argument(name + ".parameter1 must be open, close or toggle");
+				}
+				else if (!isOneOf(g_switches, action.text))
+					throw std::invalid_argument(name + ".parameter1 must be on, off or toggle");
 				break;
 			case T::Color:
 				fits = action.operation == O::SetFixed || in(O::Increment, O::Decrement);
