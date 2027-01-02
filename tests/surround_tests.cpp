@@ -2309,6 +2309,53 @@ TEST_CASE("a channel that stops decoding keeps no head-locked source", "[integra
 	CHECK(run(room.client, "project.get") == changed);
 }
 
+TEST_CASE("the Field Size of an Ambisonics panner plays its sources farther away and quieter", "[unit]")
+{
+	// Id 114 is the panner's own, past the head-locked signal's gain 113, and it is the surround panner's, not the
+	// decoder's: an Ambisonics panner encodes with it wherever it plays (p. 857).
+	CHECK(StripParameter::FieldSize == 114);
+	CHECK(isSurroundPan(StripParameter::FieldSize));
+	CHECK_FALSE(isSurroundDecoder(StripParameter::FieldSize));
+	CHECK(pannerHasParameter(Panner::Surround, StripParameter::FieldSize));
+	CHECK_FALSE(pannerHasParameter(Panner::Decoder, StripParameter::FieldSize));
+	const processors::ParameterInfo* info = findStripParameter(StripParameter::FieldSize);
+	REQUIRE(info != nullptr);
+	CHECK(info->name == "Field Size");
+	CHECK(info->minimum == Approx(0.0));
+	CHECK(info->maximum == Approx(100.0));
+	CHECK(info->defaultValue == Approx(100.0));
+	CHECK(info->unit == "%");
+	// A field of 100 % is the room's radius away, and shrinks to half of it: twice the distance, half the level.
+	SurroundPan settings = {};
+	CHECK(settings.fieldSize == Approx(100.0));
+	CHECK(pannerFieldDistance(settings) == Approx(g_pannerRoomRadius));
+	settings.fieldSize = 50.0;
+	CHECK(pannerFieldDistance(settings) == Approx(2.0 * g_pannerRoomRadius));
+	settings.fieldSize = 0.0;
+	CHECK(pannerFieldDistance(settings) == Approx(100.0 * g_pannerRoomRadius));
+
+	// Every component of the encoded source follows the level the distance leaves: half at half the field, and
+	// none at a field of no size.
+	SurroundPan full = {};
+	SurroundGains plain{};
+	surroundGains(ChannelFormat::Ambisonics3, 1, 0.6, full, plain);
+	settings = full;
+	settings.fieldSize = 50.0;
+	SurroundGains half{};
+	surroundGains(ChannelFormat::Ambisonics3, 1, 0.6, settings, half);
+	for (size_t c = 0; c < plain[0].size(); ++c)
+		CHECK(half[0][c] == Approx(plain[0][c] / 2.0f).margin(1e-6));
+	settings.fieldSize = 0.0;
+	SurroundGains none{};
+	surroundGains(ChannelFormat::Ambisonics3, 1, 0.6, settings, none);
+	for (const double gain : none[0])
+		CHECK(gain == Approx(0.0));
+	// A speaker destination has no sound field to size: its gains stay what the panner's other settings make them.
+	SurroundPan surround = full;
+	surround.fieldSize = 25.0;
+	CHECK(panned(ChannelFormat::Surround51, 0.0, surround) == panned(ChannelFormat::Surround51, 0.0, full));
+}
+
 TEST_CASE("the Head-Lock gain is the decoder's own strip parameter", "[unit]")
 {
 	// Id 113 belongs to the decoder's settings, past the Object Mode's last one (ObjectSize) and past the ids the

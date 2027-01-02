@@ -9345,10 +9345,13 @@ namespace gnubase::engine
 		Json pannerSurroundFields = Json::object();
 		for (const processors::ParameterInfo& info : stripParameters())
 			if (isSurroundPan(info.id) &&
-				static_cast<size_t>(info.id - StripParameter::SurroundFront) < g_pannerFieldCount)
+				(static_cast<size_t>(info.id - StripParameter::SurroundFront) < g_pannerFieldCount ||
+					info.id == StripParameter::FieldSize))
 			{
-				const SurroundField& field = g_surroundFields[info.id - StripParameter::SurroundFront];
-				pannerSurroundFields[field.key] =
+				const SurroundField* field = findSurroundField(info.id);
+				if (field == nullptr)
+					continue;
+				pannerSurroundFields[field->key] =
 					Json{{"type", "number"}, {"minimum", info.minimum}, {"maximum", info.maximum}};
 			}
 		const Json pannerSurroundSchema = objectSchema(std::move(pannerSurroundFields));

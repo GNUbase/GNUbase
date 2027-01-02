@@ -48,6 +48,9 @@ namespace gnubase::engine
 		double heightDivergence = 0.0;   // and over the bottom and the top
 		double lfe = 0.0;                // the level of the LFE channel
 		double sourceSize = 0.0;         // Ambisonics: how diffuse the source is
+		// Ambisonics: the perceived size of the sound field (p. 857). The smaller it is, the farther the source plays
+		// from the listener and the quieter, by the inverse of that distance, which pannerFieldDistance gives.
+		double fieldSize = 100.0;
 		// The Ambisonics decoder's settings, which decode an Ambisonics channel into a speaker destination
 		// (reference manual pp. 858-861). Flags are 0 or 1.
 		double decoderFlipLeftRight = 0.0;
@@ -80,6 +83,14 @@ namespace gnubase::engine
 	};
 
 	bool operator==(const SurroundPan& a, const SurroundPan& b);
+
+	// The room's radius in metres, which is the distance from the listener to a source that the panner's Field Size
+	// of 100 % plays (p. 857).
+	inline constexpr double g_pannerRoomRadius = 10.0;
+
+	// The distance from the listener to a source of the panner, in metres (p. 857): the room's radius at a Field Size
+	// of 100 %, and farther as the field shrinks, by the inverse of the field's size. Real-time safe.
+	double pannerFieldDistance(const SurroundPan& settings) noexcept;
 
 	// A destination speaker's state in the panner's window (reference manual p. 829): soloed, muted or disabled, as
 	// flags, one per Speaker. Not automatable. A disabled speaker gets no audio; the panning leaves it out, so its

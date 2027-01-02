@@ -211,7 +211,7 @@ namespace gnubase::engine
 		const auto tie = [](const SurroundPan& pan)
 		{
 			return std::tie(pan.front, pan.height, pan.width, pan.rotation, pan.centerDistribution, pan.frontDivergence,
-				pan.sideDivergence, pan.rearDivergence, pan.heightDivergence, pan.lfe, pan.sourceSize,
+				pan.sideDivergence, pan.rearDivergence, pan.heightDivergence, pan.lfe, pan.sourceSize, pan.fieldSize,
 				pan.decoderFlipLeftRight, pan.decoderFlipFrontBack, pan.decoderFlipTopBottom, pan.decoderLfe,
 				pan.decoderOutput, pan.decoderFrontFocus, pan.decoderOffFocus, pan.decoderSize, pan.decoderFollowHead,
 				pan.decoderAzimuth, pan.decoderElevation, pan.decoderHeadphones, pan.decoderHeadTracking,
@@ -224,6 +224,13 @@ namespace gnubase::engine
 	bool operator==(const SpeakerStates& a, const SpeakerStates& b)
 	{
 		return a.flags == b.flags;
+	}
+
+	double pannerFieldDistance(const SurroundPan& settings) noexcept
+	{
+		// A field of no size at all plays its sources at a kilometer, where nothing of them is left.
+		const double size = std::clamp(settings.fieldSize, 1.0, 100.0);
+		return g_pannerRoomRadius * (100.0 / size);
 	}
 
 	namespace
@@ -399,10 +406,14 @@ namespace gnubase::engine
 			Gains found{};
 			if (ambisonics)
 			{
-				// Ambisonics has no speakers to solo, mute or disable: the states don't apply.
+				// Ambisonics has no speakers to solo, mute or disable: the states don't apply. A smaller field plays
+				// its sources farther away and quieter, by the inverse of that distance (p. 857).
 				encode(at, found);
 				for (size_t c = 1; c < found.size(); ++c)
 					found[c] *= std::pow(1.0 - (settings.sourceSize / 100.0), static_cast<double>(orderOf(c)));
+				const double field = std::clamp(settings.fieldSize, 0.0, 100.0) / 100.0;
+				for (double& gain : found)
+					gain *= field;
 			}
 			else
 			{

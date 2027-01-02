@@ -30,6 +30,7 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   | `frontDivergence`, `sideDivergence`, `rearDivergence`, `heightDivergence` | 0 to 100 % | 0 | how evenly the source spreads over the front speakers, over front and rear, over the rear speakers and over bottom and top (pp. 827–828) |
   | `lfe` | 0 to 100 % | 0 | the LFE channel's level, all source channels in equal parts |
   | `sourceSize` | 0 to 100 % | 0 | Ambisonics: how diffuse the source is (p. 857) |
+  | `fieldSize` | 0 to 100 % | 100 | Ambisonics: the perceived size of the sound field (p. 857). A smaller field plays its sources farther away and quieter, by the inverse of the distance: at 100 % a source is 10 m away and plays at its full level, at 50 % it is 20 m away and plays 6 dB down |
 
   The Ambisonics decoder's settings are in the same `surround` object, on an Ambisonics channel that plays into a
   speaker destination (pp. 858–861):
@@ -262,8 +263,9 @@ panner, not just width and rotation); signal depth and height, tilting, elevatio
 819-820, 828-829); panning surround and 3D channels; choosing the channel panner (pp. 831-833); the format converter's panel, its
 automation, its presets and its use as an insert effect with a format of its own per slot (pp. 831-836), and its
 settings in link groups. In Ambisonics:
-field size and distance in the panner (p. 857), binaural decoding from SOFA files and the decoder's other HRTF modes
-(pp. 860-861), the fourth order at 192 kHz, which needs more than one core with MSVC and Clang and which partitioned
+the Field Size knob in the panner window and the distance in metres it stands for (p. 857), which
+`channel.set`'s `surround` already takes as `fieldSize`; binaural decoding from SOFA files and the decoder's other
+HRTF modes (pp. 860-861), the fourth order at 192 kHz, which needs more than one core with MSVC and Clang and which partitioned
 convolution would solve, tracking devices other than the OSC server and the Head Tracking window's Rescan Connected
 Devices, Keep Inactive Devices Initialized and Enable Head Tracking, the Control Room's automatic decoder and the
 decoder as an insert effect, and remote control of a 360-degree video player (pp. 858-869); automating the Object
@@ -276,7 +278,9 @@ Mode's settings (the manual does not exclude it).
   disabled speakers, including a source moving across the middle with C disabled, solo and mute that keep the others'
   level, and Ambisonics ignoring the states; Ambisonics encoding in ACN and SN3D up to the fourth order, conversion
   between AmbiX and FuMa with each maxN weight measured over the sphere, decoding for 5.1, stereo and mono by order, and
-  rotation; the panner through the engine on 5.1, 7.1.4 and 3OA busses; its bypass, which leaves out the speaker states
+  rotation; the Field Size of an Ambisonics panner, which plays its sources farther away and quieter by the inverse
+  of the distance and leaves a speaker destination alone; the panner through the engine on 5.1, 7.1.4 and 3OA
+  busses; its bypass, which leaves out the speaker states
   too; its parameters, automation without steps and gliding changes; undo, saving, linking and refused values; the
   speaker states through `channel.set`, undone, saved, linked with the pan by the flags given and refused where there is
   no panner, and gliding the gains over 5 ms when they change while it plays; the Object Mode's speaker zones, Speaker

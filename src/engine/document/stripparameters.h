@@ -102,6 +102,9 @@ namespace gnubase::engine
 			// The gain of the head-locked signal in the decoder's side-chain (pp. 861, 865), after the Object Mode's
 			// and the side-chain switches of the strip's dynamics, so that the ids before it keep theirs.
 			DecoderHeadLock = 113,
+			// The Ambisonics panner's perceived size of the sound field (p. 857), after the head-locked signal's gain
+			// for the same reason.
+			FieldSize = 114,
 			// The strip's tools: the de-esser and the envelope shaper.
 			ToolsOn = 120,
 			ToolsType = 121,
@@ -186,7 +189,7 @@ namespace gnubase::engine
 	inline bool isSurroundPan(uint32_t id)
 	{
 		return (id >= StripParameter::SurroundFront && id <= StripParameter::ObjectSize) ||
-			id == StripParameter::DecoderHeadLock;
+			id == StripParameter::DecoderHeadLock || id == StripParameter::FieldSize;
 	}
 
 	// Whether a parameter is the Ambisonics decoder's, which decodes an Ambisonics channel into a speaker destination.
@@ -220,7 +223,7 @@ namespace gnubase::engine
 		double SurroundPan::* member;
 		bool flag = false;
 	};
-	inline constexpr std::array<SurroundField, 28> g_surroundFields = {
+	inline constexpr std::array<SurroundField, 29> g_surroundFields = {
 		{{StripParameter::SurroundFront, "front", &SurroundPan::front},
 			{StripParameter::SurroundHeight, "height", &SurroundPan::height},
 			{StripParameter::SurroundWidth, "width", &SurroundPan::width},
@@ -248,7 +251,9 @@ namespace gnubase::engine
 			{StripParameter::DecoderPitch, "decoderPitch", &SurroundPan::decoderPitch},
 			{StripParameter::DecoderRoll, "decoderRoll", &SurroundPan::decoderRoll},
 			{StripParameter::DecoderHeadphones, "decoderHeadphones", &SurroundPan::decoderHeadphones, true},
-			{StripParameter::DecoderHeadLock, "decoderHeadLock", &SurroundPan::decoderHeadLock}}};
+			{StripParameter::DecoderHeadLock, "decoderHeadLock", &SurroundPan::decoderHeadLock},
+			// The panner's own, after the decoder's as their ids are (p. 857).
+			{StripParameter::FieldSize, "fieldSize", &SurroundPan::fieldSize}}};
 
 	// The field of a parameter id, or null.
 	inline const SurroundField* findSurroundField(uint32_t id)

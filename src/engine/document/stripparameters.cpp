@@ -170,7 +170,7 @@ namespace gnubase::engine
 					percent(P::SurroundSideDivergence, "Front/Rear Divergence"),
 					percent(P::SurroundRearDivergence, "Rear Divergence"),
 					percent(P::SurroundHeightDivergence, "Height Divergence"), percent(P::SurroundLfe, "LFE Level"),
-					percent(P::SurroundSourceSize, "Source Size")});
+					percent(P::SurroundSourceSize, "Source Size"), percent(P::FieldSize, "Field Size", 100.0)});
 			list.insert(list.end(),
 				{onOff(P::DecoderFlipLeftRight, "Flip L/R"), onOff(P::DecoderFlipFrontBack, "Flip F/B"),
 					onOff(P::DecoderFlipTopBottom, "Flip T/B"), percent(P::DecoderLfe, "LFE"),
