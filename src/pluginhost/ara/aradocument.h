@@ -47,7 +47,9 @@ namespace gnubase::pluginhost::ara
 		// several files as plugin::packEdits puts them together, each as if it were a document's only one.
 		bool save(std::vector<uint8_t>& data);
 		// Replaces the edits by saved ones, which isn't an edit: `edited` isn't called for it. A file's edits may come
-		// from a document that had it under another id. Of several files, those without saved edits keep theirs.
+		// from a document that had it under another id. Of several files, those without saved edits keep theirs, and
+		// the plugin's state for the document as a whole is that of the first file with edits if the document had none
+		// before, else it changes only if all files get edits.
 		bool load(const uint8_t* data, size_t size);
 		// Gives the plugin the project's musical context (tempo, bars, key signatures, chords, tuning) and tells it
 		// that the content changed. False for content that can't be a valid ARA timeline.
@@ -76,6 +78,7 @@ namespace gnubase::pluginhost::ara
 		ARA::ARARegionSequenceRef m_sequence = nullptr;
 		std::vector<std::unique_ptr<Source>> m_sources; // the plugin's references to them are their addresses
 		bool m_plays = false;                           // the instance is a playback renderer
+		bool m_fresh = true;                            // no edits yet, neither loaded nor made
 		std::map<const ARA::ARAFactory*, int>* m_factoryUses = nullptr;
 	};
 }

@@ -202,8 +202,9 @@ namespace gnubase::pluginhost::ara
 		ARA::ARAAudioSourceRef source = nullptr;
 		ARA::ARAAudioModificationRef modification = nullptr;
 		ARA::ARAPlaybackRegionRef region = nullptr;
-		// Edits that were loaded from a document that had the audio under another id, and what the plugin saves of
-		// them, which has the id it has here: as long as nobody edits them, save gives back those that were loaded.
+		// Edits whose archive says something else here, though nobody edited them, and what the plugin saves of them:
+		// as long as it saves that, save gives back the edits. The audio may have had another id in the document they
+		// come from, and of several files each one's archive has the document's state, which may be another file's.
 		std::vector<uint8_t> loaded;
 		std::vector<uint8_t> unchanged;
 	};
@@ -769,7 +770,7 @@ namespace gnubase::pluginhost::ara
 		archive.data = data.data() + start;
 		archive.size = data.size() - start;
 		const bool renamed = from != source.audio.id;
-		source.loaded = renamed ? data : std::vector<uint8_t>();
+		source.loaded = renamed || m_sources.size() > 1 ? data : std::vector<uint8_t>();
 		source.unchanged.clear();
 		const std::string fromModification = modificationOf(from);
 		const ARA::ARAPersistentID archivedSource = from.c_str();
@@ -796,14 +797,22 @@ namespace gnubase::pluginhost::ara
 			!std::all_of(edits.begin(), edits.end(),
 				[&](const std::vector<uint8_t>& each) { return missing(each) || readable(each); }))
 			return false;
-		// What the plugin keeps for the document as a whole is that of the first file, and ARA wants it to come last.
-		// It stays as it is if only some files get other edits.
-		const bool whole = std::none_of(edits.begin(), edits.end(), missing);
+		// What the plugin keeps for the document as a whole is that of the first file with edits, and ARA wants it to
+		// come last. In a document that had edits before, it stays as it is if only some files get others.
+		const bool whole = std::exchange(m_fresh, false) || std::none_of(edits.begin(), edits.end(), missing);
+		const auto first = static_cast<size_t>(std::find_if_not(edits.begin(), edits.end(), missing) - edits.begin());
+		// The other files get that state too, which is no edit of theirs.
 		bool restored = true;
+		for (size_t i = 0; whole && i < m_sources.size(); ++i)
+			if (Source& source = *m_sources[i]; missing(edits[i]))
+			{
+				source.unchanged.clear();
+				restored = store(source, source.loaded) && restored;
+			}
 		m_controller->beginEditing();
 		for (size_t i = m_sources.size(); i-- > 0;)
 			if (!missing(edits[i]))
-				restored = restore(*m_sources[i], edits[i], whole && i == 0) && restored;
+				restored = restore(*m_sources[i], edits[i], whole && i == first) && restored;
 		// Restoring edits can replace the plugin's musical context with the one in the archive: give it the project's
 		// again in the same editing session.
 		if (m_host->hasMusicalContent())
@@ -825,9 +834,7 @@ namespace gnubase::pluginhost::ara
 			(!content.places.empty() && content.places.size() != m_sources.size()))
 			return false;
 		// First pass on what the plugin reported before: that was a real edit, not one of the content below.
-		m_controller->notifyModelUpdates();
-		if (m_host->takeEdited())
-			m_host->announceEdited();
+		update();
 		m_host->setMusicalContent(content);
 		m_controller->beginEditing();
 		m_controller->updateMusicalContextContent(m_context, nullptr, ARA::ContentUpdateScopes::everythingIsAffected());
@@ -843,7 +850,9 @@ namespace gnubase::pluginhost::ara
 	void Document::update()
 	{
 		m_controller->notifyModelUpdates();
-		if (m_host->takeEdited())
-			m_host->announceEdited();
+		if (!m_host->takeEdited())
+			return;
+		m_fresh = false;
+		m_host->announceEdited();
 	}
 }

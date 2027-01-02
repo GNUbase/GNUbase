@@ -57,12 +57,17 @@ namespace gnubase::plugin::remote
 		}
 
 		// These deadlines for a plugin whose late blocks never count as a hang, such as that of an extension's editor
-		// (#185): it may hold its audio up while the user's edit or its analysis is at work, and then only its previews
-		// are missing. Its slow calls still have theirs.
+		// (#185): it may hold its audio up while the user's edit or its analysis is at work, however long, and then
+		// only its previews are missing. So that the project plays on meanwhile, the audio thread waits for a real-time
+		// block only a part of its period, however short that is. Its slow calls still have theirs. ponytail: editors
+		// whose plugins stall at the same moment each take their part of the same one or two blocks; take each answer
+		// with the next block if that matters.
 		Deadlines lenient() const noexcept
 		{
 			Deadlines result = *this;
-			result.hang = job;
+			result.realtimeBlocks = 0.25;
+			result.realtimeMinimum = std::chrono::nanoseconds::zero();
+			result.hang = std::chrono::nanoseconds::max();
 			return result;
 		}
 

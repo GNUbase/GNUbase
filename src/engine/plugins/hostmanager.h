@@ -93,7 +93,7 @@ namespace gnubase::engine::plugins
 	{
 		Usual,
 		Patient, // as long as offline ones (plugin::remote::Deadlines::patient)
-		Lenient, // the usual ones, but late blocks are no hang (plugin::remote::Deadlines::lenient)
+		Lenient, // well within the block's period, and late blocks are no hang (plugin::remote::Deadlines::lenient)
 	};
 
 	// The engine's host connection manager. It starts plugin host processes and decides which process runs a plugin,

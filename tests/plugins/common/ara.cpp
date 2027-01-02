@@ -186,8 +186,8 @@ namespace gnubase::testplugins
 			std::atomic<float> gain{1.0f};
 		};
 
-		// The archive: a header, the musical content the plugin read last, modCount, then each modification's gain and
-		// id.
+		// The archive: a header, the musical content the plugin read last, which is the document's own state (empty if
+		// the host doesn't store that), modCount, then each modification's gain and id.
 		class Controller : public ARA::PlugIn::DocumentController
 		{
 		public:
@@ -345,7 +345,7 @@ namespace gnubase::testplugins
 				std::vector<uint8_t> bytes;
 				append(bytes, g_archiveMagic);
 				append(bytes, g_archiveVersion);
-				appendObserved(bytes, m_observed);
+				appendObserved(bytes, filter->shouldStoreDocumentData() ? m_observed : Observed());
 				const auto& modifications = filter->getAudioModificationsToStore<Modification>();
 				append(bytes, static_cast<uint32_t>(modifications.size()));
 				for (const Modification* modification : modifications)
@@ -391,7 +391,8 @@ namespace gnubase::testplugins
 						return false;
 					records.emplace_back(gain, std::move(id));
 				}
-				m_observed = std::move(observed);
+				if (filter->shouldRestoreDocumentData())
+					m_observed = std::move(observed);
 				for (const auto& [gain, id] : records)
 					if (auto* modification = filter->getAudioModificationToRestoreStateWithID<Modification>(id.c_str()))
 					{

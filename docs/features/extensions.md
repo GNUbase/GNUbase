@@ -86,8 +86,10 @@ calls an editor renderer. What it plays is what the plug-in wants heard while th
 note that is dragged (p. 708), also while the transport is stopped. It goes to the main mix's outputs with the
 [auditions](audition.md), past the tracks, and isn't in exports.
 
-Blocks that the plug-in answers too late are only missing previews: unlike an insert effect's, they never count as a
-hang, as a plug-in may hold its audio up while it analyzes a file. Without an audio device the plug-in stays inactive.
+Blocks that the plug-in answers too late are only missing previews, as a plug-in may hold its audio up while it analyzes
+a file: the audio thread waits for it a quarter of a block's period at most, so that the project plays on, and unlike an
+insert effect's, late blocks never count as a hang, however long that takes. Without an audio device the plug-in stays
+inactive.
 
 If the extension follows other processes, their result is rendered again into a temporary file for the editor, which the
 project doesn't keep.
@@ -123,7 +125,9 @@ the plug-in asks: samples of the files, archives, change notifications and the m
 all three roles of ARA 2, or for editing all but that of the playback renderer. Each file's edits are an archive of
 their own (ARA's partial persistency), which names the file's id. When such edits go into a document that has the file
 under another id, the plug-in maps it, and until the next edit the document gives back the edits it got, byte for byte,
-so that the engine finds nothing new to save. GNUbase therefore doesn't use a
+so that the engine finds nothing new to save. What the plug-in keeps for a document as a whole is in each file's archive:
+a new document takes it from the first file that has edits, and afterwards only when all files get edits at once, so that
+undoing one clip's edit leaves it alone. GNUbase therefore doesn't use a
 proxy for the ARA API itself between the processes: the ARA SDK's releases have none so far, and the engine would talk
 to a plug-in format directly.
 

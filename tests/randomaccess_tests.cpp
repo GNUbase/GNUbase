@@ -424,6 +424,43 @@ TEST_CASE("an ARA plugin edits several files in one document and keeps each one'
 		// A file without edits in the state keeps those it has.
 		REQUIRE(load(*editor, plugin::packEdits({edits[0], {}})));
 		CHECK(stateOf(*editor) == plugin::packEdits({edits[0], quarter}));
+		// A new document takes its own state, here how often the musical content changed, from the first file with
+		// edits, and the files without any have none afterwards either.
+		content.concertPitch = 443.0f;
+		REQUIRE(access->setMusicalContent(content));
+		const auto apart = [&](plugin::Plugin& plugin)
+		{
+			const std::vector<uint8_t> saved = stateOf(plugin);
+			return plugin::unpackEdits(saved.data(), saved.size(), 2).value_or(std::vector<std::vector<uint8_t>>(2));
+		};
+		const std::vector<std::vector<uint8_t>> newer = apart(*editor);
+		test::AraObserved observed;
+		REQUIRE(test::readAraState(newer[0], observed));
+		REQUIRE(observed.updates == 2);
+		for (const size_t edited : {size_t{0}, size_t{1}})
+		{
+			CAPTURE(edited);
+			const std::unique_ptr<plugin::Plugin> fresh = make({first, second}, true);
+			REQUIRE(plugin::extension<plugin::RandomAccess>(*fresh)->setMusicalContent(content));
+			std::vector<std::vector<uint8_t>> expected = apart(*fresh);
+			REQUIRE(test::readAraState(expected[edited], observed));
+			REQUIRE(observed.updates == 1);
+			const std::vector<uint8_t> unedited = expected[1 - edited];
+			std::vector<std::vector<uint8_t>> given(2);
+			given[edited] = expected[edited] = newer[edited];
+			REQUIRE(load(*fresh, plugin::packEdits(given)));
+			CHECK(apart(*fresh) == expected);
+			// An undo of the other file's first edit, which leaves the document's state.
+			given[edited].clear();
+			given[1 - edited] = unedited;
+			REQUIRE(load(*fresh, plugin::packEdits(given)));
+			CHECK(apart(*fresh) == expected);
+			// An edit has the state that came with the edits.
+			setGain(*fresh, 0.75);
+			fresh->onMainThread();
+			REQUIRE(test::readAraState(apart(*fresh)[0], observed));
+			CHECK(observed.updates == 2);
+		}
 		CHECK(!load(*editor, quarter));
 		CHECK(!load(*editor, plugin::packEdits({quarter, {'x', 0}})));
 		CHECK(!load(*editor, plugin::packEdits({quarter})));

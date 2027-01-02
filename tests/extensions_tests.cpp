@@ -1288,8 +1288,6 @@ TEST_CASE("an extension's editor hears where the transport is, and its previews 
 {
 	Takes takes;
 	takes.call("channel.set", {{"channel", takes.item("tracks", takes.track).at("channel")}, {"mute", true}});
-	takes.call("audio.setDevice", {{"blockSize", 256}, {"inputChannels", 0}, {"captureSeconds", 120}});
-	takes.call("audio.start");
 	// Waits until a block plays the level, which the test plugin says what it got with.
 	const auto heard = [&](float level)
 	{
@@ -1310,9 +1308,14 @@ TEST_CASE("an extension's editor hears where the transport is, and its previews 
 		}
 		return false;
 	};
-	// Stopped: what the plugin plays as the user edits, here the gain it set last.
+	// Stopped: what the plugin plays as the user edits, here the gain it set last. The editor is open before the device
+	// runs, and stays open while that gets another block size, each time with a new capture.
 	takes.run("extension.openEditor", {{"event", takes.events[0]}, {"events", {takes.events[1]}}});
 	REQUIRE(takes.editEnded().at("state") == "done");
+	takes.call("audio.setDevice", {{"blockSize", 512}, {"inputChannels", 0}, {"captureSeconds", 120}});
+	takes.call("audio.start");
+	CHECK(heard(0.5F));
+	takes.call("audio.setDevice", {{"blockSize", 1024}, {"inputChannels", 0}, {"captureSeconds", 120}});
 	CHECK(heard(0.5F));
 
 	// Playing around the second clip, at its place in the project, whatever the clip's file plays.
