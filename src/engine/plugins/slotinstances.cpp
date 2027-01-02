@@ -333,11 +333,10 @@ namespace gnubase::engine::plugins
 		bool guiOpen = false;               // the plugin's Gui editor was created and not destroyed yet
 		uint32_t nextMenuPopup = 1;         // the last id of a menu popup that the plugin asked for
 		uint32_t menuPopup = 0;             // its open popup, 0 if none
-		uint32_t menuParameter = plugin::g_noParam;
-		uint64_t menuEpoch = 0;            // the plugin's host instance epoch when the popup opened
-		bool menuHadEditor = false;        // the editor was open when the popup opened
-		std::vector<uint32_t> menuActions; // the enabled entries of the plugin's own in the popup
-		std::optional<LiveState> live;     // what the plugin saved last for saveStates
+		uint64_t menuEpoch = 0;             // the plugin's host instance epoch when the popup opened
+		bool menuHadEditor = false;         // the editor was open when the popup opened
+		std::vector<uint32_t> menuActions;  // the enabled entries of the plugin's own in the popup
+		std::optional<LiveState> live;      // what the plugin saved last for saveStates
 
 		// Command thread.
 		uint64_t generation = 0;
@@ -903,10 +902,9 @@ namespace gnubase::engine::plugins
 					++instance.nextMenuPopup;
 				popup = instance.nextMenuPopup;
 				instance.menuPopup = popup;
-				instance.menuParameter = param;
 				instance.menuEpoch = processor ? processor->epoch() : 0;
 				instance.menuHadEditor = instance.editor && instance.guiOpen;
-				instance.menuActions = std::move(actions);
+				instance.menuActions = actions;
 			}
 			if (previous != 0)
 				m_shared->recordHostMenuEvent(
@@ -915,7 +913,7 @@ namespace gnubase::engine::plugins
 				{"parameter", hasParameter ? Json(param) : Json(nullptr)}, {"x", x}, {"y", y},
 				{"items", hostmenu::itemsJson(items)}};
 			m_shared->recordHostMenuEvent(
-				HostMenuEvent{true, instance.slot, popup, std::move(data), instance.menuActions, pluginPopup});
+				HostMenuEvent{true, instance.slot, popup, std::move(data), std::move(actions), pluginPopup});
 			m_shared->changed();
 			return popup;
 		}
