@@ -324,16 +324,18 @@ namespace gnubase::engine::midi
 			MidiPart* part = nullptr;
 			ObjectId id = 0;
 			bool note = true;
-			Ticks position = 0; // from the project's start
-			int pitch = 0;      // a note's, which orders the notes that start together
-			size_t track = 0;   // the place of the event's track in the track list
+			Ticks position = 0;  // from the project's start
+			int pitch = 0;       // a note's, which orders the notes that start together
+			size_t track = 0;    // the place of the event's track in the track list
+			Ticks partStart = 0; // where the event's part starts, which orders two parts of one track
 		};
 
 		// The events the rules test in the order they sound (docs/features/midi-rules.md): notes by position, then
 		// pitch, then id, and controllers by position, then id, the two merged by position, a note before a controller
 		// that starts where it does; and over the parts, by position, then by the place of the event's track in the
-		// track list, then in the part's own order. The notes of the selection, and the controllers the rules see when
-		// the selection takes them all, which a last event line counts.
+		// track list, then by the position and id of the part it is in, then in the part's own order. The notes of the
+		// selection, and the controllers the rules see when the selection takes them all, which a last event line
+		// counts.
 		std::vector<RuleEvent> timeOrder(
 			const Project& project, const std::vector<MidiPart*>& parts, const NoteSelection& selection)
 		{
@@ -348,13 +350,13 @@ namespace gnubase::engine::midi
 				std::vector<RuleEvent> controllers;
 				for (const auto& [id, note] : part->notes)
 					if (selection.contains(id))
-						notes.push_back({part, id, true, start + note.position, note.pitch, track});
+						notes.push_back({part, id, true, start + note.position, note.pitch, track, start});
 				if (selection.all())
 					for (const auto& [id, controller] : part->controllers)
 					{
 						LogicalEvent seen;
 						if (controllerEvent(controller, start, seen))
-							controllers.push_back({part, id, false, start + controller.position, 0, track});
+							controllers.push_back({part, id, false, start + controller.position, 0, track, start});
 					}
 				std::sort(notes.begin(), notes.end(), [](const RuleEvent& a, const RuleEvent& b)
 					{ return std::tie(a.position, a.pitch, a.id) < std::tie(b.position, b.pitch, b.id); });
@@ -364,8 +366,19 @@ namespace gnubase::engine::midi
 					std::back_inserter(order),
 					[](const RuleEvent& a, const RuleEvent& b) { return a.position < b.position; });
 			}
-			std::stable_sort(order.begin(), order.end(), [](const RuleEvent& a, const RuleEvent& b)
-				{ return a.position != b.position ? a.position < b.position : a.track < b.track; });
+			// Two parts of one track that have an event at the same position go by their own position, then their id,
+			// so that the count doesn't depend on the order the call names the parts in.
+			std::stable_sort(order.begin(), order.end(),
+				[](const RuleEvent& a, const RuleEvent& b)
+				{
+					if (a.position != b.position)
+						return a.position < b.position;
+					if (a.track != b.track)
+						return a.track < b.track;
+					if (a.partStart != b.partStart)
+						return a.partStart < b.partStart;
+					return a.part->id < b.part->id;
+				});
 			return order;
 		}
 
@@ -692,8 +705,9 @@ namespace gnubase::engine::midi
 			"eventCounter and whose parameter2 is x: it finds every x-th of the events that reach the line. Each last "
 			"event line has a counter of its own, counting the events that come to it, from 1, in the order they "
 			"sound over every part the call names (by position, then by the place of the event's track in the track "
-			"list, then in the part's own order, where notes go by position, pitch and id and controllers by position "
-			"and id, and a note comes before a controller that starts where it does): the lines before it in its And "
+			"list, then by the position and id of the part it is in, then in the part's own order, where notes go by "
+			"position, pitch and id and controllers by position and id, and a note comes before a controller that "
+			"starts where it does): the lines before it in its And "
 			"group let an event through or stop it, the lines being read from left to right, so Type is Note and then "
 			"every 2nd event is every second note over any number of parts, while a last event line before Type is "
 			"Note counts the controllers too. In an Or each side counts on its own, and a side after an Or is read "

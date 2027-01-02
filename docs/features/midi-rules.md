@@ -35,13 +35,14 @@ input plays (the input transformers). A preset library holds named rules for bot
     controllers among them: the order of the lines matters. In an Or each side counts on its own, and a side after an
     Or is read even when the one before it holds, so what it counts doesn't depend on the others. The run goes through
     the events in the order they sound, over all the parts a command names (our reading: the manual doesn't say): by
-    position, then by the place of the event's track in the track list, then in the part's own order, where notes go by
-    position, then pitch, then id, and controllers by position, then id, and a note comes before a controller that
-    starts where it does. Live input is in no run that a command applies, so the input transformers count from when the
-    module is switched on or its rules change, one counter for each line, over the live events that reach it in the
-    order they come (our reading: the manual doesn't say). The engine makes those counters when it publishes the
-    modules, off the audio thread, and a module whose rules change or that is switched off and on counts from 1 again;
-    the counters allocate nothing and take no lock on the audio thread. Positions also test where the event lies in the
+    position, then by the place of the event's track in the track list, then by the position and id of the part it is
+    in, then in the part's own order, where notes go by position, then pitch, then id, and controllers by position, then
+    id, and a note comes before a controller that starts where it does. Live input is in no run that a command applies,
+    so the input transformers count from when the module is switched on or its rules change, one counter for each line,
+    over the live events that reach it in the order they come (our reading: the manual doesn't say). The engine makes
+    those counters when it publishes the modules, off the audio thread, and a module whose rules change or that is
+    switched off and on counts from 1 again; the counters allocate nothing and take no lock on the audio thread.
+    Positions also test where the event lies in the
     project (#3375, reference manual pp. 1414-1415): inside or outside a bar range (parameters 1 and 2 as offsets into
     the event's own bar), before or beyond the cursor, inside or outside the locators, inside the track loop of the
     part's track, exactly where the cycle starts and ends, and inside the cycle marker the command names (`marker`, a
@@ -177,9 +178,10 @@ quantizing moved with its note, and the commands' descriptions naming the two co
 last event target with every other event, a line that counts only the events that reach it (the notes after a type
 line, and every event with the line first), the two sides of an Or counting on their own, `midi.applyRules` over the
 parts in the order they sound (four notes made in the order 3, 1, 4, 2, two parts that overlap in time with controllers
-in the first, and two parts given in the wrong order, which count as if given in the right one) and the lines the rules
-JSON refuses (a condition, an unknown counter, a number below 1, the target in an action), and the input transformers
-that refuse it; the positions and lengths in every time base, the bar ranges on a 4/4 and a 5/4 bar, the cursor, the
+in the first, and two parts given in the wrong order, which count as if given in the right one, and two parts of one
+track with an event at the same position, which go by their position and id) and the lines the rules JSON refuses (a
+condition, an unknown counter, a number below 1, the target in an action), and the input transformers that refuse it;
+the positions and lengths in every time base, the bar ranges on a 4/4 and a 5/4 bar, the cursor, the
 locators, the track loop and the selected marker, and the rules JSON that refuses a condition on the wrong target or a
 base on another target; every operation, Move to Cursor among them, the value ranges and repeatable random values;
 every factory preset round-tripping through JSON and the rules JSON refuses; `midi.applyRules` with presets and rules
@@ -193,7 +195,8 @@ marker it names; the preset library (listing, saving, removing, the file in the 
 read); input transformers in track and project mode through `midi.inject` and `midi.capture` (note-offs following
 their note-ons while the rules change, modules in order, filter, insert, insert exclusive, a sustain pedal playing a
 bass drum, a last event line counting the live events the lines before it let through and counting from 1 again once the
-rules change or the module is switched off and on), undo, saving and loading, and what `channel.set` refuses; the rule editor finding, changing, retyping and
+rules change or the module is switched off and on), undo, saving and loading, and what `channel.set` refuses;
+the rule editor finding, changing, retyping and
 deleting registered and assignable controllers with their 14-bit values, and an input transformer leaving an event that
 a rule would turn into one as it is; an input transformer inserting past its buffers' capacity ending every note it
 plays; fresh seeds, very short notes, positions at the longest project and refused type changes (#966); the module that

@@ -1322,9 +1322,9 @@ TEST_CASE("midi.applyRules counts the events its last event line tests", "[integ
 				{"controllers",
 					Json::array({{{"position", position}, {"type", "controller"}, {"number", 7}, {"value", 0.5}}})}});
 	};
-	const auto partOn = [&f](ObjectId track)
+	const auto partOn = [&f](ObjectId track, int64_t position = 0)
 	{
-		return run(f.client, "midiPart.add", {{"track", track}, {"position", 0}, {"length", 4 * g_beatTicks}})
+		return run(f.client, "midiPart.add", {{"track", track}, {"position", position}, {"length", 4 * g_beatTicks}})
 			.at("part")
 			.at("id")
 			.get<ObjectId>();
@@ -1399,6 +1399,34 @@ TEST_CASE("midi.applyRules counts the events its last event line tests", "[integ
 		CHECK(deletes({f.part, second}, everyOther) == 2);
 		CHECK(f.notes() == std::vector<std::string>{"60/100@0", "64/100@240"});
 		CHECK(f.notes(second).empty());
+	}
+
+	SECTION("two parts of one track that have events at the same position go by their position, then their id")
+	{
+		// Two parts of one track, each with a note at the same position: their ids decide, so the part made first
+		// counts first whichever order the call names them in.
+		const ObjectId second = partOn(f.track);
+		addNote(f.part, 240 * g_tick, 60);
+		addNote(second, 240 * g_tick, 67);
+		CHECK(deletes({second, f.part}, everyOther) == 1);
+		CHECK(f.notes() == std::vector<std::string>{"60/100@240"});
+		CHECK(f.notes(second).empty());
+		run(f.client, "history.undo");
+		CHECK(deletes({f.part, second}, everyOther) == 1);
+		CHECK(f.notes() == std::vector<std::string>{"60/100@240"});
+		CHECK(f.notes(second).empty());
+		run(f.client, "history.undo");
+		// A part that starts later, with its note where the first part's note is: the part that starts earlier
+		// counts first.
+		const ObjectId later = partOn(f.track, 240 * g_tick);
+		addNote(later, 0, 67);
+		CHECK(deletes({later, f.part}, everyOther) == 1);
+		CHECK(f.notes() == std::vector<std::string>{"60/100@240"});
+		CHECK(f.notes(later).empty());
+		run(f.client, "history.undo");
+		CHECK(deletes({f.part, later}, everyOther) == 1);
+		CHECK(f.notes() == std::vector<std::string>{"60/100@240"});
+		CHECK(f.notes(later).empty());
 	}
 }
 TEST_CASE("midi.applyRules reads positions by the transport and in other time bases", "[integration]")
