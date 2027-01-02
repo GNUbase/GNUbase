@@ -290,19 +290,19 @@ TEST_CASE("a click on a folder's arrow opens and closes it, the tree holding eve
 
 	// Both roots start closed, with an arrow that opens them, although their folders and presets are in the tree.
 	CHECK(f.offers("root:factory"));
-	CHECK(f.shown(f.toggleOf("root:factory")));
+	CHECK(f.shown(Fixture::toggleOf("root:factory")));
 	CHECK(!f.offers("folder:factory:Transform"));
-	f.click(f.toggleOf("root:factory"));
+	f.click(Fixture::toggleOf("root:factory"));
 	REQUIRE(f.app.waitUntil([&] { return f.offers("folder:factory:Delete"); }));
 	CHECK(!f.offers("preset:Delete/Short notes"));
 	// A folder opens by its arrow too, and the presets in it show.
-	f.click(f.toggleOf("folder:factory:Delete"));
+	f.click(Fixture::toggleOf("folder:factory:Delete"));
 	REQUIRE(f.app.waitUntil([&] { return f.offers("preset:Delete/Short notes"); }));
 	// The root closes again, the presets under it going with it, and its arrow stays for opening it anew.
-	f.click(f.toggleOf("root:factory"));
+	f.click(Fixture::toggleOf("root:factory"));
 	REQUIRE(
 		f.app.waitUntil([&] { return !f.offers("preset:Delete/Short notes") && !f.offers("folder:factory:Delete"); }));
-	CHECK(f.shown(f.toggleOf("root:factory")));
+	CHECK(f.shown(Fixture::toggleOf("root:factory")));
 	f.click("#preset-browser-cancel");
 	REQUIRE(f.app.waitUntil([&] { return f.elements("#preset-browser").empty(); }));
 	f.click("#rule-editor-cancel");
@@ -316,7 +316,7 @@ TEST_CASE("the presets browser runs a preset only for OK, and only while the tre
 	f.open("midi-menu", "midi.applyRulePreset", "#preset-browser");
 	f.expand();
 	REQUIRE(f.app.waitUntil([&] { return f.offers("preset:Delete/Short notes"); }));
-	f.click(f.rowOf("preset:Delete/Short notes"));
+	f.click(Fixture::rowOf("preset:Delete/Short notes"));
 
 	// A space goes where the focus is, not to a handler of the dialog's: it stays in the tree and the notes stay as
 	// they are, where a space used to run the preset and close the browser.
@@ -349,7 +349,7 @@ TEST_CASE("the presets browser runs a preset only for OK, and only while the tre
 	f.app.ui().key(std::nullopt, "Ctrl+A");
 	f.app.ui().text(std::nullopt, "Short");
 	REQUIRE(f.app.waitUntil([&] { return f.offers("preset:Delete/Short notes"); }));
-	f.click(f.rowOf("preset:Delete/Short notes"));
+	f.click(Fixture::rowOf("preset:Delete/Short notes"));
 	f.focusByTab("#preset-browser-cancel");
 	f.app.ui().key(std::nullopt, "Return");
 	CHECK(f.app.waitUntil([&] { return f.elements("#preset-browser").empty(); }));
@@ -368,13 +368,13 @@ TEST_CASE("a double click on a preset takes it as OK, and one on a folder does n
 	f.app.shell().step(std::chrono::milliseconds(0));
 	f.expand();
 	REQUIRE(f.app.waitUntil([&] { return f.offers("folder:factory:Delete"); }));
-	f.doubleClick(f.rowOf("folder:factory:Delete"));
+	f.doubleClick(Fixture::rowOf("folder:factory:Delete"));
 	CHECK(f.shown("#preset-browser"));
 	CHECK(f.hasAttribute("#preset-browser-ok", "disabled"));
 
 	// On a preset it is OK: the rule editor's field takes it and the browser closes.
 	REQUIRE(f.app.waitUntil([&] { return f.offers("preset:Transform/Octave up"); }));
-	f.doubleClick(f.rowOf("preset:Transform/Octave up"));
+	f.doubleClick(Fixture::rowOf("preset:Transform/Octave up"));
 	REQUIRE(f.app.waitUntil([&] { return f.elements("#preset-browser").empty(); }));
 	CHECK(f.text("#rule-editor-preset") == "Transform/Octave up");
 	f.click("#rule-editor-cancel");
@@ -384,7 +384,7 @@ TEST_CASE("a double click on a preset takes it as OK, and one on a folder does n
 	f.open("midi-menu", "midi.applyRulePreset", "#preset-browser");
 	f.expand();
 	REQUIRE(f.app.waitUntil([&] { return f.offers("preset:Transform/Octave up"); }));
-	f.doubleClick(f.rowOf("preset:Transform/Octave up"));
+	f.doubleClick(Fixture::rowOf("preset:Transform/Octave up"));
 	CHECK(f.app.waitUntil([&] { return f.elements("#preset-browser").empty(); }));
 	CHECK(f.app.waitUntil([&] { return f.pitches() == std::vector<int>{72, 76, 79}; }));
 }
@@ -400,7 +400,7 @@ TEST_CASE("MIDI > Apply Rule Preset and Project > Apply Project Rule Preset run 
 	CHECK(f.text("#preset-browser-ok") == "Apply");
 	f.expand();
 	REQUIRE(f.app.waitUntil([&] { return f.offers("preset:Select/Notes above C3"); }));
-	f.click(f.rowOf("preset:Select/Notes above C3"));
+	f.click(Fixture::rowOf("preset:Select/Notes above C3"));
 	f.click("#preset-browser-ok");
 	CHECK(f.app.waitUntil([&] { return f.text("#preset-browser-message") == "2 events found"; }));
 	CHECK(f.shown("#preset-browser"));
@@ -455,7 +455,7 @@ TEST_CASE("the presets browser finds the events in the cycle marker the project 
 	f.open("midi-menu", "midi.applyRulePreset", "#preset-browser");
 	f.expand();
 	REQUIRE(f.app.waitUntil([&] { return f.offers("preset:Zone/In the marker"); }));
-	f.click(f.rowOf("preset:Zone/In the marker"));
+	f.click(Fixture::rowOf("preset:Zone/In the marker"));
 	f.click("#preset-browser-ok");
 	CHECK(f.app.waitUntil([&] { return f.text("#preset-browser-message") == "2 events found"; }));
 	CHECK(f.shown("#preset-browser"));
