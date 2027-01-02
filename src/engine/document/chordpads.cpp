@@ -1386,7 +1386,8 @@ namespace gnubase::engine
 			const Json& parameters = context.parameters();
 			const int key = parameters.value("rootKey", project.chordPads.rootKey);
 			require(key >= 0 && key < 12, "rootKey must be 0 to 11");
-			// The chords that follow a chord most strongly, the best three (chordpads::suggestions), kept as asked.
+			// The chords that follow a chord most strongly, the best three on roots of their own
+			// (chordpads::suggestions), kept as asked.
 			std::map<std::string, std::vector<midi::ChordSymbol>> following;
 			const auto after = [&following, key](const midi::ChordSymbol& chord, const std::string& scale)
 			{
@@ -1394,21 +1395,24 @@ namespace gnubase::engine
 				if (added)
 					for (const chordpads::Suggestion& next :
 						chordpads::suggestions(chord, key, scale, "cadence", 0, "all", midi::ChordSymbol()))
-						if (found->second.size() < 3)
+						if (const auto sameRoot = [&next](const midi::ChordSymbol& each)
+							{ return each.root == next.chord.root; };
+							found->second.size() < 3 && !sameRoot(chord) &&
+							std::none_of(found->second.begin(), found->second.end(), sameRoot))
 							found->second.push_back(next.chord);
 				return found->second;
 			};
 			// The progressions that go on from a chord (p. 1325): the best three chords after it, each with the best
-			// one after that which isn't the chord again.
+			// one after that which isn't on the chord's root again.
 			const auto progressions = [&after](const midi::ChordSymbol& chord, const std::string& scale)
 			{
 				Json result = Json::array();
 				for (const midi::ChordSymbol& next : after(chord, scale))
 				{
-					Json progression = {midi::chordName(next)};
+					Json progression = Json::array({midi::chordName(next)});
 					const std::vector<midi::ChordSymbol> last = after(next, scale);
-					const auto found = std::find_if(
-						last.begin(), last.end(), [&chord](const midi::ChordSymbol& each) { return !(each == chord); });
+					const auto found = std::find_if(last.begin(), last.end(),
+						[&chord](const midi::ChordSymbol& each) { return each.root != chord.root; });
 					if (found != last.end())
 						progression.push_back(midi::chordName(*found));
 					result.push_back(std::move(progression));

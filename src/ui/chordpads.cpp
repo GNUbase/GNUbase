@@ -309,7 +309,7 @@ namespace gnubase::ui
 		DropTarget dropOn, Selection selectedEvents, ImportLoop importLoop)
 		: m_binding(binding), m_strings(strings), m_dropOn(std::move(dropOn)),
 		  m_selectedEvents(std::move(selectedEvents)), m_importLoop(std::move(importLoop)),
-		  m_root(element.GetObserverPtr())
+		  m_root(element.GetObserverPtr()), m_chordDrop(g_chordDrop)
 	{
 		const auto title = [this](const char* id) { return encode(m_strings.text(id)); };
 		const auto paneButton = [this](const char* pane, const char* titleId, const char* textId)

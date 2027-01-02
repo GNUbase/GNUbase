@@ -463,8 +463,9 @@ namespace gnubase::engine::processors
 			return false;
 		if (chord == g_ofKey)
 			return m_keyChords[key % 128][note % 128];
-		const auto last = std::find(g_chords[chord].begin(), g_chords[chord].end(), g_end);
-		return note >= key && std::find(g_chords[chord].begin(), last, note - key) != last;
+		const uint8_t* const first = g_chords[chord].data();
+		const uint8_t* const last = std::find(first, first + g_chords[chord].size(), g_end);
+		return note >= key && std::find(first, last, note - key) != last;
 	}
 
 	ChordGenerator::HeldKey* ChordGenerator::held(uint16_t index) noexcept

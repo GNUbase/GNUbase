@@ -195,13 +195,14 @@ namespace gnubase::ui
 				return title;
 			std::string name = engine::midi::scaleTypeName(type);
 			name[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(name[0])));
-			return strings.text("midiFunctions.scale" + name);
+			const std::string id = "midiFunctions.scale" + name;
+			return strings.text(id);
 		}
 
 		std::string suggestionRml(const StringTable& strings, const Json& entry, const std::string& extraClass)
 		{
 			const std::string chord = entry.at("chord").get<std::string>();
-			std::string progressions;
+			std::string progressions; // the tooltip is mostly chords, so it is marked as the user's text
 			for (const Json& progression : entry.value("progressions", Json::array()))
 			{
 				progressions += (progressions.empty() ? "" : ", ") + chord;
@@ -209,7 +210,7 @@ namespace gnubase::ui
 					progressions += " - " + next.get<std::string>();
 			}
 			const std::string title = progressions.empty() ? std::string()
-														   : R"( title=")" +
+														   : R"( data-i18n-user="" title=")" +
 					encode(strings.text("chordPads.progressions", {{"progressions", progressions}})) + '"';
 			return R"(<button class="chord-suggestion )" + extraClass + R"(" chord=")" + encode(chord) + '"' + title +
 				R"(><span class="chord-suggestion-chord" data-i18n-user="">)" + encode(chord) +

@@ -509,6 +509,11 @@ namespace gnubase::ui
 						: std::string()) +
 				"</div>";
 		}
+		// The voice that Assign Voices to Notes gave the note (reference manual p. 1342).
+		const std::string voiceLabel = Rml::StringUtilities::EncodeRml(m_strings.text("keyEditor.voice"));
+		info += R"(<div class="info-field" info-field="voice" section="voice" label=")" + voiceLabel +
+			R"("><span class="info-label">)" + voiceLabel + R"(</span><select class="display" field="voice" title=")" +
+			voiceLabel + R"("/></div>)";
 		// The info line for a selected controller event (p. 1181): its Type, Start, Value, Channel and Curve Type.
 		// The first four show; Curve Type is a choice of Step or Ramp, which the info line sets on the selected events.
 		for (const auto& [field, labelId] : std::vector<std::pair<const char*, const char*>>{
@@ -522,11 +527,6 @@ namespace gnubase::ui
 			info += std::string(R"(</span><textdisplay class="display" data-i18n-user="" field=")") + field +
 				R"(" disabled/></div>)";
 		}
-		// The voice that Assign Voices to Notes gave the note (reference manual p. 1342).
-		const std::string voiceLabel = Rml::StringUtilities::EncodeRml(m_strings.text("keyEditor.voice"));
-		info += R"(<div class="info-field" info-field="voice" section="voice" label=")" + voiceLabel +
-			R"("><span class="info-label">)" + voiceLabel + R"(</span><select class="display" field="voice" title=")" +
-			voiceLabel + R"("/></div>)";
 		info += R"(<div class="info-field" info-field="curveType" section="curveType" label=")" +
 			Rml::StringUtilities::EncodeRml(m_strings.text("keyEditor.curveType")) + R"(">)" +
 			R"(<span class="info-label">)" + Rml::StringUtilities::EncodeRml(m_strings.text("keyEditor.curveType")) +

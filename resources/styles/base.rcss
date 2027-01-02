@@ -1643,7 +1643,7 @@ meter .meter-peak
 	width: 48dp;
 }
 
-.chord-pads-field, .chord-pads .hidden
+input.chord-pads-field, .chord-pads .hidden
 {
 	display: none;
 }

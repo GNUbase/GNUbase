@@ -590,7 +590,7 @@ namespace gnubase::ui
 
 		std::string effectKeysRml(const std::string& slot, const StringTable& strings)
 		{
-			return R"(<div class="chord-pads-keyboard midi-effect-keys">)" +
+			return R"(<div class="chord-pads-keyboard midi-effect-keys" data-i18n-user="">)" +
 				chordassistant::keysRml(g_effectKeysLow, g_effectKeys) +
 				R"(</div><button class="midi-effect-clear" section-slot=")" + slot + R"(" title=")" +
 				Rml::StringUtilities::EncodeRml(strings.text("inspector.removeKeyChordsTip")) + R"(">)" +
@@ -3804,9 +3804,8 @@ namespace gnubase::ui
 	// the others onto the keys after it; with Alt in place of the chords there.
 	void Inspector::dropOnEffect(Rml::Event& event)
 	{
-		Rml::Element* target = event.GetTargetElement();
-		Rml::Element* clear = target->Closest(".midi-effect-slot");
-		clear = clear != nullptr ? clear->QuerySelector(".midi-effect-clear") : nullptr;
+		Rml::Element* slot = event.GetTargetElement()->Closest(".midi-effect-slot");
+		const Rml::Element* clear = slot != nullptr ? slot->QuerySelector(".midi-effect-clear") : nullptr;
 		if (clear == nullptr || !m_channel.contains("track"))
 			return;
 		event.StopPropagation();
@@ -3814,8 +3813,8 @@ namespace gnubase::ui
 		m_binding.send("chord.toEffect",
 			{{"track", m_channel.at("track")}, {"sends", path[0] == "midiSends"},
 				{"slot", std::strtol(path[1].c_str(), nullptr, 10)},
-				{"key", target->GetAttribute<int>("pitch", g_effectKeyDefault)}, {"events", droppedEvents(event)},
-				{"remap", event.GetParameter<int>("alt_key", 0) != 0}});
+				{"key", event.GetTargetElement()->GetAttribute<int>("pitch", g_effectKeyDefault)},
+				{"events", droppedEvents(event)}, {"remap", event.GetParameter<int>("alt_key", 0) != 0}});
 	}
 
 	void Inspector::changeMidiEffect(const std::string& control, const Rml::Event& event)

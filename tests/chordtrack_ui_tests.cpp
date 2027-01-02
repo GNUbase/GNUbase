@@ -10,6 +10,7 @@
 #include "engine/time/tempomap.h"
 #include "ui/automation.h"
 #include "ui/eventdisplay.h"
+#include "ui/transposetrack.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -245,6 +246,7 @@ TEST_CASE("a double click on a scale event opens the keyboard that edits it", "[
 	// What only chords have is not there.
 	for (const char* name : {"add", "list", "proximity", "circle", "detected", "midi"})
 		CHECK(window.hasClass("#chord-editor-" + std::string(name), "hidden"));
+	CHECK(!window.element("#chord-editor-text").value("visible", true));
 	const auto played = [&window](int pitch)
 	{
 		return window.hasClass(
@@ -800,7 +802,7 @@ TEST_CASE("Resolve Display Conflicts shows chord names that would overlap below 
 	window.click(name);
 	REQUIRE(window.app.waitUntil([&] { return window.hasClass(name, "selected"); }));
 	CHECK(tops() == stacked);
-	window.click(name, 2);
+	window.app.appUi().chordLane()->edit(second);
 	REQUIRE(window.app.waitUntil([&] { return window.hasClass(".chord-field", "shown"); }));
 	CHECK(tops() == stacked);
 	CHECK(window.app.waitUntil(

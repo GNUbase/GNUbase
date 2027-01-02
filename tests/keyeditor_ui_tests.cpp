@@ -2670,6 +2670,11 @@ TEST_CASE("the info line shows and changes the voice assigned to a note", "[ui]"
 	Fixture f;
 	const std::vector<uint64_t> ids = f.add({{0, 60, g_quarter}, {g_quarter, 64, g_quarter}});
 	f.app.call("note.set", {{"part", f.part}, {"notes", {{{"id", ids[1]}, {"voice", 2}}}}});
+	// The info line clips what doesn't fit the window: the fields before Voice make room for it, as a user's Setup
+	// would.
+	for (const char* section :
+		{"start", "end", "length", "pitch", "articulations", "lyric", "velocity", "releaseVelocity"})
+		f.app.appUi().docking().setSectionHidden("editorWindow", "keyEditorInfoLine", section, true);
 	const auto shows = [&f](const std::string& voice)
 	{
 		return f.app.waitUntil(
@@ -5030,8 +5035,8 @@ TEST_CASE("the key editor's and the drum editor's toolbars have sections of thei
 			"autoScroll", "eventColors", "expression", "transpositions"});
 	CHECK(docking.sections("editorWindow", "keyEditorInfoLine") ==
 		std::vector<std::string>{"start", "end", "length", "pitch", "articulations", "lyric", "velocity",
-			"releaseVelocity", "channel", "controllerType", "controllerStart", "controllerValue", "controllerChannel",
-			"curveType"});
+			"releaseVelocity", "channel", "voice", "controllerType", "controllerStart", "controllerValue",
+			"controllerChannel", "curveType"});
 	CHECK(f.elements("#key-toolbar-setup [setup-section]").size() == 16);
 	// Each setup row has the name of its section, in English: Step Input and Auto Select Controllers each once.
 	f.app.ui().click(f.window, of(".key-editor-toolbar .key-tool[key-tool=draw]"), ui::MouseButton::Right, 1, {});
