@@ -28,11 +28,11 @@ namespace Rml
 
 // The Inserts rack shared by the inspector, the mixer strips and the channel settings window (#113,
 // docs/features/plugin-slots.md), for channels with audio and top-level busses (#2913): one row per plugin slot
-// with its bypass and activate switches, its name, which opens the effect selector for an empty slot or the control
-// panel for a loaded one, its edit button, which opens and closes a hosted plugin's own editor window (#69), the split
-// row, and the slot's context menu; a loaded slot's control panel has the preset browser field, the Preset Management
-// pop-up, the previous and next program buttons and the A/B settings switch and apply buttons at its top; an external
-// effect's has Measure Delay, its delay and its gains (#1867, docs/features/external-hardware.md). A loaded
+// with its bypass and activate switches, its name, which opens the effect selector for an empty slot, a hosted plugin's
+// own editor window (#69) or the control panel of another one, its edit button, which opens and closes the same, the
+// split row, and the slot's context menu; a loaded slot's control panel has the preset browser field, the Preset
+// Management pop-up, the previous and next program buttons and the A/B settings switch and apply buttons at its top; an
+// external effect's has Measure Delay, its delay and its gains (#1867, docs/features/external-hardware.md). A loaded
 // slot's name is dragged to another slot under the same root to move the effect there, with Alt to copy it (#2914). The
 // Inserts header in the rack's container gets the FX chain preset menu, which has the strip presets on the header of a
 // Strip section. The effect selector
@@ -108,6 +108,8 @@ namespace gnubase::ui
 		void presetMenuClick(Rml::Element& target);
 		void openInserted(uint64_t slot, const std::string& plugin);
 		void togglePanel(uint64_t slot);
+		// Opens the plugin's own editor, or shows the one that is open; toggles: closes one that the rack finds open.
+		void openEditor(uint64_t slot, bool toggles);
 		void toggleEditor(uint64_t slot);
 		void editorJobEnded(const engine::Json& job);
 		void presetsChanged(const engine::Event& event);
@@ -229,8 +231,9 @@ namespace gnubase::ui
 		ModulatorActions m_modulatorActions;
 		std::map<uint64_t, std::unique_ptr<ModulationConnections>> m_modulation; // of the open panels, by slot
 		std::set<uint64_t> m_openPanels;
-		std::set<uint64_t> m_openEditors;          // the slots whose plugin's own editor is open
-		std::map<uint64_t, uint64_t> m_editorJobs; // the plugin.openEditor jobs this rack started, and their slots
+		std::set<uint64_t> m_openEditors; // the slots whose plugin's own editor is open
+		// The plugin.openEditor jobs this rack started: their slots, and whether to close an editor that was open.
+		std::map<uint64_t, std::pair<uint64_t, bool>> m_editorJobs;
 		std::map<uint64_t, std::string> m_parametersKey;     // per channel, the hosted slots parameter.list is for
 		std::map<uint64_t, engine::Json> m_parameters;       // per channel, parameter.list's parameters
 		std::map<uint64_t, engine::Json> m_sideChainRouting; // per slot, plugin.sideChainRouting's answer

@@ -1100,45 +1100,30 @@ namespace
 		return found[0].value("text", std::string());
 	}
 
+	// The process of the one plugin host.
+	uint32_t hostProcess(test::UiApp& app)
+	{
+		const Json hosts = app.call("pluginhost.get").at("hosts");
+		REQUIRE(hosts.size() == 1);
+		return hosts[0].at("process").get<uint32_t>();
+	}
+
+	// A hosted plugin's control panel in the rack, from the slot's context menu: a click on the slot opens the plugin's
+	// own editor.
+	void openGenericEditor(test::UiApp& app, Window window, const std::string& insert)
+	{
+		const std::string item = "menu.open .insert-menu-generic-editor";
+		click(app, window, insert + " .insert-name", ui::MouseButton::Right);
+		REQUIRE(app.waitUntil([&] { return elements(app, window, item).size() == 1; }));
+		click(app, window, item);
+		REQUIRE(app.waitUntil([&] { return has(element(app, window, insert), "open"); }));
+	}
+
+#ifdef _WIN32
 	HWND hwndOf(ui::WindowId window)
 	{
 		return static_cast<HWND>(SDL_GetPointerProperty(SDL_GetWindowProperties(ui::SdlWindowSystem::sdlWindow(window)),
 			SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
-	}
-
-	// The frame window of the editor that a plugin host's process titled title has, or none.
-	HWND editorFrameWindow(test::UiApp& app, const std::wstring& title)
-	{
-		const Json status = app.call("pluginhost.get");
-		std::vector<DWORD> processes;
-		for (const Json& host : status.at("hosts"))
-			processes.push_back(host.at("process").get<DWORD>());
-		struct Search
-		{
-			const std::wstring& title;
-			const std::vector<DWORD>& processes;
-			HWND found = nullptr;
-		} search{title, processes};
-		EnumWindows(
-			[](HWND window, LPARAM data) -> BOOL
-			{
-				auto& wanted = *reinterpret_cast<Search*>(data);
-				wchar_t type[64] = {};
-				wchar_t shown[128] = {};
-				DWORD process = 0;
-				GetClassNameW(window, type, 64);
-				GetWindowTextW(window, shown, 128);
-				GetWindowThreadProcessId(window, &process);
-				if (std::wstring(type) == L"GNUbasePluginEditor" && std::wstring(shown) == wanted.title &&
-					std::find(wanted.processes.begin(), wanted.processes.end(), process) != wanted.processes.end())
-				{
-					wanted.found = window;
-					return FALSE;
-				}
-				return TRUE;
-			},
-			reinterpret_cast<LPARAM>(&search));
-		return search.found;
 	}
 
 	// Whether the window is in front of the other one, as Windows has the top-level windows.
@@ -1240,11 +1225,29 @@ TEST_CASE("the insert rack's edit button opens and closes a hosted effect's own 
 	click(app, window, edit);
 	REQUIRE(heard("plugin.editorOpened"));
 
-	// The slot's name opens the control panel all the same.
+	// A click on the slot opens the editor too (reference manual p. 563), which stays open with the next one, and shows
+	// it again if Window > Hide Plug-in Windows hid it.
+	app.shell().step(std::chrono::milliseconds(0));
+	click(app, window, edit);
+	REQUIRE(heard("plugin.editorClosed"));
+	app.shell().step(std::chrono::milliseconds(0));
 	click(app, window, first + " .insert-name");
-	CHECK(has(element(app, window, first), "open"));
+	REQUIRE(heard("plugin.editorOpened"));
+	CHECK_FALSE(has(element(app, window, first), "open"));
+	app.shell().step(std::chrono::milliseconds(0));
+	app.keys().run("window.hidePluginWindows", Json::object(), app.main(), nullptr);
+	REQUIRE(heard("plugin.editorHidden"));
+	click(app, window, first + " .insert-name");
+	REQUIRE(heard("plugin.editorShown"));
+
+	// The slot's menu has the control panel, which takes the editor's place and closes with a click on the slot.
+	openGenericEditor(app, window, first);
+	REQUIRE(heard("plugin.editorClosed"));
 	click(app, window, first + " .insert-name");
 	CHECK_FALSE(has(element(app, window, first), "open"));
+	app.shell().step(std::chrono::milliseconds(0));
+	click(app, window, edit);
+	REQUIRE(heard("plugin.editorOpened"));
 
 	// A plugin that can't open an editor, here because its host process is gone, gets the control panel instead.
 	const Json hosts = app.call("pluginhost.get").at("hosts");
@@ -1437,7 +1440,7 @@ TEST_CASE("the insert rack's effect control panel shows and edits a hosted effec
 	const std::string rack = strip(guitar.channel) + " [section=inserts]";
 	REQUIRE(app.waitUntil([&] { return elements(app, window, rack).size() == 1; }));
 	const std::string first = rack + " .insert[slot=0]";
-	click(app, window, first + " .insert-name");
+	openGenericEditor(app, window, first);
 	REQUIRE(app.waitUntil([&] { return has(element(app, window, first), "open"); }));
 
 	// The slot's hosted effect reports its Gain through parameter.list; the panel shows it like a built-in effect's
@@ -1572,7 +1575,7 @@ TEST_CASE(
 
 	// A loaded slot's control panel has the Preset Management pop-up at its top; the slot row has no presets button,
 	// and an empty slot has none. The pop-up lists the plugin's factory presets once the background discovery finishes.
-	click(app, window, first + " .insert-name");
+	openGenericEditor(app, window, first);
 	REQUIRE(app.waitUntil([&] { return has(element(app, window, first), "open"); }));
 	REQUIRE(app.waitUntil([&] { return elements(app, window, first + " .insert-panel .insert-presets").size() == 1; }));
 	CHECK(elements(app, window, first + " .inspector-row button.insert-presets").empty());
@@ -1703,7 +1706,7 @@ TEST_CASE(
 	const std::string field = first + " .insert-preset-field";
 	const std::string dialog = "#instrument-presets-dialog";
 	REQUIRE(app.waitUntil([&] { return elements(app, window, first + " .insert-name").size() == 1; }));
-	click(app, window, first + " .insert-name");
+	openGenericEditor(app, window, first);
 	REQUIRE(app.waitUntil([&] { return elements(app, window, field).size() == 1; }));
 	click(app, window, field);
 	REQUIRE(app.waitUntil([&] { return elements(app, window, dialog).size() == 1; }));
@@ -2450,7 +2453,7 @@ TEST_CASE("the effect control panel and Side-Chain Routing panel set an effect's
 	const Window window = app.appUi().channelSettingsWindow();
 	const std::string first = strip(bass.channel) + " [section=inserts] .insert[slot=0]";
 	REQUIRE(app.waitUntil([&] { return elements(app, window, first + " .insert-name").size() == 1; }));
-	click(app, window, first + " .insert-name");
+	openGenericEditor(app, window, first);
 	const std::string controls = first + " .insert-sidechain";
 	REQUIRE(app.waitUntil(
 		[&]
@@ -2640,7 +2643,7 @@ TEST_CASE("the Side-Chain Routing panel opens when a track has only its second q
 	const Window window = app.appUi().channelSettingsWindow();
 	const std::string first = strip(bass.channel) + " [section=inserts] .insert[slot=0]";
 	REQUIRE(app.waitUntil([&] { return elements(app, window, first + " .insert-name").size() == 1; }));
-	click(app, window, first + " .insert-name");
+	openGenericEditor(app, window, first);
 	const std::string controls = first + " .insert-sidechain";
 	REQUIRE(app.waitUntil(
 		[&]
@@ -2685,7 +2688,7 @@ TEST_CASE("the effect's side-chain controls and routing panel are translated in 
 	const Window window = app.appUi().channelSettingsWindow();
 	const std::string first = strip(bass.channel) + " [section=inserts] .insert[slot=0]";
 	REQUIRE(app.waitUntil([&] { return elements(app, window, first + " .insert-name").size() == 1; }));
-	click(app, window, first + " .insert-name");
+	openGenericEditor(app, window, first);
 	const std::string controls = first + " .insert-sidechain";
 	REQUIRE(app.waitUntil(
 		[&]
