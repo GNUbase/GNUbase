@@ -63,17 +63,21 @@ Ambisonics formats, the surround panner and the decoder's settings are in [surro
 
 ## Not yet
 
-Tracking devices other than the OSC server (VR controllers and 3D mice) and the window's Rescan Connected Devices,
-Keep Inactive Devices Initialized and Enable Head Tracking for sending tracking data to a 360-degree video player;
-remote control of a 360-degree video player (pp. 862–869).
+Tracking devices other than the OSC server (VR headsets and 3D mice, which a bridge program turns into OSC messages),
+and the window's Rescan Connected Devices and Keep Inactive Devices Initialized: the OSC server is the one source of
+tracking data, so there is no other device to choose, nothing to rescan for, and no second device to keep initialized.
+Sending the tracking data on to a 360-degree video player, which Enable Head Tracking does, and controlling that player
+(pp. 862–869) are left out as well, as the manual calls that player deprecated.
 
 ## Checks
 
-- `tests/headtracking_tests.cpp`: the OSC head tracking message formats and the IEM single angles, damaged and
-  unrelated messages, quaternions with known turns (the IEM single angles against their quaternions, AmbiX and the
-  Unity head turned right and looking down), `headTracking` commands with reset and recenter, the angles wrapping into
-  range, and the OSC server over loopback UDP including recentering, resetting and switching the device off, and the
-  `headTracking.changed` events the server announces.
+- `tests/headtracking_tests.cpp`: a test for each OSC message format of p. 863 — the simple and the complex HeadPose,
+  `/rotation`, the IEM format's single angles, the IEM and AmbiX quaternions and Unity's —, with known turns (the IEM
+  single angles against their quaternions, and the Unity head turned right and looking down), the quaternion conversion
+  on its own, and damaged and unrelated messages; the port the OSC server listens on, which the `headTracking` commands
+  set and which moves the server, and a port that another program holds; `headTracking` commands with reset and
+  recenter; the angles wrapping into range; and the OSC server over loopback UDP including recentering, resetting,
+  switching the device off, and the `headTracking.changed` events the server announces.
 - `tests/headtracking_ui_tests.cpp`: Studio > Head Tracking opens and closes the window; its yaw, pitch and roll
   fields, Reset and Recenter, tracking device choice and port; the OSC server's changes arriving in the window, the
   controls disabled without a device, the message while another program holds the port and its going for a free one,

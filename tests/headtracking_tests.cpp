@@ -206,84 +206,69 @@ namespace
 	}
 }
 
-TEST_CASE("OSC head tracking messages set the orientation", "[unit]")
+TEST_CASE("the simple HeadPose OSC message of p. 863 sets pitch, yaw and roll", "[unit]")
 {
 	HeadOrientation orientation;
-
-	// The simple HeadPose format: pitch, yaw and roll in degrees.
 	REQUIRE(parse(oscMessage("/head_pose", {floatArg(10.0), floatArg(20.0), floatArg(30.0)}), orientation));
-	CHECK(orientation.yaw == Approx(20.0));
 	CHECK(orientation.pitch == Approx(10.0));
+	CHECK(orientation.yaw == Approx(20.0));
 	CHECK(orientation.roll == Approx(30.0));
+}
 
-	// The complex HeadPose format: user id, position and then pitch, yaw and roll.
+TEST_CASE("the complex HeadPose OSC message of p. 863 sets pitch, yaw and roll after the position", "[unit]")
+{
+	HeadOrientation orientation;
+	// A user id, a position and then pitch, yaw and roll.
 	REQUIRE(parse(
 		oscMessage("/head_pose",
 			{intArg(7), floatArg(1.0), floatArg(2.0), floatArg(3.0), floatArg(40.0), floatArg(50.0), floatArg(60.0)}),
 		orientation));
-	CHECK(orientation.yaw == Approx(50.0));
 	CHECK(orientation.pitch == Approx(40.0));
+	CHECK(orientation.yaw == Approx(50.0));
 	CHECK(orientation.roll == Approx(60.0));
+}
 
+TEST_CASE("the rotation OSC message of p. 863 sets pitch, yaw and roll", "[unit]")
+{
+	HeadOrientation orientation;
 	REQUIRE(parse(oscMessage("/rotation", {floatArg(-5.0), floatArg(15.0), floatArg(25.0)}), orientation));
-	CHECK(orientation.yaw == Approx(15.0));
 	CHECK(orientation.pitch == Approx(-5.0));
+	CHECK(orientation.yaw == Approx(15.0));
 	CHECK(orientation.roll == Approx(25.0));
+}
 
-	// The IEM format's single angles change one at a time, leaving the others.
+TEST_CASE("the IEM format's single OSC angles of p. 863 set one angle each", "[unit]")
+{
+	HeadOrientation orientation;
 	REQUIRE(parse(oscMessage("/SceneRotator/yaw", {floatArg(45.0)}), orientation));
 	CHECK(orientation.yaw == Approx(45.0));
-	CHECK(orientation.pitch == Approx(-5.0));
-	CHECK(orientation.roll == Approx(25.0));
+	CHECK(orientation.pitch == Approx(0.0));
+	CHECK(orientation.roll == Approx(0.0));
 	REQUIRE(parse(oscMessage("/SceneRotator/pitch", {floatArg(-15.0)}), orientation));
 	CHECK(orientation.yaw == Approx(45.0));
 	CHECK(orientation.pitch == Approx(-15.0));
 	REQUIRE(parse(oscMessage("/SceneRotator/roll", {floatArg(5.0)}), orientation));
 	CHECK(orientation.yaw == Approx(45.0));
+	CHECK(orientation.pitch == Approx(-15.0));
+	// The manual's roll raises the left side, which is a head tilted to the left.
 	CHECK(orientation.roll == Approx(-5.0));
-
-	// Unrelated and damaged messages change nothing.
-	const HeadOrientation kept = orientation;
-	CHECK(!parse(oscMessage("/other", {floatArg(1.0)}), orientation));
-	CHECK(!parse({0x2f, 0x68, 0x65, 0x61, 0x64}, orientation));            // cut off
-	CHECK(!parse(oscMessage("/head_pose", {floatArg(1.0)}), orientation)); // too few arguments
-	std::vector<uint8_t> unknownTag = oscMessage("/head_pose", {floatArg(1.0), floatArg(2.0), floatArg(3.0)});
-	const auto comma = std::find(unknownTag.begin(), unknownTag.end(), static_cast<uint8_t>(','));
-	REQUIRE(comma != unknownTag.end());
-	comma[1] = static_cast<uint8_t>('s'); // ",fff" -> ",sff"
-	CHECK(!parse(unknownTag, orientation));
-	CHECK(orientation == kept);
 }
 
-TEST_CASE("head tracking quaternions and the other OSC formats convert to yaw, pitch and roll", "[unit]")
+TEST_CASE("the IEM and AmbiX OSC quaternions of p. 863 turn the head as their single angles do", "[unit]")
 {
-	const double half = std::sqrt(0.5);
 	const auto check = [](const HeadOrientation& orientation, double yaw, double pitch, double roll)
 	{
 		CHECK(orientation.yaw == Approx(yaw).margin(1e-4));
 		CHECK(orientation.pitch == Approx(pitch).margin(1e-4));
 		CHECK(orientation.roll == Approx(roll).margin(1e-4));
 	};
-
-	HeadOrientation orientation;
-	REQUIRE(headOrientationFromQuaternion(1.0, 0.0, 0.0, 0.0, orientation));
-	check(orientation, 0.0, 0.0, 0.0);
-	REQUIRE(headOrientationFromQuaternion(half, 0.0, 0.0, -half, orientation));
-	check(orientation, 90.0, 0.0, 0.0);
-	REQUIRE(headOrientationFromQuaternion(half, 0.0, -half, 0.0, orientation));
-	check(orientation, 0.0, 90.0, 0.0);
-	REQUIRE(headOrientationFromQuaternion(half, half, 0.0, 0.0, orientation));
-	check(orientation, 0.0, 0.0, 90.0);
-	HeadOrientation kept = orientation;
-	CHECK(!headOrientationFromQuaternion(0.0, 0.0, 0.0, 0.0, orientation));
-	CHECK(!headOrientationFromQuaternion(std::nan(""), 0.0, 0.0, 0.0, orientation));
-	CHECK(orientation == kept);
-
+	// Half of a 30 degree turn: cos 15 and sin 15.
 	const double angle = 15.0 * 3.14159265358979323846 / 180.0;
 	const double c = std::cos(angle);
 	const double s = std::sin(angle);
-	// The IEM single angles agree with its quaternions: yaw 30 is (c, 0, 0, s), pitch 30 is (c, 0, s, 0), and
-	// roll 30 raises the left side, which is a head tilted to the left. AmbiX sends the same quaternions.
+	HeadOrientation orientation;
+	// Yaw 30 is (c, 0, 0, s), pitch 30 is (c, 0, s, 0), and roll 30 raises the left side, which is a head tilted to
+	// the left. The IEM and AmbiX messages send w, -x, y, z of the scene's turn.
 	for (const char* address : {"/SceneRotator/quaternions", "/quaternion"})
 	{
 		orientation = {};
@@ -304,11 +289,66 @@ TEST_CASE("head tracking quaternions and the other OSC formats convert to yaw, p
 		REQUIRE(parse(oscMessage(address, {floatArg(c), floatArg(s), floatArg(0.0), floatArg(0.0)}), orientation));
 		check(orientation, 0.0, 0.0, -30.0);
 	}
-	// Unity's y points up and its turns are left-handed: a head turned 30 degrees to the right and looking down.
+}
+
+TEST_CASE("the Unity OSC quaternion of p. 863 turns the head with y up and left-handed turns", "[unit]")
+{
+	const auto check = [](const HeadOrientation& orientation, double yaw, double pitch, double roll)
+	{
+		CHECK(orientation.yaw == Approx(yaw).margin(1e-4));
+		CHECK(orientation.pitch == Approx(pitch).margin(1e-4));
+		CHECK(orientation.roll == Approx(roll).margin(1e-4));
+	};
+	const double angle = 15.0 * 3.14159265358979323846 / 180.0;
+	const double c = std::cos(angle);
+	const double s = std::sin(angle);
+	HeadOrientation orientation;
+	// Unity's y points up and its turns are left-handed: the message sends w, -y, z, -x.
 	REQUIRE(parse(oscMessage("/quaternions", {floatArg(c), floatArg(0.0), floatArg(s), floatArg(0.0)}), orientation));
 	check(orientation, 30.0, 0.0, 0.0);
 	REQUIRE(parse(oscMessage("/quaternions", {floatArg(c), floatArg(s), floatArg(0.0), floatArg(0.0)}), orientation));
 	check(orientation, 0.0, -30.0, 0.0);
+}
+
+TEST_CASE("a head quaternion converts to yaw, pitch and roll", "[unit]")
+{
+	const double half = std::sqrt(0.5);
+	const auto check = [](const HeadOrientation& orientation, double yaw, double pitch, double roll)
+	{
+		CHECK(orientation.yaw == Approx(yaw).margin(1e-4));
+		CHECK(orientation.pitch == Approx(pitch).margin(1e-4));
+		CHECK(orientation.roll == Approx(roll).margin(1e-4));
+	};
+	HeadOrientation orientation;
+	REQUIRE(headOrientationFromQuaternion(1.0, 0.0, 0.0, 0.0, orientation));
+	check(orientation, 0.0, 0.0, 0.0);
+	REQUIRE(headOrientationFromQuaternion(half, 0.0, 0.0, -half, orientation));
+	check(orientation, 90.0, 0.0, 0.0);
+	REQUIRE(headOrientationFromQuaternion(half, 0.0, -half, 0.0, orientation));
+	check(orientation, 0.0, 90.0, 0.0);
+	REQUIRE(headOrientationFromQuaternion(half, half, 0.0, 0.0, orientation));
+	check(orientation, 0.0, 0.0, 90.0);
+	// A quaternion without a direction, or one that is not a number, changes nothing.
+	const HeadOrientation kept = orientation;
+	CHECK(!headOrientationFromQuaternion(0.0, 0.0, 0.0, 0.0, orientation));
+	CHECK(!headOrientationFromQuaternion(std::nan(""), 0.0, 0.0, 0.0, orientation));
+	CHECK(orientation == kept);
+}
+
+TEST_CASE("damaged and unrelated OSC messages change nothing", "[unit]")
+{
+	HeadOrientation orientation;
+	REQUIRE(parse(oscMessage("/rotation", {floatArg(1.0), floatArg(2.0), floatArg(3.0)}), orientation));
+	const HeadOrientation kept = orientation;
+	CHECK(!parse(oscMessage("/other", {floatArg(1.0)}), orientation));
+	CHECK(!parse({0x2f, 0x68, 0x65, 0x61, 0x64}, orientation));            // cut off
+	CHECK(!parse(oscMessage("/head_pose", {floatArg(1.0)}), orientation)); // too few arguments
+	std::vector<uint8_t> unknownTag = oscMessage("/head_pose", {floatArg(1.0), floatArg(2.0), floatArg(3.0)});
+	const auto comma = std::find(unknownTag.begin(), unknownTag.end(), static_cast<uint8_t>(','));
+	REQUIRE(comma != unknownTag.end());
+	comma[1] = static_cast<uint8_t>('s'); // ",fff" -> ",sff"
+	CHECK(!parse(unknownTag, orientation));
+	CHECK(orientation == kept);
 }
 
 TEST_CASE("head tracking commands set, reset and recenter the orientation", "[integration]")
@@ -433,6 +473,52 @@ TEST_CASE("the head tracking OSC server receives the orientation", "[integration
 	REQUIRE(sendUdp(port, oscMessage("/head_pose", {floatArg(50.0), floatArg(50.0), floatArg(50.0)})));
 	std::this_thread::sleep_for(std::chrono::milliseconds(50));
 	CHECK(run(client, "headTracking.get") == before);
+}
+
+TEST_CASE("the OSC server listens on the port the head tracking setting gives", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const int first = freeUdpPort();
+	int second = freeUdpPort();
+	while (second == first)
+		second = freeUdpPort();
+	REQUIRE(first > 0);
+	REQUIRE(second > 0);
+	// The port is the user setting headTracking.port, which headTracking.set writes, and the server opens it.
+	const Json set = run(client, "headTracking.set", {{"device", "osc"}, {"port", first}});
+	CHECK(set.at("port") == first);
+	waitFor(client, [&](const Json& state) { return state.at("port") == first && state.at("listening") == true; });
+	CHECK(run(client, "settings.get", {{"key", "headTracking.port"}}).at("value") == first);
+	REQUIRE(sendUdp(first, oscMessage("/rotation", {floatArg(0.0), floatArg(60.0), floatArg(0.0)})));
+	waitFor(client, [](const Json& now) { return std::abs(now.at("yaw").get<double>() - 60.0) < 0.5; });
+
+	// Another port moves the server there, and its messages arrive on the new one.
+	CHECK(run(client, "headTracking.set", {{"port", second}}).at("port") == second);
+	waitFor(client, [&](const Json& state) { return state.at("port") == second && state.at("listening") == true; });
+	CHECK(run(client, "settings.get", {{"key", "headTracking.port"}}).at("value") == second);
+	REQUIRE(sendUdp(second, oscMessage("/rotation", {floatArg(0.0), floatArg(-40.0), floatArg(0.0)})));
+	waitFor(client, [](const Json& now) { return std::abs(now.at("yaw").get<double>() + 40.0) < 0.5; });
+
+	// A port that another program holds is not opened, and the server says so (p. 863).
+	int held = freeUdpPort();
+	while (held == first || held == second)
+		held = freeUdpPort();
+	REQUIRE(held > 0);
+	startNetwork();
+	const Socket socket = ::socket(AF_INET, SOCK_DGRAM, 0);
+	REQUIRE(socket != g_badSocket);
+	sockaddr_in address{};
+	address.sin_family = AF_INET;
+	address.sin_port = htons(static_cast<uint16_t>(held));
+	address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	REQUIRE(::bind(socket, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == 0);
+	run(client, "headTracking.set", {{"port", held}});
+	waitFor(client, [&](const Json& state) { return state.at("port") == held && state.at("listening") == false; });
+	closeSocket(socket);
+	// The port is free again, and the device is asked for it once more.
+	run(client, "headTracking.set", {{"port", second}});
+	waitFor(client, [&](const Json& state) { return state.at("listening") == true; });
 }
 
 TEST_CASE("the OSC server announces the orientation it receives", "[integration]")
