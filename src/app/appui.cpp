@@ -4524,8 +4524,10 @@ namespace gnubase::app
 		m_arrangerLane = std::make_unique<ui::GlobalEventLane>(*m_eventDisplay, m_binding, ui::LaneKind::Arranger);
 		for (ui::GlobalEventLane* lane : {m_chordLane.get(), m_scaleLane.get()})
 			lane->onOpen([this] { m_docking.open("chordEditor"); }); // pp. 1321, 1331
-		m_arrangerLane->onDropElsewhere(
-			[this](const std::string& events, float x, float y) { return dropArrangerEvents(events, x, y); });
+		for (const auto& [lane, type] :
+			{std::pair{m_arrangerLane.get(), ui::g_arrangerDrop}, std::pair{m_chordLane.get(), ui::g_chordDrop}})
+			lane->onDropElsewhere([this, type = type](const Rml::Dictionary& event, float x, float y)
+				{ return dropLaneEvents(type, event, x, y); });
 		m_rulerLanes = std::make_unique<ui::RulerLanes>(*m_eventDisplay);
 		m_inPlace = std::make_unique<ui::InPlaceEditors>(
 			*m_eventDisplay, m_binding, m_strings, [this] { return m_trackList.get(); },
@@ -7470,7 +7472,8 @@ namespace gnubase::app
 		};
 		const std::shared_ptr<ui::MediaRack> media = m_mediaRack.lock();
 		if (window.id() == m_main.id())
-			return (m_arrangerLane && m_arrangerLane->draggingEvent() && m_shell.find(m_arrangerWindow) != nullptr) ||
+			return (m_arrangerLane && m_arrangerLane->draggingEvent() && lanesDropElsewhere(ui::g_arrangerDrop)) ||
+				(m_chordLane && m_chordLane->draggingEvent() && lanesDropElsewhere(ui::g_chordDrop)) ||
 				(m_eventDisplay && m_eventDisplay->draggingEvents() && m_docking.windowOf("sampler") != nullptr &&
 					!floatsIn("sampler")) ||
 				(media && !floatsIn("media") && media->dragging());
@@ -7567,21 +7570,31 @@ namespace gnubase::app
 			m_eventDisplay->dropRegion(region, point->x, point->y);
 	}
 
-	bool AppUi::dropArrangerEvents(const std::string& events, float x, float y)
+	bool AppUi::lanesDropElsewhere(const std::string& type)
 	{
-		const ui::Window* editor = m_shell.find(m_arrangerWindow);
-		if (editor == nullptr)
+		return m_docking.windowOf("inspector") != nullptr ||
+			(type == ui::g_chordDrop ? m_docking.windowOf("chordPads") != nullptr
+									 : m_shell.find(m_arrangerWindow) != nullptr);
+	}
+
+	bool AppUi::dropLaneEvents(const std::string& type, const Rml::Dictionary& event, float x, float y)
+	{
+		if (!lanesDropElsewhere(type))
 			return false;
 		// Where the window system doesn't know window positions, x and y only say where the drag left the window, not
 		// how far it went: the lane must not move the events by them, also when the drag is cancelled.
 		const bool stay = !m_shell.windowSystem().windowPositionsKnown();
-		const std::optional<Rml::Vector2f> point = m_shell.windowPoint(m_main.id(), editor->id(), x, y);
-		if (!point)
+		const auto onto = m_shell.dropTarget(m_main.id(), x, y);
+		if (!onto)
 			return stay;
-		Rml::Element* target = editor->context().GetElementAtPoint(*point);
-		const bool taken = target != nullptr &&
-			!target->DispatchEvent(
-				ui::g_arrangerDrop, {{"events", Rml::Variant(events)}, {"mouse_y", Rml::Variant(point->y)}});
+		const ui::Window* window = m_shell.find(onto->first);
+		if (window == nullptr)
+			return stay;
+		const Rml::Vector2f point(static_cast<float>(onto->second.x), static_cast<float>(onto->second.y));
+		Rml::Element* target = window->context().GetElementAtPoint(point);
+		Rml::Dictionary parameters = event;
+		parameters["mouse_y"] = Rml::Variant(point.y);
+		const bool taken = target != nullptr && !target->DispatchEvent(type, parameters);
 		return taken || stay;
 	}
 

@@ -54,7 +54,7 @@ namespace gnubase::ui
 			Rml::EventId::Mousedown, Rml::EventId::Dblclick, Rml::EventId::Change, Rml::EventId::Blur};
 
 		// What the document tells the lane while a drag goes on. A release outside the window hovers nothing, so no
-		// mouseup comes: an arranger event's element is draggable (drag: drag) and tells of it with dragend.
+		// mouseup comes: an arranger or chord event's element is draggable (drag: drag) and tells of it with dragend.
 		constexpr std::array g_dragEvents = {Rml::EventId::Mousemove, Rml::EventId::Mouseup, Rml::EventId::Dragend};
 	}
 
@@ -469,10 +469,11 @@ namespace gnubase::ui
 		{
 			if (!inField)
 				press(event);
-			// The event display around it doesn't select or draw. An arranger event pressed to move it is RmlUi's drag
-			// element (drag: drag), so that a release outside the window, which hovers nothing, still ends the drag
-			// with dragend: RmlUi starts drags only for presses that propagate, and the display leaves those alone.
-			if (m_kind != LaneKind::Arranger || !m_drag)
+			// The event display around it doesn't select or draw. An arranger or chord event pressed to move it is
+			// RmlUi's drag element (drag: drag), so that a release outside the window, which hovers nothing, still ends
+			// the drag with dragend: RmlUi starts drags only for presses that propagate, and the display leaves those
+			// alone.
+			if ((m_kind != LaneKind::Arranger && m_kind != LaneKind::Chord) || !m_drag)
 				event.StopPropagation();
 		}
 		else if (event == Rml::EventId::Dblclick && !inField)
@@ -534,7 +535,7 @@ namespace gnubase::ui
 		{
 			// A second press on an event soon after the first is a double click, which opens it. The lane tells it
 			// itself: most presses stop propagating, which leaves RmlUi without one, and ProcessEvent stops RmlUi's
-			// for the presses that propagate, those that move an arranger event.
+			// for the presses that propagate, those that move an arranger or chord event.
 			// With Ctrl (Cmd) or Shift a press only selects, however soon it follows another.
 			const double now = Rml::GetSystemInterface()->GetElapsedTime();
 			const std::optional<std::pair<uint64_t, double>> last = std::exchange(m_lastPress, std::nullopt);
@@ -869,12 +870,12 @@ namespace gnubase::ui
 			ids += (ids.empty() ? "" : " ") + std::to_string(each->id);
 		if (ids.empty())
 			return false;
+		const Rml::Dictionary parameters = {{"events", Rml::Variant(ids)}, {"mouse_y", Rml::Variant(y)},
+			{"alt_key", Rml::Variant(event.GetParameter<int>("alt_key", 0))}};
 		if (elsewhere)
-			return m_dropElsewhere && m_dropElsewhere(ids, x, y);
+			return m_dropElsewhere && m_dropElsewhere(parameters, x, y);
 		return target != nullptr &&
-			!target->DispatchEvent(m_kind == LaneKind::Chord ? g_chordDrop : g_arrangerDrop,
-				{{"events", Rml::Variant(ids)}, {"mouse_y", Rml::Variant(y)},
-					{"alt_key", Rml::Variant(event.GetParameter<int>("alt_key", 0))}});
+			!target->DispatchEvent(m_kind == LaneKind::Chord ? g_chordDrop : g_arrangerDrop, parameters);
 	}
 
 	std::pair<double, double> GlobalEventLane::drawn(double from, double dx) const

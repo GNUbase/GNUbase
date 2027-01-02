@@ -859,14 +859,23 @@ TEST_CASE("an input transformer with a scale that is gone costs a project only t
 		run(song.client, "channel.set",
 			{{"channel", song.channel},
 				{"inputTransformer", {{"mode", "track"}, {"modules", {module("Two Notes"), module("minor")}}}}});
+		run(song.client, "midi.setInputTransformer", {{"modules", {module("dorian"), module("Two Notes")}}});
 		song.chords({"C", "Am"});
 		run(song.client, "project.save", {{"path", path}});
 		run(song.client, "settings.reset", {{"key", "midi.scales"}});
 	}
 	Song song;
-	run(song.client, "project.load", {{"path", path}});
+	const Json warnings = run(song.client, "project.load", {{"path", path}}).at("warnings");
+	CHECK(std::count_if(warnings.begin(), warnings.end(),
+			  [](const Json& warning)
+			  {
+				  return warning.get<std::string>().find("input transformer module was left out") != std::string::npos;
+			  }) == 2);
 	CHECK(chordNames(song.client) == std::vector<std::string>{"C", "Am"});
-	const Json transformer = run(song.client, "project.get").at("channels")[0].at("inputTransformer");
+	const Json project = run(song.client, "project.get");
+	CHECK(project.at("inputTransformer")[0].at("rules").at("actions")[0].at("parameter2") == "dorian");
+	CHECK(project.at("inputTransformer")[1].at("on") == false);
+	const Json transformer = project.at("channels")[0].at("inputTransformer");
 	CHECK(transformer.at("mode") == "track");
 	CHECK(transformer.at("modules")[0].at("on") == false);
 	CHECK(transformer.at("modules")[1].at("rules").at("actions")[0].at("parameter2") == "minor");
@@ -918,8 +927,32 @@ TEST_CASE("chord events go onto the keys of a chord generator", "[integration]")
 	more["remap"] = true;
 	run(client, "chord.toEffect", more);
 	CHECK(assigned() == Chords{{72, "G"}, {73, "F"}});
+	// Without a chord to assign, the chords there stay.
+	more["events"] = Json::array({events[3].at("id")});
+	CHECK(reject(client, "chord.toEffect", more).find("no chords") != std::string::npos);
+	CHECK(assigned().size() == 2);
 	run(client, "history.undo");
 	CHECK(assigned().size() == 4);
+
+	// A chord whose key a new one takes goes to the next key: every chord dragged is on a key.
+	more["remap"] = false;
+	more["key"] = 62;
+	more["events"] = {events[0].at("id"), events[1].at("id"), events[4].at("id"), events[5].at("id")};
+	run(client, "channel.set",
+		{{"channel", song.channel}, {"midiInserts", {{"slots", {Json::object(), {{"chords", Json::array()}}}}}}});
+	run(client, "chord.toEffect",
+		{{"track", song.track}, {"slot", 1}, {"key", 60},
+			{"events", {events[0].at("id"), events[1].at("id"), events[4].at("id")}}});
+	REQUIRE(assigned() == Chords{{60, "C"}, {61, "Am"}, {62, "G"}});
+	run(client, "chord.toEffect", more);
+	CHECK(assigned() == Chords{{60, "C"}, {61, "Am"}, {62, "G"}, {63, "F"}});
+	// F before C onto C's key.
+	run(client, "history.undo");
+	const Json before = run(client, "chord.add", {{"position", 6 * g_bar}, {"chord", "C"}}).at("event").at("id");
+	more["key"] = 60;
+	more["events"] = {events[5].at("id"), before};
+	run(client, "chord.toEffect", more);
+	CHECK(assigned() == Chords{{60, "F"}, {61, "C"}, {62, "G"}});
 	more["events"] = {999999};
 	CHECK(reject(client, "chord.toEffect", more).find("999999") != std::string::npos);
 	more["key"] = 128;

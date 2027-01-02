@@ -2665,8 +2665,11 @@ namespace gnubase::ui
 		case Rml::EventId::Mousedown:
 			if (inInPlaceEditor(target))
 				break; // the editor's (ui/inplaceeditor.h)
-			if (target != nullptr && target->Closest(".arranger-lane-event") != nullptr)
-				break; // the arranger track's lane's (ui/transposetrack.h), which lets it propagate for RmlUi's drag
+			if (target != nullptr &&
+				(target->Closest(".arranger-lane-event") != nullptr ||
+					(event.GetParameter<int>("button", 0) == 0 &&
+						(target->IsClassSet("chord-event") || target->Closest(".chord-event") != nullptr))))
+				break; // the lane's (ui/transposetrack.h), which lets it propagate for RmlUi's drag
 			runWaitingActions();
 			if (!alive())
 				break;

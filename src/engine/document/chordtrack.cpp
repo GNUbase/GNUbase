@@ -1215,9 +1215,9 @@ namespace gnubase::engine
 				"onto its control panel does: the chord generator in slot (0 to 3) of the track's MIDI inserts, or "
 				"with sends of its MIDI sends, then plays a chord's voicing (chord.get pitches) for one key. The "
 				"first event goes to key (a MIDI note), the others to the keys after it, in timeline order; a chord "
-				"that comes again, or that a key has already, is assigned only once. With remap all its chords go "
-				"first. events are the chord events to assign, without them all; undefined chords are left out. "
-				"channel.set midiInserts sets the chords too, and [] takes them away.",
+				"that comes again, or that a key these events don't take has already, is assigned only once. With "
+				"remap all its chords go first. events are the chord events to assign, without them all; undefined "
+				"chords are left out. channel.set midiInserts sets the chords too, and [] takes them away.",
 				objectSchema({{"track", idSchema}, {"slot", integerSchema}, {"sends", booleanSchema},
 								 {"key", integerSchema}, {"events", idsSchema}, {"remap", booleanSchema}},
 					{"track", "slot", "key"}),
@@ -1235,32 +1235,56 @@ namespace gnubase::engine
 				require(slot >= 0 && slot < static_cast<int64_t>(rack.slots.size()), "slot must be 0 to 3");
 				require(rack.slots.at(static_cast<size_t>(slot)).effect == "chordGenerator",
 					"chord events go to a slot with the chord generator");
-				auto key = parameters.at("key").get<int64_t>();
+				const auto key = parameters.at("key").get<int64_t>();
 				require(key >= 0 && key <= 127, "key must be a MIDI note, 0 to 127");
 				const Json shown = toJson(rack, parameters.value("sends", false));
-				Json chords = parameters.value("remap", false)
+				const Json before = parameters.value("remap", false)
 					? Json::array()
 					: shown.at("slots").at(static_cast<size_t>(slot)).value("chords", Json::array());
-				std::set<std::string> assigned;
-				for (const Json& chord : chords)
-					assigned.insert(chord.at("chord").get<std::string>());
 				const auto chosen = parameters.value("events", std::vector<ObjectId>());
 				const Progression progression = chordProgression(project);
 				const std::vector<ChordEvent>& events = project.chords.events;
 				for (const ObjectId id : chosen)
 					require(hasChordEvent(project, id), "no chord event " + std::to_string(id));
-				for (size_t i = 0; i < events.size() && key <= 127; ++i)
+				// The chords to be on a key afterwards, each once.
+				std::vector<std::pair<std::string, std::vector<int>>> dropped;
+				for (size_t i = 0; i < events.size(); ++i)
 				{
 					const std::vector<int>& pitches = progression[i].second.voicing;
-					if ((parameters.contains("events") &&
-							std::find(chosen.begin(), chosen.end(), events[i].id) == chosen.end()) ||
-						pitches.empty() || !assigned.insert(events[i].text).second)
-						continue;
-					chords.push_back({{"key", key}, {"chord", events[i].text}, {"pitches", pitches}});
-					++key;
+					if ((!parameters.contains("events") ||
+							std::find(chosen.begin(), chosen.end(), events[i].id) != chosen.end()) &&
+						!pitches.empty() &&
+						std::none_of(dropped.begin(), dropped.end(),
+							[&](const auto& each) { return each.first == events[i].text; }))
+						dropped.emplace_back(events[i].text, pitches);
 				}
+				require(!dropped.empty(), "there are no chords to assign");
+				// A chord stays on its key unless the new ones take that key, and then it needs one too, which can take
+				// the next key from another: until the keys taken are as many as the chords that need one.
+				Json chords;
+				Json added;
+				size_t taken = 0;
+				do
+				{
+					taken = added.size();
+					chords = Json::array();
+					std::set<std::string> assigned;
+					for (const Json& chord : before)
+						if (const auto at = chord.at("key").get<int64_t>();
+							at < key || at >= key + static_cast<int64_t>(taken))
+						{
+							chords.push_back(chord);
+							assigned.insert(chord.at("chord").get<std::string>());
+						}
+					added = Json::array();
+					for (const auto& [chord, pitches] : dropped)
+						if (const int64_t to = key + static_cast<int64_t>(added.size());
+							to <= 127 && assigned.count(chord) == 0)
+							added.push_back({{"key", to}, {"chord", chord}, {"pitches", pitches}});
+				} while (added.size() != taken);
+				chords.insert(chords.end(), added.begin(), added.end());
 				Json slots = Json::array();
-				for (int64_t before = 0; before < slot; ++before)
+				for (int64_t i = 0; i < slot; ++i)
 					slots.push_back(Json::object());
 				slots.push_back({{"chords", std::move(chords)}});
 				return runEdit("channel.set", project,

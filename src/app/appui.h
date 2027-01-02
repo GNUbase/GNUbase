@@ -839,9 +839,13 @@ namespace gnubase::app
 		// Drag MIDI Phrase to Project dropped outside the sampler panel's window (SamplerPanel::onPhraseDrop, pp. 720,
 		// 735-736) on the project window: track is the sampler's, x and y are in the panel window's pixels.
 		void dropSamplerPhrase(uint64_t track, float x, float y);
-		// Arranger events dragged from the lane and dropped at a point of the project window outside it, on the
-		// arranger editor's window (g_arrangerDrop, p. 409); whether its element there took them.
-		bool dropArrangerEvents(const std::string& events, float x, float y);
+		// Whether another window than the project window may take what is dragged from a lane, by the drop's type
+		// (ui::g_arrangerDrop, ui::g_chordDrop): the Inspector, the arranger editor or the chord pads in windows of
+		// their own.
+		bool lanesDropElsewhere(const std::string& type);
+		// Arranger or chord events dragged from the lane and dropped at a point of the project window outside it, on
+		// another window (pp. 409, 1336-1337), whose element there gets event; whether it took them.
+		bool dropLaneEvents(const std::string& type, const Rml::Dictionary& event, float x, float y);
 		// The Auto Fades dialog (resources/ui/auto-fades.rml) for the project, or for a track (not 0).
 		void openAutoFades(ui::Window& window, uint64_t track);
 		// The UI's mixer snapshot recalls (the mixers' and Recall Snapshot 1 to 10), with mixer.recallSnapshot's

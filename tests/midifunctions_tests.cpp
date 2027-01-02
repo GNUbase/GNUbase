@@ -1854,6 +1854,14 @@ TEST_CASE("merge with Include Inserts plays the track's MIDI insert effects into
 			std::vector<std::vector<int64_t>>{{0, 62, g_quarter / 4, 0}, {0, 69, g_quarter / 4, 0},
 				{g_quarter / 2, 66, g_quarter / 4, 0}, {g_quarter / 2, 73, g_quarter / 4, 0}});
 	}
+	SECTION("a chord generator's chord of a single key instead of the one chosen")
+	{
+		settings.includeInserts = true;
+		channel.midiInserts.slots[0] = {"chordGenerator", true, {9}, {{60, "F", {53, 57}}}, 0, ""};
+		CHECK(mergedNotes() ==
+			std::vector<std::vector<int64_t>>{
+				{0, 53, g_quarter, 0}, {0, 57, g_quarter, 0}, {0, 64, g_quarter, 0}, {0, 71, g_quarter, 0}});
+	}
 	SECTION("inserts that don't play the parts: above the divider, off, or in a bypassed section")
 	{
 		settings.includeInserts = true;

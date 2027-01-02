@@ -1552,6 +1552,13 @@ meter .meter-peak
 	white-space: nowrap;
 }
 
+/* So that a release outside the window, which hovers nothing, still ends the drag (dragend): the chord pads and the
+   Inspector take chord events dropped on them in windows of their own (pp. 1336-1337). */
+.chord-row .chord-event
+{
+	drag: drag;
+}
+
 .transpose-row .transpose-field.shown, .chord-row .chord-field.shown, .scale-row .scale-field.shown,
 .arranger-lane-row .arranger-lane-field.shown
 {

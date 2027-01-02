@@ -532,7 +532,7 @@ namespace gnubase::engine::processors
 		// The keys by their distance, 0 to 127, the one below before the one above, which only a key's own chord holds.
 		for (int step = 0; step < 256; ++step)
 		{
-			const int distance = step % 2 == 0 ? step / 2 : -(step / 2) - 1;
+			const int distance = step % 2 == 0 ? -(step / 2) : (step / 2) + 1;
 			const int pitch = (note % 128) - distance;
 			if (pitch < 0 || pitch > 127)
 				continue;

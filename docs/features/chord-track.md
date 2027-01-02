@@ -72,7 +72,7 @@ auditioning chord events, the chord editor with the Chord Assistant, and the Mus
   events dragged onto a track); without, all of them, and the track follows the chord track with Voicings.
 - **Chord events onto a chord generator** (`chord.toEffect`, p. 1336, #3372): the events' voicings as the chords of
   single keys of a chord generator in one of a track's MIDI insert or send slots, the first on `key` and the others on
-  the keys after it, each chord once; `remap` takes the chords there away first ([midi-effects.md](midi-effects.md)).
+  the keys after it, each chord once, and not if a key that the events don't take has it already; `remap` takes the chords there away first ([midi-effects.md](midi-effects.md)).
 - **Follow Chord Track** (`chord.follow`, pp. 1337-1341): a MIDI or instrument track's mode, `off`, `chordsAndScales`,
   `chords`, `scales`, `rootNotes`, `voicings` or `singleVoice` (one voice of the new chord's voicing, `voice`: soprano,
   alto, tenor or bass), and its source: the chords its notes were played over. Single Voice doesn't need the source: the
@@ -170,7 +170,8 @@ drum-mapped track or while the chord track is muted. The notes and segments them
   stay and make a MIDI part there (`chord.toMidi`, p. 1336); dropped on a chord generator's control panel in the
   Inspector, they go onto its keys from the one under the mouse (`chord.toEffect`, with Alt in place of its chords), and
   dropped on a chord pad onto it and the unlocked pads after it (`chordPads.fromChordTrack` with `pad`, p. 1337). What is
-  under the mouse gets them as the event `chorddrop` (`ui::g_chordDrop`). MIDI parts and audio events dropped on the
+  under the mouse gets them as the event `chorddrop` (`ui::g_chordDrop`), also in the Inspector and the chord pads in
+  windows of their own (`AppUi::dropLaneEvents`). MIDI parts and audio events dropped on the
   chord track stay too and make chord events there, as Create Chord Events does (pp. 1342-1344). With Resolve Display Conflicts, a name that would lie over the one before it goes
   into a row below, as many rows as the lane is high enough for; the text field opens in its event's row.
 - **The scale lane** (`LaneKind::Scale`, `.scale-row`, `.scale-event`) shows the scale events in the lower half of the

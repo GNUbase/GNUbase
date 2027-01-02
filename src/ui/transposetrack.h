@@ -72,8 +72,8 @@ namespace gnubase::ui
 	// it, and a press beside the events clears the selection, as a click on one of several selected events leaves that
 	// one selected; a drag of an edge (.arranger-lane-edge) resizes the
 	// event, snapped as a move is, and a drag of a selected one moves all selected (#2076, #3372). Chord events
-	// dragged onto a MIDI or instrument track make a MIDI part there (p. 1336), and what takes them elsewhere in the
-	// window gets them with g_chordDrop. With the chord
+	// dragged onto a MIDI or instrument track make a MIDI part there (p. 1336), and what takes them elsewhere, also in
+	// another window (onDropElsewhere), gets them with g_chordDrop. With the chord
 	// track's Resolve Display Conflicts, a chord event whose name would lie over another's goes below it, as far as the
 	// lane is high enough. An edit the engine refuses says why, as the display's own edits do
 	// (EventDisplay::showRefusal). The row follows the project as the display reads it, and the track's own events
@@ -108,10 +108,11 @@ namespace gnubase::ui
 		void onSelect(std::function<void()> handler) { m_onSelect = std::move(handler); }
 		// Opens a chord or scale event double-clicked, in place of the lane's own field (AppUi: the chord editor).
 		void onOpen(std::function<void()> handler) { m_onOpen = std::move(handler); }
-		// Told of arranger events dropped outside the lane's window, such as on the arranger editor's chain list in a
-		// window of its own: their ids as g_arrangerDrop has them and where the mouse is, in the lane's window's
-		// pixels; whether something took them (AppUi).
-		void onDropElsewhere(std::function<bool(const std::string&, float, float)> handler)
+		// Told of arranger or chord events dropped outside the lane's window, such as on the arranger editor's chain
+		// list or the chord pads in a window of their own: the parameters of g_arrangerDrop or g_chordDrop, whose
+		// mouse_y is the lane's window's, and where the mouse is, in that window's pixels; whether something took
+		// them (AppUi).
+		void onDropElsewhere(std::function<bool(const Rml::Dictionary&, float, float)> handler)
 		{
 			m_dropElsewhere = std::move(handler);
 		}
@@ -226,7 +227,7 @@ namespace gnubase::ui
 		bool m_selectsOne = false; // the press was on one of several selected: a click leaves only that one
 		std::function<void()> m_onSelect;
 		std::function<void()> m_onOpen;
-		std::function<bool(const std::string&, float, float)> m_dropElsewhere;
+		std::function<bool(const Rml::Dictionary&, float, float)> m_dropElsewhere;
 		std::optional<Moved> m_moved;                           // what a drag moves
 		std::optional<std::pair<double, float>> m_draw;         // where the draw tool pressed, in seconds and pixels
 		std::optional<std::pair<double, double>> m_drawn;       // what it draws, seconds, until m_added shows

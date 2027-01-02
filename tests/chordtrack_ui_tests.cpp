@@ -9,10 +9,12 @@
 #include "engine/engine.h"
 #include "engine/time/tempomap.h"
 #include "ui/automation.h"
+#include "ui/docking.h"
 #include "ui/eventdisplay.h"
 #include "ui/transposetrack.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <array>
@@ -343,6 +345,101 @@ TEST_CASE("chord events dropped on a chord generator's keys or on a chord pad ar
 	CHECK(pads[2].at("chord") == "C");
 	CHECK(pads[3].at("chord") == "F");
 	CHECK(window.events()[0].at("position") == 0);
+}
+
+TEST_CASE("chord events drop on the chord pads and the Inspector in windows of their own", "[ui]")
+{
+	// Reference manual pp. 1336-1337 (#3372).
+	Window window;
+	for (const auto& [bar, name] : {std::pair{int64_t{0}, "C"}, std::pair{int64_t{1}, "F"}})
+		window.call("chord.add", {{"position", bar * 4 * g_quarter}, {"chord", name}});
+	const Json midi = window.call("track.add", {{"type", "midi"}});
+	const Json chordGenerator = {
+		{"effect", "chordGenerator"}, {"chords", {{{"key", 72}, {"chord", "G"}, {"pitches", {67, 71, 74}}}}}};
+	window.call(
+		"channel.set", {{"channel", midi.at("channel").at("id")}, {"midiInserts", {{"slots", {chordGenerator}}}}});
+	const std::string row =
+		"#track-list listitem[value=\"" + std::to_string(midi.at("track").at("id").get<uint64_t>()) + "\"] .track-name";
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.elements(row).size() == 1 && window.elements(".chord-event").size() == 2; }));
+	window.display.setTool(ui::Tool::ObjectSelection);
+	window.click(row);
+	const bool inspector = GENERATE(false, true);
+	const bool wayland = GENERATE(false, true);
+	CAPTURE(inspector, wayland);
+	const std::string panel = inspector ? "inspector" : "chordPads";
+	const std::string slot = ".inspector [section=midiInserts] .midi-effect-slot[slot=\"0\"]";
+	const std::string target = inspector ? slot + " .chord-pads-key[pitch=\"48\"]" : ".chord-pad[pad=\"2\"]";
+	ui::Docking& docking = window.app.appUi().docking();
+	docking.open(panel);
+	docking.setFloating(panel, true);
+	const auto found = [&](const std::string& selector)
+	{
+		const ui::Window* floating = docking.windowOf(panel);
+		return floating != nullptr ? window.app.ui().dom(floating->id(), selector, 0).at("elements") : Json::array();
+	};
+	REQUIRE(window.app.waitUntil([&] { return found(inspector ? slot + " .midi-effect-edit" : target).size() == 1; }));
+	const ui::WindowId floating = docking.windowOf(panel)->id();
+	const ui::WindowId project = window.app.main().id();
+	// The project window below, the panel above it, so that the drag leaves the window.
+	docking.setVisible("project", "lower", false);
+	const ui::Rect screen = window.app.shell().displays().front().usable;
+	window.app.shell().setBounds(project, {screen.x, screen.y + (screen.height / 2), screen.width, screen.height / 2});
+	window.app.shell().setBounds(floating, {screen.x, screen.y, screen.width, screen.height / 2});
+	window.app.shell().step(std::chrono::milliseconds(0));
+	if (inspector)
+	{
+		const auto click = [&](const std::string& selector)
+		{
+			window.app.ui().click(floating, {selector, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+			window.app.shell().step(std::chrono::milliseconds(0));
+		};
+		for (const char* section : {"basics", "routing", "modifiers"}) // so that the slot fits in the window
+			click(".inspector [section=" + std::string(section) + "] .section-header");
+		click(slot + " .midi-effect-edit");
+	}
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			const Json shown = found(target);
+			return shown.size() == 1 && shown[0].value("visible", false);
+		}));
+	const auto middle = [](const Json& box)
+	{
+		return ui::Point{static_cast<int>(box.at("x").get<double>() + (box.at("width").get<double>() / 2)),
+			static_cast<int>(box.at("y").get<double>() + (box.at("height").get<double>() * 0.8))};
+	};
+	const Json before = window.events();
+	const ui::Target from{".chord-event[event=\"" + before[1].at("id").dump() + "\"]", 0, std::nullopt};
+	const ui::Point at = middle(found(target).at(0).at("box"));
+	if (wayland)
+	{
+		window.app.dragAcross(project, from, floating, at);
+	}
+	else
+	{
+		// The point in the project window's pixels: captured mouse input stays in the window pressed. Alt puts the
+		// chords in place of the generator's.
+		const ui::Rect above = window.app.shell().bounds(floating);
+		const ui::Rect below = window.app.shell().bounds(project);
+		const ui::Size abovePixels = window.app.shell().find(floating)->pixelSize();
+		const ui::Size belowPixels = window.app.main().pixelSize();
+		const double x = above.x + (static_cast<double>(at.x) * above.width / abovePixels.width);
+		const double y = above.y + (static_cast<double>(at.y) * above.height / abovePixels.height);
+		const ui::Point to{static_cast<int>(std::lround((x - below.x) * belowPixels.width / below.width)),
+			static_cast<int>(std::lround((y - below.y) * belowPixels.height / below.height))};
+		window.drag(from, {"", 0, to}, {"alt"});
+	}
+	const char* const command = inspector ? "chord.toEffect" : "chordPads.fromChordTrack";
+	REQUIRE(window.app.waitUntil([&] { return window.ran(command).size() == 1; }));
+	const Json sent = window.ran(command)[0];
+	CHECK(sent.at("events") == Json::array({before[1].at("id")}));
+	CHECK(sent.at(inspector ? "key" : "pad") == (inspector ? 48 : 2));
+	if (inspector)
+		CHECK(sent.at("remap") == !wayland);
+	// They stay where they are on the chord track.
+	REQUIRE(window.app.waitUntil([&] { return window.app.appUi().binding().waiting() == 0; }));
+	CHECK(window.events() == before);
 }
 
 TEST_CASE("MIDI parts and audio events dropped on the chord track make chord events", "[ui]")

@@ -4391,14 +4391,14 @@ namespace gnubase::engine
 
 	namespace
 	{
-		// A project's input transformer. A module whose rules can't be read, such as ones that transpose to a scale
-		// that the user has removed or renamed or that only another computer has, is left out with a warning, so that
-		// the project keeps everything else.
-		midi::InputTransformer readInputTransformer(
+		// The modules of a project's input transformer, its own or a track's. A module whose rules can't be read, such
+		// as ones that transpose to a scale that the user has removed or renamed or that only another computer has, is
+		// left out with a warning, so that the project keeps everything else.
+		midi::InputTransformerModules readInputTransformerModules(
 			Json json, const std::string& name, std::vector<std::string>* warnings)
 		{
-			if (json.is_object() && json.contains("modules") && json.at("modules").is_array())
-				for (Json& module : json.at("modules"))
+			if (json.is_array())
+				for (Json& module : json)
 					try
 					{
 						midi::inputTransformerModulesFromJson(Json::array({module}), {});
@@ -4410,7 +4410,19 @@ namespace gnubase::engine
 							warnings->push_back(
 								name + ": an input transformer module was left out: " + std::string(error.what()));
 					}
-			return midi::inputTransformerFromJson(json, {});
+			return midi::inputTransformerModulesFromJson(json, {});
+		}
+
+		midi::InputTransformer readInputTransformer(
+			Json json, const std::string& name, std::vector<std::string>* warnings)
+		{
+			midi::InputTransformerModules modules;
+			if (json.is_object() && json.contains("modules"))
+			{
+				modules = readInputTransformerModules(json.at("modules"), name, warnings);
+				json.erase("modules");
+			}
+			return midi::inputTransformerFromJson(json, {midi::InputTransformerMode::Off, modules});
 		}
 	}
 
@@ -4442,7 +4454,7 @@ namespace gnubase::engine
 		project.autoFades = autoFadesFromJson(json.value("autoFades", Json::object()));
 		// Files from before #178 have no project input transformer.
 		if (json.contains("inputTransformer"))
-			project.inputTransformer = midi::inputTransformerModulesFromJson(json.at("inputTransformer"), {});
+			project.inputTransformer = readInputTransformerModules(json.at("inputTransformer"), "project", warnings);
 		// Files from before pan laws and maximum volumes have the defaults.
 		const std::string panLaw = json.value("panLaw", panLawName(PanLaw::Minus3));
 		if (const std::optional<PanLaw> law = panLawFromName(panLaw))

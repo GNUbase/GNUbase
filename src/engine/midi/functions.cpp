@@ -1553,6 +1553,8 @@ namespace gnubase::engine::midi
 			{
 				effects.push_back(processors::createMidiEffect(slot->effect));
 				effects.back()->prepareFor(project.sampleRate, block);
+				if (auto* chords = dynamic_cast<processors::KeyChords*>(effects.back().get()))
+					chords->setKeyChords(slot->chords);
 				for (size_t parameter = 0; parameter < slot->parameters.size(); ++parameter)
 					effects.back()->setParameter(static_cast<uint32_t>(parameter), slot->parameters[parameter]);
 			}
