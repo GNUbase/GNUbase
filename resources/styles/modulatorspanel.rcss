@@ -5,8 +5,8 @@
    without the track's tools. .modulation is the connections section of a control panel (ui/modulationconnections.h),
    whose .modulation-body shows with .open. An empty slot shows the modulator types as tiles; a filled one its header
    (bypass, name, Functions), its waveform display, its parameters, its side-chain routing if its type takes one, and its
-   connections. The themes color them and the toolbar's message .error; the preset name field shows with .shown. The
-   waveform display's own colors are still the themes' to give (#3365). */
+   connections. The themes color them and the toolbar's message .error, and the waveform display with its curve, its
+   nodes, a Shaper's grid lines and a slot's drop target; the preset name field shows with .shown. */
 
 .modulators
 {
