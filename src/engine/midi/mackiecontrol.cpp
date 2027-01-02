@@ -565,6 +565,9 @@ namespace gnubase::engine::midi
 			// none of the other messages.
 			void run(const std::string& command, const Json& parameters = Json::object());
 			void runInUi(const std::string& command, const Json& parameters = Json::object());
+			// Presses and releases a key in the window that the app has active, as the keyboard's does, e.g. one of
+			// the navigation buttons.
+			void pressKeyInUi(const std::string& keys);
 			void runUserCommand(const Device& device, const std::string& button);
 			void pressCommand(size_t index, int note, const std::string& button);
 			void releaseCommand(size_t index, int note);
@@ -621,6 +624,12 @@ namespace gnubase::engine::midi
 		{
 			flush();
 			m_context.emit("mackieControl.uiCommand", {{"command", command}, {"parameters", parameters}});
+		}
+
+		void Input::pressKeyInUi(const std::string& keys)
+		{
+			flush();
+			m_context.emit("mackieControl.uiKey", {{"keys", keys}});
 		}
 
 		void Input::runUserCommand(const Device& device, const std::string& button)
@@ -1311,20 +1320,26 @@ namespace gnubase::engine::midi
 		}
 
 		// The navigation buttons move the selection or zoom where the focus is, as the arrow keys do, in the window
-		// that the app has active (pp. 51-52).
+		// that the app has active (pp. 51-52): they press the keys themselves, so that a focused editor, the edit
+		// history, a list or a key the user bound differently all follow. In zoom mode they zoom instead.
 		void Input::navigationButton(int note)
 		{
+			const size_t index = static_cast<size_t>(note - NoteUp);
 			if (note == NoteZoom)
 			{
 				m_surface.zoom = !m_surface.zoom;
 				changed();
 				return;
 			}
-			constexpr std::array<const char*, 4> navigates{
-				"track.selectPrevious", "track.selectNext", "edit.selectPrevious", "edit.selectNext"};
-			constexpr std::array<const char*, 4> zooms{
-				"zoom.outVertically", "zoom.inVertically", "zoom.out", "zoom.in"};
-			runInUi((m_surface.zoom ? zooms : navigates).at(static_cast<size_t>(note - NoteUp)));
+			if (m_surface.zoom)
+			{
+				constexpr std::array<const char*, 4> zooms{
+					"zoom.outVertically", "zoom.inVertically", "zoom.out", "zoom.in"};
+				runInUi(zooms.at(index));
+				return;
+			}
+			constexpr std::array<const char*, 4> arrows{"Up", "Down", "Left", "Right"};
+			pressKeyInUi(arrows.at(index));
 		}
 
 		void Input::wind(int direction)
@@ -1662,7 +1677,10 @@ namespace gnubase::engine::midi
 				"The buttons are notes, which act when they are pressed: docs/features/mackie-control.md lists them. "
 				"The buttons that belong to the user interface, such as MIXER and SAVE, and the user commands of type "
 				"uiCommand are announced as mackieControl.uiCommand with command and parameters, which the app runs "
-				"in the window that has the focus, as the keys they stand for. A "
+				"in the window that has the focus, as the keys they stand for. The navigation buttons, outside zoom "
+				"mode, are announced as mackieControl.uiKey with keys (\"Up\", \"Down\", \"Left\" or \"Right\"), which "
+				"the app presses in the window that has the focus, so that an editor, the edit history, a list or a key "
+				"the user bound differently follows; in zoom mode they are mackieControl.uiCommand. A "
 				"fader's touch (notes 104 to 111) selects its channel when the device has Enable Auto Select, and "
 				"mackieControl.selected announces it with the track, as a SELECT button's press. Each device's own "
 				"relay click follows its relayClick option (reference manual p. 46). SCRUB toggles the jog mode, in "

@@ -1784,9 +1784,13 @@ TEST_CASE("the Mackie Control's function buttons run their user commands", "[uni
 	{
 		std::vector<std::string> names;
 		while (const auto polled = listener.poll())
-			if (const auto* event = std::get_if<Event>(&*polled);
-				event != nullptr && event->name == "mackieControl.uiCommand")
-				names.push_back(event->data.at("command").get<std::string>());
+			if (const auto* event = std::get_if<Event>(&*polled); event != nullptr)
+			{
+				if (event->name == "mackieControl.uiCommand")
+					names.push_back(event->data.at("command").get<std::string>());
+				else if (event->name == "mackieControl.uiKey") // a navigation button presses the key
+					names.push_back("key " + event->data.at("keys").get<std::string>());
+			}
 		return names;
 	};
 	announced();
@@ -1799,15 +1803,15 @@ TEST_CASE("the Mackie Control's function buttons run their user commands", "[uni
 			message(0x90, 0, 55, 127), message(0x90, 0, 103, 127)})); // F2 has none, the foot switch's isn't there
 	CHECK(announced() == std::vector<std::string>{"window.pool"});
 
-	// The buttons of the user interface: MIXER, EDIT, SAVE, REVERT, and the navigation buttons, which zoom in zoom
-	// mode.
+	// The buttons of the user interface: MIXER, EDIT, SAVE, REVERT, and the navigation buttons, which press the arrow
+	// keys where the focus is, or zoom in zoom mode (pp. 51-52).
 	input(client,
 		Json::array(
 			{message(0x90, 0, 78, 127), message(0x90, 0, 51, 127), message(0x90, 0, 72, 127), message(0x90, 0, 73, 127),
 				message(0x90, 0, 97, 127), message(0x90, 0, 100, 127), message(0x90, 0, 97, 127)}));
 	CHECK(announced() ==
 		std::vector<std::string>{"window.mixer", "window.channelSettingsToggle", "file.save", "file.revert",
-			"track.selectNext", "zoom.inVertically"});
+			"key Down", "zoom.inVertically"});
 
 	// PROJECT brings the project window to the front, and SHIFT and EDIT close the active window (pp. 50-51). SHIFT
 	// and PROJECT, in between, makes the SOLO buttons listen buttons again.

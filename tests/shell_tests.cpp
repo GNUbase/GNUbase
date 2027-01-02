@@ -387,6 +387,27 @@ TEST_CASE("closing the focused window gives the focus to the frontmost window th
 	CHECK(ui.windows.focused() == 0);
 }
 
+TEST_CASE("closing the active window closes nothing while another program's window has the focus", "[unit]")
+{
+	// A plug-in's own editor is a window of the host process's, so the window system reports none of the app's as
+	// focused while it is in front (Remote Control Devices p. 51): the window that had the focus last is the one the
+	// user opened the editor from, and closing it would ask about unsaved changes or quit.
+	Ui ui({primary()});
+	ui.shell.open(at({100, 100, 800, 600}));
+	const ui::WindowId other = ui.shell.open(at({200, 200, 400, 300})).id();
+	REQUIRE(ui.shell.focusedWindow() != nullptr);
+	CHECK(ui.shell.closableWindow(false)->id() == other);
+
+	ui.windows.loseFocus();
+	CHECK(ui.shell.focusedWindow() == nullptr);
+	CHECK(ui.shell.closableWindow(false) == nullptr);
+	// The commands that act where the focus is keep the fallback, and a hidden run, whose windows never have the
+	// focus, closes the window that had it last.
+	CHECK(ui.shell.activeWindow() != nullptr);
+	CHECK(ui.shell.activeWindow()->id() == other);
+	CHECK(ui.shell.closableWindow(true)->id() == other);
+}
+
 TEST_CASE("a quit request closes every window", "[unit]")
 {
 	Ui ui({primary()});

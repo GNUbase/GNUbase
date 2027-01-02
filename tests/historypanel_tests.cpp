@@ -8,6 +8,7 @@
 #include "engine/engine.h"
 #include "ui/automation.h"
 #include "ui/pseudolocale.h"
+#include "ui/tracklist.h"
 
 #include <RmlUi/Core/Context.h>
 
@@ -16,6 +17,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <variant>
@@ -286,6 +288,35 @@ TEST_CASE("the edit history panel lists the undo steps and undoes and redoes up 
 	app.call("project.new");
 	REQUIRE(app.waitUntil([&app] { return elements(app, "#history tbody tr").size() == 1; }));
 	CHECK(has(row(app, 0), "selected"));
+}
+
+TEST_CASE("the Mackie Control's up and down buttons step through the edit history", "[ui]")
+{
+	// Remote Control Devices pp. 50-51: in the edit history, which SHIFT and UNDO opens, the buttons do what the
+	// keyboard's Up and Down do in its list: they undo and redo a step there, and select no track.
+	test::UiApp app({1024, 700});
+	threeSteps(app);
+	app.call("mackieControl.add");
+	const auto press = [&app](int note)
+	{
+		app.call("mackieControl.remoteInput", {{"events",
+			Json::array({{{"status", 0x90}, {"channel", 0}, {"data1", note}, {"data2", 127}},
+				{{"status", 0x80}, {"channel", 0}, {"data1", note}, {"data2", 0}}})}});
+	};
+	// The list has the focus after a click on the step that is done.
+	click(app, "#history tbody tr", 3);
+	REQUIRE(app.waitUntil([&app] { return showsPosition(app, 3); }));
+	const std::vector<uint64_t> selected =
+		app.appUi().trackList() != nullptr ? app.appUi().trackList()->selection() : std::vector<uint64_t>{};
+	press(96);
+	REQUIRE(app.waitUntil([&app] { return showsPosition(app, 2); }));
+	CHECK(position(app) == 2);
+	press(97);
+	REQUIRE(app.waitUntil([&app] { return showsPosition(app, 3); }));
+	CHECK(position(app) == 3);
+	// The buttons stepped through the list instead of selecting another track of the project.
+	if (app.appUi().trackList() != nullptr)
+		CHECK(app.appUi().trackList()->selection() == selected);
 }
 
 TEST_CASE("dragging the edit history's separator up undoes and down redoes, with one command when it ends", "[ui]")

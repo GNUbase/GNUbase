@@ -544,19 +544,9 @@ namespace gnubase::ui
 
 	Json Automation::key(std::optional<WindowId> window, const std::string& keys, KeyAction action)
 	{
-		KeyPress pressed = parseKeys(keys);
-		pressed.repeat = action == KeyAction::Repeat;
 		Window& shown = resolve(window);
 		Rml::Context& context = updated(shown);
-		if (action != KeyAction::Up && context.ProcessKeyDown(pressed.key, pressed.modifiers))
-			m_shell.unusedKey(shown, pressed);
-		if (action != KeyAction::Down && action != KeyAction::Repeat)
-		{
-			context.ProcessKeyUp(pressed.key, pressed.modifiers);
-			m_shell.keyReleased(shown, pressed);
-		}
-		m_shell.inputHandled();
-		shown.requestRender();
+		pressKey(m_shell, shown, parseKeys(keys), action);
 		return {{"focus", nodeOrNull(context.GetFocusElement())}};
 	}
 

@@ -75,22 +75,31 @@ page is `resources/ui/mackie-control.lua`.
     with SHIFT to a new version), REVERT (73), READ and WRITE (74, 75) for the selected track's automation, with SHIFT
     for all tracks', MIXER (78; with SHIFT it ends every listen), EDIT (51) for the channel settings, which opens the
     channel settings window for the selected track and a second press closes it (p. 50), SOLO DEFEAT (82; with SHIFT it
-    ends every mute), MOTORS (79), and the navigation buttons (96 to 99), which select the previous or next track or
-    event in the window that has the focus, or zoom it after ZOOM (100) (pp. 51-52). PROJECT (77) brings the project
+    ends every mute), MOTORS (79), and the navigation buttons (96 to 99), which press the keyboard's arrow keys Up,
+    Down, Left and Right in the window that has the focus, as the manual gives them the arrow keys' function (p. 51):
+    a focused key or drum editor transposes its selected notes or steps through them, the edit history undoes and
+    redoes a step, a list or a drop-down list steps through its rows and options, and a key the user bound differently
+    runs that command. After ZOOM (100) they zoom the focused view instead (p. 52). PROJECT (77) brings the project
     window to the front, and SHIFT and EDIT close the window that has the focus, as its close button does, which for
-    the project window asks about unsaved changes and quits (pp. 50-51). The buttons' numbers and names are those of
-    the layout the manual shows (p. 7), which puts SHIFT at the place of the protocol's ENTER button.
+    the project window asks about unsaved changes and quits (pp. 50-51); while another program's window is in front,
+    such as a plug-in's own editor, no window of the app's has the focus and SHIFT and EDIT closes nothing. The
+    buttons' numbers and names are those of the layout the manual shows (p. 7), which puts SHIFT at the place of the
+    protocol's ENTER button.
   - The **function buttons** F1 to F8 (54 to 61), the same with SHIFT, and the foot switches (102, 103) run the user
     commands assigned to them on the setup page (`commands` of `mackieControl.set`, reference manual p. 1082): any
     command that a key command can run, as `{type: "command"}` for one of the engine's and `{type: "uiCommand"}` for one
     of the user interface's. With Smart Switch Delay on (ms, 0 for never), a button whose command switches something,
     such as `transport.toggle`, held at least that long runs its command again when it is released, so the function
     stays on only while it is held (p. 1081); a command such as adding a marker or duplicating runs once.
-  - What belongs to the user interface (SAVE, MIXER, EDIT, PROJECT, the navigation buttons, user commands of type
-    `uiCommand`) is announced as `mackieControl.uiCommand` with `command` and `parameters`, and the app runs it in the
-    window that has the focus, with that window's innermost focus zone, as the keys it stands for do; the generic
-    remote's commands run in the project window instead. A command that is refused, such as a STOP while the recording
-    is locked, is logged and loses none of the messages around it.
+  - What belongs to the user interface (SAVE, MIXER, EDIT, PROJECT, the zoom commands of the navigation buttons, user
+    commands of type `uiCommand`) is announced as `mackieControl.uiCommand` with `command` and `parameters`, and the
+    app runs it in the window that has the focus, with that window's innermost focus zone, as the keys it stands for
+    do; the generic remote's commands run in the project window instead. The navigation buttons outside zoom mode
+    press keys, so they are announced as `mackieControl.uiKey` with `keys` (`"Up"`, `"Down"`, `"Left"` or `"Right"`),
+    and the app presses the key in the window that has the focus as the window system delivers the keyboard's
+    (`ui::pressKey`, as `Automation::key` does), so that a focused editor, the edit history, a list and a key the user
+    bound differently all follow. A command that is refused, such as a STOP while the recording is locked, is logged
+    and loses none of the messages around it.
   - A run of messages changes the channels in one undo step of `mackieControl.setChannels` (an edit named Remote
     control, one movement one step, as the generic remote's are, #2936), each change a `parameter.set`, `channel.set` or
     `bus.set`, writing automation as the reference does (p. 1081), with `held` false (#2873). A change the channel
@@ -193,6 +202,9 @@ page is `resources/ui/mackie-control.lua`.
 - The navigation and zoom buttons in the mixer window (pp. 51–52): the mixer window answers neither command, so they
   act on the project window there, as everywhere else that no focused editor of the active window has them, and change
   neither the mixer's selected channel nor its strips' size.
+- Closing a plug-in's own editor with SHIFT and EDIT: its editor is a window of the host process's, which no window of
+  the app's is focused in, so the button closes nothing rather than the window that had the focus last. Closing it
+  needs the plug-in host to report which of its frames is active.
 - The mixer's visibility configurations (1 to 8) and the I/O busses as channel set (SHIFT and 7).
 - Mackie HUI (Remote Control Devices pp. 53–63): its protocol differs in the faders' and buttons' messages and its
   displays.
@@ -224,8 +236,11 @@ and destination and with a cue send's level and pan, and MOTORS;
 the transport section with the wheel, the locators, the markers, winding (which ends with the device) and the time
 display, also while the engine plays by itself, with at most one `mackieControl.refresh` waiting while the command
 thread is held (#3243); the master section, with PROJECT announcing the project window to the front and SHIFT and EDIT
-the active window to close, and the navigation buttons stepping the focused editor's selection and zooming it in zoom
-mode (`tests/midieditorkeys_ui_tests.cpp`); the user commands; the master fader following the main mix bus's volume lane
+the active window to close, and the navigation buttons, which press the arrow keys: they step the focused editor's
+selection, transpose its selected notes and leave the project window's track selection alone
+(`tests/midieditorkeys_ui_tests.cpp`), undo and redo a step in the edit history (`tests/historypanel_tests.cpp`), and
+zoom in zoom mode; a SHIFT and EDIT while another program's window has the keyboard focus closing nothing
+(`tests/shell_tests.cpp`); the user commands; the master fader following the main mix bus's volume lane
 and returning to its static value when the lane stops reading; the level meters and SIGNAL LEDs, the meter levels sent
 again on every refresh, and the meter mode switched by SHIFT and SMPTE/BEATS; the display text held back after a meter
 mode change, a reset and a device that comes back, with no mode sent on a channel set shift; Relay Click setting the

@@ -190,6 +190,25 @@ namespace gnubase::ui
 		return name + keyText(keys.key);
 	}
 
+	bool pressKey(Shell& shell, Window& window, const KeyPress& keys, KeyAction action)
+	{
+		KeyPress pressed = keys;
+		pressed.repeat = action == KeyAction::Repeat;
+		Rml::Context& context = window.context();
+		context.Update();
+		const bool unused = action != KeyAction::Up && context.ProcessKeyDown(pressed.key, pressed.modifiers);
+		if (unused)
+			shell.unusedKey(window, pressed);
+		if (action != KeyAction::Down && action != KeyAction::Repeat)
+		{
+			context.ProcessKeyUp(pressed.key, pressed.modifiers);
+			shell.keyReleased(window, pressed);
+		}
+		shell.inputHandled();
+		window.requestRender();
+		return unused;
+	}
+
 	std::vector<KeyBinding> defaultKeyMap()
 	{
 		std::vector<KeyBinding> keys = {

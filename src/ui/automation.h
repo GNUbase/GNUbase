@@ -3,6 +3,7 @@
 
 #include "engine/schema.h"
 #include "ui/accessibility.h"
+#include "ui/keycommands.h"
 #include "ui/renderer.h"
 #include "ui/shell.h"
 
@@ -38,16 +39,6 @@ namespace gnubase::ui
 		Left,
 		Right,
 		Middle,
-	};
-
-	// What key does with a key: press and release it, or only press it (down) or release it (up), e.g. to hold
-	// Forward, which winds while its key is down; repeat is one of the OS's key repeats of a key held down (#2109).
-	enum class KeyAction : uint8_t
-	{
-		Press,
-		Down,
-		Up,
-		Repeat,
 	};
 
 	// Reads windows, documents and elements as JSON and injects input into a window's RmlUi context, the way the
@@ -136,9 +127,10 @@ namespace gnubase::ui
 			std::optional<WindowId> window, const Target& target, const std::vector<std::filesystem::path>& files);
 
 		// Presses and releases a key with modifiers, written like "Enter", "Ctrl+S", "Mod+Z" or "Shift+Alt+F5" (keys
-		// and modifiers as ui::parseKeys reads them), or only presses or releases it. A key that no element uses runs
-		// its key command (ui/keycommands.h); a command that runs while its key is held stops when the key goes up,
-		// whatever the modifiers then. Returns {"focus": ...}, the element with the keyboard focus, or null.
+		// and modifiers as ui::parseKeys reads them; KeyAction is in ui/keycommands.h), or only presses or releases
+		// it. A key that no element uses runs its key command (ui/keycommands.h); a command that runs while its key
+		// is held stops when the key goes up, whatever the modifiers then. Returns {"focus": ...}, the element with
+		// the keyboard focus, or null.
 		engine::Json key(std::optional<WindowId> window, const std::string& keys, KeyAction action = KeyAction::Press);
 
 		// Types the UTF-8 text into the element with the focus. Returns the focus, as key does. Throws while the

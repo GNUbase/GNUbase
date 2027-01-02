@@ -915,17 +915,18 @@ namespace gnubase::app
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_shell.raise(m_main.id()); }});
 		m_keys.add({"window.closeActive",
 			"Closes the window that has the focus, as its close button does: the project window asks about unsaved "
-			"changes and quits.",
+			"changes and quits. While another program's window is in front, such as a plug-in's own editor, which "
+			"the host shows, it closes nothing.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
 			{
-				const ui::Window* active = m_shell.activeWindow();
+				const ui::Window* active = m_shell.closableWindow(m_hidden);
 				if (active == nullptr)
 					return;
 				const ui::WindowId id = active->id();
 				m_shell.post([this, id] { m_shell.requestClose(id); });
 			}});
-		m_keys.enableWhen(
-			"window.closeActive", [this](ui::Window&, Rml::Element*) { return m_shell.activeWindow() != nullptr; });
+		m_keys.enableWhen("window.closeActive",
+			[this](ui::Window&, Rml::Element*) { return m_shell.closableWindow(m_hidden) != nullptr; });
 		m_keys.add({"project.addInstrumentTrack", "Opens the add track dialog on its Instrument page.",
 			[this](ui::Window& window, Rml::Element* /*zone*/)
 			{
@@ -6332,6 +6333,21 @@ namespace gnubase::app
 		}
 	}
 
+	void AppUi::runMackieKey(const engine::Event& event)
+	{
+		ui::Window* active = m_shell.activeWindow();
+		ui::Window& window = active != nullptr ? *active : m_main;
+		const std::string keys = event.data.at("keys").get<std::string>();
+		try
+		{
+			ui::pressKey(m_shell, window, ui::parseKeys(keys), ui::KeyAction::Press);
+		}
+		catch (const std::exception& error)
+		{
+			logging::warning("A Mackie Control can't press {}: {}", keys, error.what());
+		}
+	}
+
 	void AppUi::followGenericRemote()
 	{
 		for (const char* event : {"genericRemote.uiCommand", "controllerSurface.uiCommand"})
@@ -6352,6 +6368,8 @@ namespace gnubase::app
 	{
 		m_mackieControl.push_back(
 			m_binding.on("mackieControl.uiCommand", [this](const engine::Event& event) { runMackieCommand(event); }));
+		m_mackieControl.push_back(
+			m_binding.on("mackieControl.uiKey", [this](const engine::Event& event) { runMackieKey(event); }));
 		m_mackieControl.push_back(m_binding.on("mackieControl.selected",
 			[this](const engine::Event& event)
 			{

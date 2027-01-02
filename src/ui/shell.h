@@ -116,6 +116,13 @@ namespace gnubase::ui
 		// The window with the keyboard focus: the one the window system has, or the one that had it last when it knows
 		// none, as for hidden windows. Null when no window is open.
 		Window* activeWindow();
+		// The window that the window system reports the keyboard focus in, without that fallback: null when one of
+		// another program's windows has it, as a plug-in's own editor does, or when none has it.
+		Window* focusedWindow();
+		// The window that a command which closes the active window closes: the one with the keyboard focus. Null while
+		// another program's window, such as a plug-in's own editor, has the focus, which is none of ours to close.
+		// With hidden, as a run whose windows never have the focus, the one that had it last (activeWindow).
+		Window* closableWindow(bool hidden);
 
 		// Has the windows, those open and those opened later, show the titles that compose makes of the title each was
 		// opened with (WindowSpec::title) and whether it is the main window, e.g. with the project's name (#2932).

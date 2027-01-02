@@ -698,8 +698,10 @@ namespace gnubase::app
 		// mackieControl.select, so that the devices' SELECT LEDs follow the project window's selection.
 		void followMackieControl();
 		// The Mackie Control's commands of the user interface run in the window that has the focus, with its focus
-		// zone, as the keys they stand for (Remote Control Devices pp. 50-52).
+		// zone, as the keys they stand for (Remote Control Devices pp. 50-52), and its navigation buttons press the
+		// arrow keys there.
 		void runMackieCommand(const engine::Event& event);
+		void runMackieKey(const engine::Event& event); // mackieControl.uiKey
 		// The OS's file dialog for a track's picture in the mixer, in the window of the element, then track.set.
 		void choosePicture(const Rml::Element& from, uint64_t track);
 		// The drum map of the active track of an editor (window, else lower), then the OS's file dialog to save it in

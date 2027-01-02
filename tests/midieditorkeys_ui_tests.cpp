@@ -1287,6 +1287,18 @@ TEST_CASE("the Mackie Control's navigation and zoom buttons act where the focus 
 	CHECK(f.app.waitUntil([&] { return f.selection() == Ids{f.a}; }));
 	f.projectUntouched();
 
+	// Up and Down transpose the editor's selected notes, which is what the keyboard's Up and Down do there, and leave
+	// the project window's track selection alone: the buttons press the keys, they don't run track.selectPrevious.
+	REQUIRE(f.app.appUi().trackList() != nullptr);
+	const Ids tracks = f.app.appUi().trackList()->selection();
+	f.select({f.a});
+	press({96});
+	CHECK(f.becomes({{0, 61}, {g_quarter, 64}, {2 * g_quarter, 62}}));
+	press({97});
+	CHECK(f.becomes({{0, 60}, {g_quarter, 64}, {2 * g_quarter, 62}}));
+	CHECK(f.app.appUi().trackList()->selection() == tracks);
+	f.projectUntouched();
+
 	// ZOOM lights its LED, and then Right and Left zoom the editor in and out (p. 52), as its zoom keys do.
 	const auto width = [&f] { return f.box(f.note(f.a)).at("width").get<double>(); };
 	const double atStart = width();

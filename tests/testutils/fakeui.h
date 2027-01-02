@@ -67,6 +67,8 @@ namespace gnubase::test
 		// window opens in front of the others with the focus, unless it is hidden: then it is neither.
 		ui::WindowId front() const { return m_stack.empty() ? 0 : m_stack.back(); }
 		ui::WindowId focused() const { return m_focused; }
+		// Takes the keyboard focus from the windows, as a window of another program in front does: none has it then.
+		void loseFocus() { m_focused = 0; }
 
 		// Whether one of the window's text fields has the focus, so the OS's text input would be on.
 		bool textInputActive(ui::WindowId window) const override;
