@@ -383,9 +383,9 @@ TEST_CASE("chord events drop on the chord pads and the Inspector in windows of t
 		const ui::Window* floating = docking.windowOf(panel);
 		return floating != nullptr ? window.app.ui().dom(floating->id(), selector, 0).at("elements") : Json::array();
 	};
-	// An empty slot hides its edit button, and a new inspector's slots are empty until it has read the channel.
-	REQUIRE(window.app.waitUntil(
-		[&] { return found(inspector ? slot + ":not(.empty) .midi-effect-edit" : target).size() == 1; }));
+	// A new inspector shows nothing until it has read the channel: the chord generator's keys come with that, also
+	// while its slot's panel is closed.
+	REQUIRE(window.app.waitUntil([&] { return found(target).size() == 1; }));
 	const ui::WindowId floating = docking.windowOf(panel)->id();
 	const ui::WindowId project = window.app.main().id();
 	// The project window below, the panel above it, so that the drag leaves the window.
