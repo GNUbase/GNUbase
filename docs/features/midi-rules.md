@@ -21,8 +21,11 @@ input plays (the input transformers). A preset library holds named rules for bot
     a range (parameters 1 and 2, both included in the range) and, for the subtype, note is equal to (the same pitch
     class in any octave); the type is equal or unequal to a type; and the property is set or not set, which tests one of
     the event's flags by name (reference manual pp. 1411, 1415): `isMuted`, which a note's own Mute or a muted part
-    makes, `isQuantized`, and for notes `hasArticulation` and `hasExpression`. The rule editor reads them out of the
-    part its events are in, so a property line is the rule editor's; live input has none. Positions also test where the
+    makes, and `isQuantized`, which quantizing moved the event, and for notes `hasArticulation`, which has an attribute
+    of its track's articulation map, and `hasExpression`, which has note expression points. `isQuantized`,
+    `hasArticulation` and `hasExpression` are ours: the reference manual names only Inside NoteExp and Is valid VST 3
+    for parts and events (pp. 1434-1435), which are not yet. The rule editor reads the properties out of the part its
+    events are in, so a property line is the rule editor's; live input has none. Positions also test where the
     event lies in the project (#3375, reference manual pp. 1414-1415): inside or outside a bar range (parameters 1 and 2
     as offsets into the event's own bar), before or beyond the cursor, inside or outside the locators, inside the track
     loop of the part's track, exactly where the cycle starts and ends, and inside the cycle marker the command names
@@ -139,7 +142,8 @@ through `resources/ui/rule-apply.lua`, so the two cannot drift apart.
 ## Not yet
 
 Filter targets beyond the event's values (Last Event, pp. 1411, 1415, Context Variable, the score editor's voices and
-staves); the operations for note expression, VST 3 values, the score editor and loop range ramps; the function Deselect,
+staves); the properties Inside NoteExp and Is valid VST 3 (pp. 1434-1435), which the project rules don't have either;
+the operations for note expression, VST 3 values, the score editor and loop range ramps; the function Deselect,
 and select changing an editor's selection; type changes between notes and other events in parts; dragging events into
 the filter list; Save Changes as Preset in the presets browser, which the rule editor's Save Preset does instead;
 renaming, deleting and moving user presets, which the manual leaves to the folder the browser opens (pp. 1395, 1408),
@@ -149,7 +153,9 @@ while ours are all in one file, so the folder doesn't help; the input transforme
 
 `tests/logical_tests.cpp`: filter conditions, and before or, nested brackets; the property target with every property of
 an event set and not set, the rules JSON that refuses a property line's other conditions, an unknown property and the
-property in an action, and `midi.applyRules` finding a muted part's events, a note's own Mute and the others, the
+property in an action, and `midi.applyRules` finding a muted part's events, a note's own Mute and the others, a
+quantized note beside one that isn't, a note's articulation and its note expression points, a controller that
+quantizing moved with its note, and the commands' descriptions naming the two conditions and the four properties; the
 positions and lengths in every time base, the bar ranges on a 4/4 and a 5/4 bar, the cursor, the locators, the track
 loop and the selected marker, and the rules JSON that refuses a condition on the wrong target or a base on another
 target; every operation, Move to Cursor among them, the value ranges and repeatable random values; every factory preset
