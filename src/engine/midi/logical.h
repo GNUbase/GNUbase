@@ -58,6 +58,15 @@ namespace gnubase::engine::midi
 	// The properties of one event, as LogicalEvent::properties holds them.
 	using LogicalProperties = uint32_t;
 
+	// The counter that a Last Event line reads (reference manual pp. 1411, 1415): the events the rules have tested in
+	// this run, counted from 1, in the order the run finds them, so that its condition finds every x-th of them.
+	enum class LogicalCounter : uint8_t
+	{
+		EventCounter,
+	};
+
+	inline constexpr size_t g_logicalCounters = 1;
+
 	constexpr LogicalProperties propertyBit(LogicalProperty property)
 	{
 		return LogicalProperties{1} << static_cast<unsigned>(property);
@@ -77,6 +86,9 @@ namespace gnubase::engine::midi
 		double position = 0.0;            // project position in ticks of 480 to a quarter note; 0 for live input
 		double length = 0.0;              // notes, in those ticks
 		LogicalProperties properties = 0; // propertyBit() for each property of the event
+		// Its place among the events the rules test in this run, from 1, which a last event line reads; 0 for live
+		// input, which no run counts, so that such a line finds none of it.
+		uint64_t counter = 0;
 	};
 
 	enum class LogicalTarget : uint8_t
@@ -88,7 +100,8 @@ namespace gnubase::engine::midi
 		Channel,
 		Type,
 		SecondaryValue,
-		Property, // its parameter 1 is a LogicalProperty, as the type target's is a LogicalType
+		Property,  // its parameter 1 is a LogicalProperty, as the type target's is a LogicalType
+		LastEvent, // its parameter 1 is a LogicalCounter and its parameter 2 how many events: a filter target only
 	};
 
 	enum class LogicalCondition : uint8_t
@@ -116,6 +129,9 @@ namespace gnubase::engine::midi
 		// The property target's own (reference manual p. 1415): whether the event has the property parameter 1 names.
 		PropertyIsSet,
 		PropertyIsNotSet,
+		// The last event target's own (reference manual pp. 1411, 1415): every x-th of the events the rules test,
+		// x in parameter 2, counted from the first one the run tests.
+		EveryOther,
 	};
 
 	// Whether a condition needs the transport: the bar ranges, the cursor, the cycle, the track loop and the selected

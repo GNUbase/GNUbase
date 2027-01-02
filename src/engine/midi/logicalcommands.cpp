@@ -316,7 +316,8 @@ namespace gnubase::engine::midi
 	}
 
 	LogicalResult applyLogical(const Project& project, MidiPart& part, const NoteSelection& selection,
-		const LogicalRules& rules, LogicalRandom& random, const NewId& newId, LogicalPositionContext position)
+		const LogicalRules& rules, LogicalRandom& random, const NewId& newId, LogicalPositionContext position,
+		uint64_t& counter)
 	{
 		const Ticks start = time::toTicks(part.position, project.tempo, project.sampleRate);
 		const LogicalFunction function = rules.function;
@@ -369,6 +370,8 @@ namespace gnubase::engine::midi
 			}
 			LogicalEvent original = noteEvent(note, start);
 			original.properties = noteProperties(note, part);
+			// Its place in the run, which a last event line reads, is the events this call tests so far.
+			original.counter = ++counter;
 			const bool isFound = found(original);
 			if (isFound)
 				result.notes.insert(note.id);
@@ -438,6 +441,7 @@ namespace gnubase::engine::midi
 				continue;
 			}
 			original.properties = controllerProperties(controller, part);
+			original.counter = ++counter;
 			const bool isFound = found(original);
 			if (isFound)
 				result.controllers.insert(controller.id);
@@ -516,16 +520,22 @@ namespace gnubase::engine::midi
 		const Json rulesSchema = logicalRulesSchema();
 		const std::string rulesText =
 			" rules: filters, each {open, target, condition, parameter1, parameter2, close, join, timeBase} (target "
-			"position, length, subtype, mainValue, channel, type or secondaryValue; condition equal, unequal, bigger, "
-			"biggerOrEqual, less, lessOrEqual, insideRange, outsideRange, insideBarRange, outsideBarRange, "
-			"beforeCursor, beyondCursor, insideCycle, outsideCycle, insideTrackLoop, exactlyMatchingCycle, "
-			"insideSelectedMarker or noteIsEqualTo; open and close brackets 0 to 3, which must match and nest at most "
+			"position, length, subtype, mainValue, channel, type, secondaryValue, property or lastEvent; condition "
+			"equal, unequal, bigger, biggerOrEqual, less, lessOrEqual, insideRange, outsideRange, insideBarRange, "
+			"outsideBarRange, beforeCursor, beyondCursor, insideCycle, outsideCycle, insideTrackLoop, "
+			"exactlyMatchingCycle, insideSelectedMarker, noteIsEqualTo, propertyIsSet, propertyIsNotSet or "
+			"everyOther; open and close brackets 0 to 3, which must match and nest at most "
 			"3 deep; join and or or to the next line, and binding more tightly than or). The conditions from "
 			"insideBarRange to insideSelectedMarker are for the position only: the bar ranges test how deep into its "
 			"bar the event lies, parameter1 and parameter2, both included, and the others where it lies by the "
 			"transport: before or beyond the cursor, inside or outside the locators, inside the track loop of its "
 			"part's track, where the cycle starts and ends (exactlyMatchingCycle), or inside the cycle marker that "
-			"marker names (insideSelectedMarker). A line whose target is a position or a length has a timeBase, "
+			"marker names (insideSelectedMarker). A property line's parameter1 is isMuted, isQuantized, "
+			"hasArticulation or hasExpression, and propertyIsSet and propertyIsNotSet test whether the event has it. "
+			"A last event line's condition is everyOther, whose parameter1 is eventCounter (the events the call "
+			"tests, counted from 1 in the order it finds them: part by part and, in a part, its notes and then its "
+			"controllers) and whose parameter2 is x: it finds every x-th of them. A line whose target is a position "
+			"or a length has a timeBase, "
 			"ticks (the default) or seconds, samples and frames, that its parameter1 and parameter2 are in; a length "
 			"there is the element's end less its start, so a tempo change in between counts. function "
 			"(delete, transform, insert, insertExclusive, copy, extractToTrack, extractToLanes or select) and actions, "
@@ -587,13 +597,17 @@ namespace gnubase::engine::midi
 				Json changed = Json::array();
 				Json added = Json::array();
 				size_t found = 0;
+				// The events the rules test, from 1, which a last event line reads: the run counts them over every
+				// part it goes through.
+				uint64_t counter = 0;
 				// The parts of one track that something was found in go to one new track or lane.
 				std::map<ObjectId, RulePartPlace> places;
 				for (MidiPart* part : parts)
 				{
 					const MidiPart before = *part;
 					const LogicalResult result = applyLogical(
-						project, *part, selection, rules, random, [&project] { return project.newId(); }, position);
+						project, *part, selection, rules, random, [&project] { return project.newId(); }, position,
+						counter);
 					found += result.notes.size() + result.controllers.size();
 					if (makesNewPart(rules.function) &&
 						(!result.extractedNotes.empty() || !result.extractedControllers.empty()))
@@ -633,10 +647,12 @@ namespace gnubase::engine::midi
 				LogicalRandom random;
 				Json notes = Json::array();
 				Json controllers = Json::array();
+				uint64_t counter = 0;
 				for (MidiPart* part : parts)
 				{
 					const LogicalResult result = applyLogical(
-						project, *part, selection, rules, random, [&project] { return project.newId(); }, position);
+						project, *part, selection, rules, random, [&project] { return project.newId(); }, position,
+						counter);
 					for (const ObjectId id : result.notes)
 						notes.push_back(id);
 					for (const ObjectId id : result.controllers)
@@ -651,7 +667,8 @@ namespace gnubase::engine::midi
 				"plays: modules, an array of at most four, each {on, rules} with what changes (the first given "
 				"changes module 1, and so on). The modules that are on apply in order, before the track plays and "
 				"records; their functions are delete (which filters events out), transform, insert and "
-				"insertExclusive. Live events have no position or length, so rules for those are refused." +
+				"insertExclusive. Live events have no position or length and no event counter, so rules for those "
+				"are refused." +
 					rulesText.substr(0, rulesText.find(" preset names")) +
 					" Returns the modules, as project.get has them in inputTransformer.",
 				objectSchema({{"modules", {{"type", "array"}}}}, {"modules"}),

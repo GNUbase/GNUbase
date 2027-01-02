@@ -207,6 +207,52 @@ TEST_CASE("the property target finds the events that have a property set", "[uni
 	CHECK(logicalRulesFromJson(toJson(property)) == property);
 }
 
+TEST_CASE("the last event target finds every x-th of the events the rules test", "[unit]")
+{
+	// A last event line reads the place of an event in the run that the rules make, not a value of the event
+	// (reference manual pp. 1411, 1415): Every Other Event finds the 2nd, the 4th and so on of the events the run
+	// tests, counting from the first, and eventCounter is the counter it reads. Live input is in no run, so a line
+	// finds none of it.
+	const auto finds = [](uint64_t counter, double every)
+	{
+		LogicalEvent event = note(60);
+		event.counter = counter;
+		return found(rules({filter("lastEvent", "everyOther", "eventCounter", every)}, "transform"), event);
+	};
+	CHECK(finds(1, 1));
+	CHECK(finds(2, 1));
+	CHECK(!finds(1, 2));
+	CHECK(finds(2, 2));
+	CHECK(!finds(3, 2));
+	CHECK(finds(4, 2));
+	CHECK(finds(3, 3));
+	CHECK(!finds(4, 3));
+	CHECK(!finds(0, 1)); // live input, which no run counts
+
+	// The counter's name is what its line shows, as the property's is, and it goes through JSON.
+	const LogicalRules lastEvent = parsed(rules({filter("lastEvent", "everyOther", "eventCounter", 2)}, "transform"));
+	REQUIRE(lastEvent.filters.size() == 1);
+	CHECK(lastEvent.filters[0].target == LogicalTarget::LastEvent);
+	CHECK(static_cast<LogicalCounter>(lastEvent.filters[0].parameter1) == LogicalCounter::EventCounter);
+	CHECK(lastEvent.filters[0].parameter2 == 2);
+	CHECK(toJson(lastEvent)["filters"][0]["parameter1"] == "eventCounter");
+	CHECK(logicalRulesFromJson(toJson(lastEvent)) == lastEvent);
+
+	// The condition is the target's own, and the target has no other condition and no action.
+	const auto refused = [](const Json& json, const std::string& message)
+	{
+		INFO(json.dump());
+		CHECK_THROWS_WITH(logicalRulesFromJson(json), ContainsSubstring(message));
+	};
+	refused(rules({filter("subtype", "everyOther", 60)}, "transform"), "for the last event only");
+	refused(rules({filter("lastEvent", "equal", "eventCounter")}, "transform"), "everyOther only");
+	refused(rules({filter("lastEvent", "everyOther", "noteCounter", 2)}, "transform"), "noteCounter is unknown");
+	refused(rules({filter("lastEvent", "everyOther", 1, 2)}, "transform"), "must be an event counter");
+	refused(rules({filter("lastEvent", "everyOther", "eventCounter", 0)}, "transform"), "at least 1");
+	refused(rules({filter("lastEvent", "everyOther", "eventCounter", 2.5)}, "transform"), "at least 1");
+	refused(rules({}, "transform", {action("lastEvent", "setFixed", 2)}), "filter only");
+}
+
 TEST_CASE("positions and lengths in a time base, and the conditions that need the transport", "[unit]")
 {
 	// 120 BPM at 48 kHz: a quarter note is half a second, 24000 samples and half of 25 frames, so a tick of 480 to a
@@ -1103,6 +1149,44 @@ TEST_CASE("midi.applyRules finds the properties of a part's events", "[integrati
 	}
 }
 
+TEST_CASE("midi.applyRules counts the events its last event line tests", "[integration]")
+{
+	Fixture f;
+	f.add({{0, 120, 60, 100}, {120, 120, 64, 100}, {240, 120, 67, 100}, {360, 120, 72, 100}});
+	const Json everyOther = filter("lastEvent", "everyOther", "eventCounter", 2);
+
+	SECTION("every other event of a part goes, in the order the call tests them")
+	{
+		const Json result = run(
+			f.client, "midi.applyRules", {{"parts", Json::array({f.part})}, {"rules", rules({everyOther}, "delete")}});
+		CHECK(result.at("found") == 2);
+		CHECK(f.notes() == std::vector<std::string>{"60/100@0", "67/100@240"});
+		run(f.client, "history.undo");
+		CHECK(f.notes().size() == 4);
+	}
+
+	SECTION("the count goes on into the parts that follow")
+	{
+		const ObjectId second = run(
+			f.client, "midiPart.add", {{"track", f.track}, {"position", 4 * g_beatTicks}, {"length", 4 * g_beatTicks}})
+									.at("part")
+									.at("id")
+									.get<ObjectId>();
+		run(f.client, "note.add",
+			{{"part", second},
+				{"notes",
+					Json::array({{{"position", 0}, {"length", 120 * g_tick}, {"pitch", 74}, {"velocity", 100 / 127.0}},
+						{{"position", 120 * g_tick}, {"length", 120 * g_tick}, {"pitch", 76},
+							{"velocity", 100 / 127.0}}})}});
+		const Json result = run(f.client, "midi.applyRules",
+			{{"parts", Json::array({f.part, second})}, {"rules", rules({everyOther}, "delete")}});
+		// The second and the fourth of the first part, and the second of the second part.
+		CHECK(result.at("found") == 3);
+		CHECK(f.notes() == std::vector<std::string>{"60/100@0", "67/100@240"});
+		CHECK(f.notes(second) == std::vector<std::string>{"74/100@0"});
+	}
+}
+
 TEST_CASE("midi.applyRules reads positions by the transport and in other time bases", "[integration]")
 {
 	// 120 BPM at 48 kHz: a quarter note (480 ticks) is half a second.
@@ -1722,6 +1806,10 @@ TEST_CASE("input transformers change what a track's MIDI input plays", "[integra
 							   {"inputTransformer", {{"mode", "track"}, {"modules", Json::array({module(timed)})}}}}),
 				ContainsSubstring("no position or length"));
 		}
+		// Live input is in no run that a last event line could count, so the input transformers have none.
+		const Json counted = rules({filter("lastEvent", "everyOther", "eventCounter", 2)}, "delete");
+		CHECK_THAT(reject(f.client, "midi.setInputTransformer", {{"modules", Json::array({module(counted)})}}),
+			ContainsSubstring("no event counter"));
 	}
 	SECTION("saved with the project")
 	{

@@ -145,7 +145,7 @@ TEST_CASE("Project > Project Rule Editor selects, changes and deletes parts", "[
 	f.click("#rule-editor-insert-filter"); // container type is part
 	f.click("#rule-editor-insert-filter");
 	f.choose("#rule-editor-filter-2-target", 5);    // from container type to property
-	f.choose("#rule-editor-filter-2-condition", 9); // property is set
+	f.choose("#rule-editor-filter-2-condition", 0); // property is set, the property line's first condition
 	f.choose("#rule-editor-filter-2-p1", 1);        // is selected
 	f.click("#rule-editor-insert-action");          // position, add
 	f.write("#rule-editor-action-1-p1", "480");

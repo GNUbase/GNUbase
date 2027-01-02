@@ -3947,12 +3947,14 @@
 	"ruleEditor.eraseEndCharacter": "Erase End Character",
 	"ruleEditor.eraseFrontCharacter": "Erase Front Character",
 	"ruleEditor.event": "Event",
+	"ruleEditor.eventCounter": "Event Counter",
 	"ruleEditor.eventTargetFilters": "Event Target Filters",
 	"ruleEditor.eventTransformActions": "Event Transform Actions",
 	"ruleEditor.eventsFound": {
 		"one": "{count} event found",
 		"other": "{count} events found"
 	},
+	"ruleEditor.everyOther": "Every Other Event",
 	"ruleEditor.exactlyMatchingCycle": "Exactly Matching Cycle",
 	"ruleEditor.extractToLanes": "Extract to Lanes",
 	"ruleEditor.extractToTrack": "Extract to Track",
@@ -3984,6 +3986,7 @@
 	"ruleEditor.isMuted": "Is Muted",
 	"ruleEditor.isQuantized": "Is Quantized",
 	"ruleEditor.isSelected": "Is Selected",
+	"ruleEditor.lastEvent": "Last Event",
 	"ruleEditor.length": "Length",
 	"ruleEditor.less": "Less",
 	"ruleEditor.lessOrEqual": "Less or Equal",

@@ -90,7 +90,8 @@
 			{"channel", gnubase.ui.translate{id="ruleEditor.channel"}},
 			{"type", gnubase.ui.translate{id="ruleEditor.type"}},
 			{"secondaryValue", gnubase.ui.translate{id="ruleEditor.secondaryValue"}},
-			{"property", gnubase.ui.translate{id="ruleEditor.property"}}
+			{"property", gnubase.ui.translate{id="ruleEditor.property"}},
+			{"lastEvent", gnubase.ui.translate{id="ruleEditor.lastEvent"}}
 		}
 		-- The properties of an event that a property line finds (reference manual p. 1411), which the engine sets from
 		-- the part an event is in.
@@ -103,6 +104,14 @@
 		local propertyConditions = {
 			{"propertyIsSet", gnubase.ui.translate{id="ruleEditor.propertyIsSet"}},
 			{"propertyIsNotSet", gnubase.ui.translate{id="ruleEditor.propertyIsNotSet"}}
+		}
+		-- A last event line counts the events the run tests, from 1, and finds every x-th of them (reference manual
+		-- pp. 1411, 1415): the counter it reads and x, its parameter 2.
+		local counters = {
+			{"eventCounter", gnubase.ui.translate{id="ruleEditor.eventCounter"}}
+		}
+		local lastEventConditions = {
+			{"everyOther", gnubase.ui.translate{id="ruleEditor.everyOther"}}
 		}
 		local conditions = {
 			{"equal", gnubase.ui.translate{id="ruleEditor.equal"}},
@@ -224,6 +233,9 @@
 		local function conditionsFor(target)
 			if target == "property" then
 				return propertyConditions
+			end
+			if target == "lastEvent" then
+				return lastEventConditions
 			end
 			if target == "position" then
 				return editor.project and projectPositionConditions or positionConditions
@@ -412,8 +424,8 @@
 				{"select", gnubase.ui.translate{id="ruleEditor.select"}}}
 		end
 
-		-- Live events have no position or length and no property, so the input transformer leaves them out, unless a
-		-- preset's line has them: then the engine says why it refuses the rules.
+		-- Live events have no position or length and no property, and an input transformer counts no events, so it
+		-- leaves those targets out, unless a preset's line has them: then the engine says why it refuses the rules.
 		local function targetsFor(current)
 			if editor.project then
 				return projectTargets
@@ -421,23 +433,25 @@
 			if not editor.input then
 				return targets
 			end
+			local live = {position = true, length = true, lastEvent = true}
 			local list = {}
 			for _, target in ipairs(targets) do
-				if (target[1] ~= "position" and target[1] ~= "length") or target[1] == current then
+				if not live[target[1]] or target[1] == current then
 					list[#list + 1] = target
 				end
 			end
 			return list
 		end
 
-		-- The targets an action line has: a property is for filters only, and live events have no position or length.
+		-- The targets an action line has: a property and a last event are for filters only, and live events have no
+		-- position or length.
 		local function actionTargetsFor(current)
 			if editor.project then
 				return actionTargets
 			end
 			local list = {}
 			for _, target in ipairs(targetsFor(current)) do
-				if target[1] ~= "property" then
+				if target[1] ~= "property" and target[1] ~= "lastEvent" then
 					list[#list + 1] = target
 				end
 			end
@@ -454,10 +468,14 @@
 		end
 
 		-- The choices a filter line's parameter 1 has, or nil for a text or number field: the project rule editor's
-		-- media and container types and its properties, and the MIDI rule editor's event properties.
+		-- media and container types and its properties, and the MIDI rule editor's event properties and the counter
+		-- of a last event line.
 		local function filterChoices(target)
 			if editor.project then
 				return ({mediaType = mediaTypes, containerType = containerTypes, property = properties})[target]
+			end
+			if target == "lastEvent" then
+				return counters
 			end
 			return target == "property" and eventProperties or nil
 		end
@@ -513,6 +531,10 @@
 					fields = projectFilterValues(prefix, line)
 				elseif line.target == "type" then
 					fields = dropDown(prefix .. "p1", types, line.parameter1) .. text(prefix .. "p2", 0)
+				elseif line.target == "lastEvent" then
+					-- The counter, and how many events: every x-th of them.
+					fields = dropDown(prefix .. "p1", counters, line.parameter1) ..
+						text(prefix .. "p2", line.parameter2)
 				elseif choices then
 					fields = dropDown(prefix .. "p1", choices, line.parameter1)
 				else
@@ -702,6 +724,9 @@
 				if hasParameters(line.target, line.condition) and choices ~= nil then
 					local value = valueOf(document, prefix .. "p1")
 					line.parameter1 = isOneOf(value, choices) and value or choices[1][1]
+					if line.target == "lastEvent" then
+						line.parameter2 = number(document, prefix .. "p2", parameter2, strict)
+					end
 				elseif hasParameters(line.target, line.condition) then
 					local isType = line.target == "type"
 					line.parameter1 = parameter(document, prefix .. "p1", parameter1, isType and types or nil,

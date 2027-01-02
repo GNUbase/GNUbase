@@ -22,16 +22,20 @@ input plays (the input transformers). A preset library holds named rules for bot
     class in any octave); the type is equal or unequal to a type; and the property is set or not set, which tests one of
     the event's flags by name (reference manual pp. 1411, 1415): `isMuted`, which a note's own Mute or a muted part
     makes, `isQuantized`, and for notes `hasArticulation` and `hasExpression`. The rule editor reads them out of the
-    part its events are in, so a property line is the rule editor's; live input has none. Positions also test where the
-    event lies in the project (#3375, reference manual pp. 1414-1415): inside or outside a bar range (parameters 1 and 2
-    as offsets into the event's own bar), before or beyond the cursor, inside or outside the locators, inside the track
-    loop of the part's track, exactly where the cycle starts and ends, and inside the cycle marker the command names
-    (`marker`, a cycle marker; the project window's selected one, or none, which finds nothing). Time bases other than
-    ticks convert a position or a length into seconds, samples or frames with the project's tempo, sample rate and frame
-    rate, so a line's parameters are in the base it names (`timeBase`, `ticks` unless a line says otherwise); lengths
-    read them the same way. The position conditions that need the transport are the project rules' too, read by the
-    same `midi::matchesTime`, and a context without the project's maps reads every base in ticks. Lines join with and or
-    or, and binding more tightly than or, and up to three brackets open before and close after each line; brackets must
+    part its events are in, so a property line is the rule editor's; live input has none. A last event line reads the
+    place of an event in the run, not a value of it (pp. 1411, 1415): its condition, every other event, finds every x-th
+    of the events the run tests, x its parameter 2, counted from 1 in the order the run finds them, part by part and, in
+    a part, its notes and then its controllers; its parameter 1 names the counter it reads (`eventCounter`). Live input
+    is in no such run, so the input transformers refuse the target. Positions also test where the event lies in the
+    project (#3375, reference manual pp. 1414-1415): inside or outside a bar range (parameters 1 and 2 as offsets into
+    the event's own bar), before or beyond the cursor, inside or outside the locators, inside the track loop of the
+    part's track, exactly where the cycle starts and ends, and inside the cycle marker the command names (`marker`, a
+    cycle marker; the project window's selected one, or none, which finds nothing). Time bases other than ticks convert
+    a position or a length into seconds, samples or frames with the project's tempo, sample rate and frame rate, so a
+    line's parameters are in the base it names (`timeBase`, `ticks` unless a line says otherwise); lengths read them the
+    same way. The position conditions that need the transport are the project rules' too, read by the same
+    `midi::matchesTime`, and a context without the project's maps reads every base in ticks. Lines join with and or or,
+    and binding more tightly than or, and up to three brackets open before and close after each line; brackets must
     match and nest at most three deep. No lines find every event.
   - **Functions:** delete (the input transformer's Filter), transform (found events change by the actions), insert
     (changed copies are added beside the events found), insert exclusive (found events change, the others go) and, in
@@ -123,13 +127,14 @@ select, copy or extract, or have position or length in a line (#969). The docume
 (brackets, target, condition, parameters, base, and/or), the function (Filter instead of Delete for the input
 transformer, which has neither Select nor the functions that make parts) and the action lines. A position's condition
 list also offers the conditions that need the transport, and a position or a length line has a base (`ticks`, `seconds`,
-`samples` or `frames`); the conditions that test a zone or the transport show no parameters but a bar range's two.
-Insert adds a line, Remove removes the lines whose check box is on, or the last one; a type or scale parameter is a
-drop-down list. Save Preset saves what it shows under the name in the name field. Apply runs `midi.applyRules`, or for
-select shows how many events `midi.findByRules` found; the input transformer's OK sets its modules. A value that isn't a
-number, or rules the engine refuses, keep the dialog open with the message; for a value that isn't a number the module
-shown stays too, and for rules the engine refuses the module it names shows (its messages say `modules[i]`, from 0).
-Choosing another module puts that module's preset into its field (#1143).
+`samples` or `frames`); the conditions that test a zone or the transport show no parameters but a bar range's two. A
+last event line has its one condition and its counter, and the number of events as its parameter 2. Insert adds a line,
+Remove removes the lines whose check box is on, or the last one; a type or scale parameter is a drop-down list. Save
+Preset saves what it shows under the name in the name field. Apply runs `midi.applyRules`, or for select shows how many
+events `midi.findByRules` found; the input transformer's OK sets its modules. A value that isn't a number, or rules the
+engine refuses, keep the dialog open with the message; for a value that isn't a number the module shown stays too, and
+for rules the engine refuses the module it names shows (its messages say `modules[i]`, from 0). Choosing another module
+puts that module's preset into its field (#1143).
 
 MIDI > Apply Rule Preset... (`midi.applyRulePreset`) opens the same browser without the rule editor and runs
 the preset chosen on what the MIDI functions work on, in one undo step (p. 1408); a preset whose function is select
@@ -138,19 +143,21 @@ through `resources/ui/rule-apply.lua`, so the two cannot drift apart.
 
 ## Not yet
 
-Filter targets beyond the event's values (Last Event, pp. 1411, 1415, Context Variable, the score editor's voices and
-staves); the operations for note expression, VST 3 values, the score editor and loop range ramps; the function Deselect,
-and select changing an editor's selection; type changes between notes and other events in parts; dragging events into
-the filter list; Save Changes as Preset in the presets browser, which the rule editor's Save Preset does instead;
-renaming, deleting and moving user presets, which the manual leaves to the folder the browser opens (pp. 1395, 1408),
-while ours are all in one file, so the folder doesn't help; the input transformer's resizable sections.
+Filter targets beyond the event's values (Context Variable, the score editor's voices and staves); the operations for
+note expression, VST 3 values, the score editor and loop range ramps; the function Deselect, and select changing an
+editor's selection; type changes between notes and other events in parts; dragging events into the filter list; Save
+Changes as Preset in the presets browser, which the rule editor's Save Preset does instead; renaming, deleting and
+moving user presets, which the manual leaves to the folder the browser opens (pp. 1395, 1408), while ours are all in one
+file, so the folder doesn't help; the input transformer's resizable sections.
 
 ## Checks
 
 `tests/logical_tests.cpp`: filter conditions, and before or, nested brackets; the property target with every property of
 an event set and not set, the rules JSON that refuses a property line's other conditions, an unknown property and the
-property in an action, and `midi.applyRules` finding a muted part's events, a note's own Mute and the others, the
-positions and lengths in every time base, the bar ranges on a 4/4 and a 5/4 bar, the cursor, the locators, the track
+property in an action, and `midi.applyRules` finding a muted part's events, a note's own Mute and the others; the last
+event target with every other event, its counter over the parts a call goes through and the lines the rules JSON refuses
+(a condition, an unknown counter, a number below 1, the target in an action), and the input transformers that refuse it;
+the positions and lengths in every time base, the bar ranges on a 4/4 and a 5/4 bar, the cursor, the locators, the track
 loop and the selected marker, and the rules JSON that refuses a condition on the wrong target or a base on another
 target; every operation, Move to Cursor among them, the value ranges and repeatable random values; every factory preset
 round-tripping through JSON and the rules JSON refuses; `midi.applyRules` with presets and rules (delete, transform,
@@ -180,3 +187,6 @@ button showing and hiding the filters and actions.
 Collapse All, the search by name and by category, the preset chosen coming into the rule editor with its rules, a user
 preset in the folder its name makes, Show User Presets Location, MIDI > Apply Rule Preset running a preset,
 the input transformer's browser leaving out what it can't apply, and no untranslated text in pseudo mode.
+`tests/ruleeditor_ui_tests.cpp` has the rule editor's last event line with its one condition and its event counter,
+which deletes every other note of a part, and Move to Cursor, whose action line has no parameters of its own and moves
+the part's notes to the transport's cursor.

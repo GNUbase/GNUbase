@@ -107,6 +107,54 @@ namespace
 			click(select);
 		}
 
+		// Chooses a drop-down list's option by the value the engine knows it by.
+		void choose(const std::string& select, const std::string& value)
+		{
+			int from = 0;
+			int to = -1;
+			const Json list = test::selectOptions(app, select);
+			for (size_t i = 0; i < list.size(); ++i)
+			{
+				if (list[i].at("selected").get<bool>())
+					from = static_cast<int>(i);
+				if (list[i].at("value") == value)
+					to = static_cast<int>(i);
+			}
+			REQUIRE(to >= 0);
+			choose(select, to - from);
+		}
+
+		// The fixture's part, as project.get has it.
+		Json partJson()
+		{
+			const Json project = app.call("project.get");
+			for (const Json& each : project.at("midiParts"))
+				if (each.at("id") == part)
+					return each;
+			return {};
+		}
+
+		// The pitches of its notes, and their positions in project ticks, in the order the part has them.
+		std::vector<int> pitches()
+		{
+			std::vector<int> found;
+			const Json part = partJson();
+			for (const Json& note : part.at("notes"))
+				found.push_back(note.at("pitch").get<int>());
+			std::sort(found.begin(), found.end());
+			return found;
+		}
+
+		std::vector<int64_t> positions()
+		{
+			std::vector<int64_t> found;
+			const Json part = partJson();
+			for (const Json& note : part.at("notes"))
+				found.push_back(note.at("position").get<int64_t>());
+			std::sort(found.begin(), found.end());
+			return found;
+		}
+
 		void open(const std::string& menu, const std::string& command)
 		{
 			click("#menu-bar button[menu=" + menu + "]");
@@ -482,4 +530,49 @@ TEST_CASE("the rule editor's longest line fits its dialog", "[ui]")
 	REQUIRE(!f.elements(line + "timeBase").empty());
 	fits(line + "join");
 	f.cancel();
+}
+
+TEST_CASE("the rule editor's last event line finds every other event of the part it runs on", "[ui]")
+{
+	// The target counts the events the run tests, from 1, and finds every x-th of them (reference manual pp. 1411,
+	// 1415): it has the one condition and the event counter, and x in its parameter 2.
+	Fixture f;
+	const std::string line = "#rule-editor-filter-1-";
+	f.display.select({f.part});
+	f.open("midi-menu", "midi.ruleEditor");
+	f.click("#rule-editor-insert-filter");
+	f.choose(line + "target", "lastEvent");
+	const Json conditions = test::selectOptions(f.app, line + "condition");
+	CHECK(conditions.size() == 1);
+	CHECK(chosen(conditions) == "everyOther");
+	const Json counters = test::selectOptions(f.app, line + "p1");
+	CHECK(counters.size() == 1);
+	CHECK(chosen(counters) == "eventCounter");
+	f.write(line + "p2", "2");
+	f.audit("#rule-editor");
+
+	// Delete takes the second of the part's notes, E3, and the fourth, which it has none of: C3 and G3 stay.
+	f.choose("#rule-editor-function", "delete");
+	f.click("#rule-editor-apply");
+	CHECK(f.app.waitUntil([&] { return f.elements("#rule-editor").empty(); }));
+	CHECK(f.app.waitUntil([&] { return f.pitches() == std::vector<int>{60, 67}; }));
+}
+
+TEST_CASE("the rule editor's Move to Cursor moves the notes to the transport's cursor", "[ui]")
+{
+	// Move to Cursor sets the position to the cursor (reference manual p. 1422), so its action line has no
+	// parameters of its own. A quarter note is 24000 samples here, so the cursor is two beats in.
+	Fixture f;
+	const int64_t cursor = 2 * g_quarter;
+	f.app.call("transport.locate", {{"position", 48000}});
+	f.display.select({f.part});
+	f.open("midi-menu", "midi.ruleEditor");
+	f.click("#rule-editor-insert-action");
+	f.choose("#rule-editor-action-1-target", "position");
+	f.choose("#rule-editor-action-1-operation", "moveToCursor");
+	f.audit("#rule-editor");
+	CHECK(f.elements("#rule-editor-action-1-p1").empty());
+	f.click("#rule-editor-apply");
+	CHECK(f.app.waitUntil([&] { return f.elements("#rule-editor").empty(); }));
+	CHECK(f.app.waitUntil([&] { return f.positions() == std::vector<int64_t>{cursor, cursor, cursor}; }));
 }

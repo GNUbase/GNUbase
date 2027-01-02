@@ -22,13 +22,15 @@ namespace gnubase::engine::midi
 		constexpr const char* g_types[] = {
 			"note", "polyPressure", "controller", "program", "aftertouch", "pitchBend", "registered", "assignable"};
 		constexpr const char* g_targets[] = {
-			"position", "length", "subtype", "mainValue", "channel", "type", "secondaryValue", "property"};
+			"position", "length", "subtype", "mainValue", "channel", "type", "secondaryValue", "property", "lastEvent"};
 		constexpr const char* g_conditions[] = {"equal", "unequal", "bigger", "biggerOrEqual", "less", "lessOrEqual",
 			"insideRange", "outsideRange", "insideBarRange", "outsideBarRange", "beforeCursor", "beyondCursor",
 			"insideCycle", "outsideCycle", "insideTrackLoop", "exactlyMatchingCycle", "insideSelectedMarker",
-			"noteIsEqualTo", "propertyIsSet", "propertyIsNotSet"};
+			"noteIsEqualTo", "propertyIsSet", "propertyIsNotSet", "everyOther"};
 		// The properties a property line tests (LogicalProperty).
 		constexpr const char* g_properties[] = {"isMuted", "isQuantized", "hasArticulation", "hasExpression"};
+		// The counters a last event line reads (LogicalCounter).
+		constexpr const char* g_counters[] = {"eventCounter"};
 		constexpr const char* g_timeBases[] = {"ticks", "seconds", "samples", "frames"};
 		constexpr const char* g_joins[] = {"and", "or"};
 		constexpr const char* g_functions[] = {
@@ -101,6 +103,15 @@ namespace gnubase::engine::midi
 			return (event.properties & propertyBit(static_cast<LogicalProperty>(property))) != 0;
 		}
 
+		// Whether a last event line finds the event (reference manual pp. 1411, 1415): every x-th of the events the
+		// rules have tested in this run. Live input is in no run, so no line finds it.
+		bool everyOther(const LogicalEvent& event, double every) noexcept
+		{
+			if (event.counter == 0 || every < 1.0 || every != std::floor(every) || every > 1e15)
+				return false;
+			return event.counter % static_cast<uint64_t>(every) == 0;
+		}
+
 		bool test(const FilterLine& line, const LogicalEvent& event, const LogicalPositionContext& context) noexcept
 		{
 			const LogicalSpan span{event.position, event.length};
@@ -110,6 +121,8 @@ namespace gnubase::engine::midi
 				return matchesLength(line.condition, span, line.parameter1, line.parameter2, line.timeBase, context);
 			if (line.target == LogicalTarget::Property)
 				return hasProperty(event, line.parameter1) == (line.condition == LogicalCondition::PropertyIsSet);
+			if (line.target == LogicalTarget::LastEvent)
+				return line.condition == LogicalCondition::EveryOther && everyOther(event, line.parameter2);
 			const double value = valueOf(event, line.target);
 			const double p1 = line.parameter1;
 			switch (line.condition)
@@ -208,7 +221,8 @@ namespace gnubase::engine::midi
 			case LogicalTarget::SecondaryValue:
 				event.secondaryValue = whole;
 				break;
-			case LogicalTarget::Property: // not reached: actions refuse it
+			case LogicalTarget::Property:  // not reached: actions refuse it
+			case LogicalTarget::LastEvent: // neither: a last event line is a filter's
 				break;
 			}
 		}
@@ -264,7 +278,20 @@ namespace gnubase::engine::midi
 			const auto found = item.find(key);
 			if (found == item.end() || !found->is_string())
 				throw std::invalid_argument(name + "." + key + " must be a property");
-			return indexOf(g_properties, found->get<std::string>(), "property");
+			const std::string& property = found->get<std::string>();
+			for (size_t i = 0; i < g_logicalProperties; ++i)
+				if (property == g_properties[i])
+					return static_cast<double>(i);
+			throw std::invalid_argument(property + " must be a property");
+		}
+
+		// A counter, as its name.
+		double counterValue(const Json& item, const char* key, const std::string& name)
+		{
+			const auto found = item.find(key);
+			if (found == item.end() || !found->is_string())
+				throw std::invalid_argument(name + "." + key + " must be an event counter");
+			return indexOf(g_counters, found->get<std::string>(), "event counter");
 		}
 
 		void requireObject(const Json& item, const std::string& name)
@@ -296,6 +323,15 @@ namespace gnubase::engine::midi
 					throw std::invalid_argument(name + ": a property is either set or not set");
 				line.parameter1 = propertyValue(item, "parameter1", name);
 			}
+			else if (line.target == LogicalTarget::LastEvent)
+			{
+				if (line.condition != LogicalCondition::EveryOther)
+					throw std::invalid_argument(name + ": a last event is found by everyOther only");
+				line.parameter1 = counterValue(item, "parameter1", name);
+				line.parameter2 = number(item, "parameter2", name);
+				if (line.parameter2 < 1.0 || line.parameter2 != std::floor(line.parameter2))
+					throw std::invalid_argument(name + ".parameter2 must be a whole number of at least 1");
+			}
 			else
 			{
 				line.parameter1 = number(item, "parameter1", name);
@@ -308,6 +344,9 @@ namespace gnubase::engine::midi
 				line.target != LogicalTarget::Property)
 				throw std::invalid_argument(
 					name + ": " + g_conditions[static_cast<size_t>(line.condition)] + " is for the property only");
+			if (line.condition == LogicalCondition::EveryOther && line.target != LogicalTarget::LastEvent)
+				throw std::invalid_argument(
+					name + ": " + g_conditions[static_cast<size_t>(line.condition)] + " is for the last event only");
 			if (needsTransport(line.condition) && line.target != LogicalTarget::Position)
 				throw std::invalid_argument(
 					name + ": " + g_conditions[static_cast<size_t>(line.condition)] + " is for the position only");
@@ -326,6 +365,8 @@ namespace gnubase::engine::midi
 			action.target = static_cast<LogicalTarget>(indexOf(g_targets, text(item, "target", name, ""), "target"));
 			if (action.target == LogicalTarget::Property)
 				throw std::invalid_argument(name + ": the property is for a filter only");
+			if (action.target == LogicalTarget::LastEvent)
+				throw std::invalid_argument(name + ": the last event is for a filter only");
 			action.operation =
 				static_cast<LogicalOperation>(indexOf(g_operations, text(item, "operation", name, ""), "operation"));
 			const auto only =
@@ -375,6 +416,8 @@ namespace gnubase::engine::midi
 				p1 = g_types[static_cast<size_t>(line.parameter1)];
 			if (line.target == LogicalTarget::Property)
 				p1 = g_properties[static_cast<size_t>(line.parameter1)];
+			if (line.target == LogicalTarget::LastEvent)
+				p1 = g_counters[static_cast<size_t>(line.parameter1)];
 			return {{"open", line.open}, {"target", g_targets[target]},
 				{"condition", g_conditions[static_cast<size_t>(line.condition)]}, {"parameter1", std::move(p1)},
 				{"parameter2", line.parameter2}, {"close", line.close},
@@ -902,6 +945,11 @@ namespace gnubase::engine::midi
 				if (std::any_of(rules.filters.begin(), rules.filters.end(),
 						[&property](const FilterLine& line) { return property(line.target); }))
 					throw std::invalid_argument(name + ": input transformers have no properties");
+				// Live input is in no run that a last event line could count.
+				const auto counted = [](LogicalTarget target) { return target == LogicalTarget::LastEvent; };
+				if (std::any_of(rules.filters.begin(), rules.filters.end(),
+						[&counted](const FilterLine& line) { return counted(line.target); }))
+					throw std::invalid_argument(name + ": input transformers have no event counter");
 				module.rules = std::move(rules);
 			}
 		}
