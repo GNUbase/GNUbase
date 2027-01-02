@@ -245,7 +245,8 @@ namespace gnubase::engine
 				{
 					Json& schema = strip[field.module][field.key];
 					if (field.choices.front() != nullptr)
-						schema = enumSchema({field.choices.begin(), field.choices.end()});
+						schema = enumSchema({field.choices.begin(),
+							field.choices.begin() + static_cast<std::ptrdiff_t>(choiceCount(field))});
 					else
 						schema = info->stepped ? on : range(info->minimum, info->maximum);
 				}
@@ -2097,6 +2098,9 @@ namespace gnubase::engine
 				{
 					if (!changed.instrument.empty())
 						changed.instrumentActive = true;
+					changed.instrumentBypass = false;
+					changed.program.reset(); // a patch of the external instrument it replaces
+					changed.bank.reset();
 					changed.instrumentParameters.clear();
 					changed.clearInstrumentSideChain();
 					changed.instrumentState.reset();
@@ -2480,12 +2484,14 @@ namespace gnubase::engine
 						slot.output = 0;
 						send = true;
 					}
-				const size_t sideChains = channel.instrumentSideChain.size();
-				channel.instrumentSideChain.erase(
-					std::remove_if(channel.instrumentSideChain.begin(), channel.instrumentSideChain.end(),
-						[&isGone](const SideChainSource& source) { return isGone(source.channel); }),
-					channel.instrumentSideChain.end());
-				const bool sideChain = channel.instrumentSideChain.size() != sideChains;
+				bool sideChain = false;
+				for (auto* sources : {&channel.instrumentSideChain, &channel.stripSideChain})
+				{
+					const auto end = std::remove_if(sources->begin(), sources->end(),
+						[&isGone](const SideChainSource& source) { return isGone(source.channel); });
+					sideChain = sideChain || end != sources->end();
+					sources->erase(end, sources->end());
+				}
 				if (input)
 				{
 					channel.input = 0;
@@ -2769,6 +2775,11 @@ namespace gnubase::engine
 				require(track.channel != 0, "only tracks with a channel trim automation");
 				track.trimAutomation = parameters.at("trimAutomation").get<bool>();
 			}
+			if (parameters.contains("soloLanes"))
+			{
+				require(hasLanes(track.type), "only audio, instrument and MIDI tracks have lanes");
+				track.soloLanes = soloLanesFromJson(parameters.at("soloLanes"));
+			}
 			setEventType(track, parameters);
 			Json result = {{"track", toJson(track)}};
 			context.emit("track.changed", result);
@@ -2833,8 +2844,9 @@ namespace gnubase::engine
 					live->second.store(channel.instrument, channel.instrumentState, channel.instrumentParameters);
 				channel.id = project.newId();
 				channel.track = copy.id;
-				// The copy's instrument side-chain connections stay with the source channel (#74).
+				// The copy's side-chain connections stay with the source channel (#74).
 				channel.clearInstrumentSideChain();
+				channel.stripSideChain.clear();
 				channel.instrumentOutput = {}; // duplicateTrack connects it to a copied instrument (#73)
 				for (ObjectId& slotId : channel.slots)
 				{
@@ -3899,7 +3911,11 @@ namespace gnubase::engine
 			{
 				if (!parameters.contains(key))
 					continue;
-				require(type == TrackType::Midi, std::string("only MIDI channels have ") + key);
+				if (std::string_view(key) == "midiChannel")
+					require(type == TrackType::Midi, "only MIDI channels have midiChannel");
+				else
+					require(type == TrackType::Midi || externalInstrumentName(changed.instrument).has_value(),
+						std::string("only MIDI channels and those that play an external instrument have ") + key);
 				const Json& given = parameters.at(key);
 				if (given.is_null())
 				{
@@ -5821,6 +5837,7 @@ namespace gnubase::engine
 			{
 				const Channel before = channel;
 				lower(channel.instrumentSideChain);
+				lower(channel.stripSideChain);
 				channel.volume = std::min(channel.volume, maxVolume);
 				for (Send& send : channel.sends)
 					send.level = std::min(send.level, maxVolume);
@@ -5924,6 +5941,7 @@ namespace gnubase::engine
 			{"instrument.loadProgram", "Load program"},
 			{"instrument.setOutputActive", "Activate instrument output"},
 			{"instrument.setSideChain", "Change instrument side-chain"},
+			{"channel.setSideChain", "Change channel strip side-chain"},
 			{"plugin.insert", "Insert plugin"},
 			{"plugin.remove", "Remove plugin"},
 			{"plugin.move", "Move plugin"},
@@ -9730,7 +9748,11 @@ namespace gnubase::engine
 				"nested folders included, is silent as if its own mute button were on, and while solo is on, they "
 				"are heard as if each were soloed, with the other soloed channels (channel.set); the tracks' own "
 				"buttons don't change. A folder that gets a group channel gives them to the channel, and takes "
-				"them back from it.",
+				"them back from it. soloLanes, for an audio, instrument or MIDI track, are the lanes (from 0, "
+				"event.set lane) whose Solo is on (reference manual p. 227), saved with the project: while there are "
+				"any, only the events and parts on them play, takes behind others too, and the MIDI parts on them "
+				"that are muted because an unmuted one on another lane plays there. Lanes past the track's last one "
+				"with something on it don't count, and a frozen track plays its freeze file.",
 				objectSchema(
 					{{"track", idSchema}, {"name", stringSchema}, {"mute", booleanSchema}, {"solo", booleanSchema},
 						{"color", color}, {"timeBase", timeBases}, {"timeFormat", timeFormats},
@@ -9755,7 +9777,9 @@ namespace gnubase::engine
 						{"lock", booleanSchema}, {"showClickPatterns", booleanSchema},
 						{"showThumbnails", booleanSchema}, {"showFrameNumbers", booleanSchema},
 						{"writeAutomation", booleanSchema}, {"trimAutomation", booleanSchema},
-						{"eventType", eventTypes}},
+						{"eventType", eventTypes},
+						{"soloLanes",
+							{{"type", "array"}, {"items", {{"type", "integer"}, {"minimum", 0}, {"maximum", 1000}}}}}},
 					{"track"}),
 				resultSchema({"track"}), false},
 			[this](Project& project, CommandContext& context)
@@ -9904,7 +9928,9 @@ namespace gnubase::engine
 				"to 127) and bank (0 to 16383, null for none, the default) are a MIDI channel's patch: the program "
 				"change, after bank select MSB (CC 0) and LSB (CC 32) if bank is set, goes to the instrument on its "
 				"midiChannel whenever they change and when playback starts or jumps; without a program nothing is "
-				"sent. midiChannel is the MIDI channel they go out on, 0 to 15, or null (Any, the default) for MIDI "
+				"sent. A channel that plays an external instrument (externalInstrument.add) has them too: they go to "
+				"its MIDI device on MIDI channel 1, and another instrument clears them. midiChannel is the MIDI "
+				"channel they go out on, 0 to 15, or null (Any, the default) for MIDI "
 				"channel 1. A MIDI track set to a channel also plays its parts' notes and controller events, what its "
 				"input plays and its MIDI automation on it; Any keeps their own channels. device names the "
 				"installed MIDI device (midiDevice.install) whose patches choose them, or is empty. midiPort is the "
@@ -9984,9 +10010,23 @@ namespace gnubase::engine
 				"{gain (dB, -24 to 24), phase (inverts the polarity), lowCut and highCut {on, frequency (Hz, 20 or "
 				"for the high cut 50 to 20000), slope (6, 12, 24, 36 or 48 dB per octave)}} before the pre-fader "
 				"plugin slots; after them strip {gate {on, threshold (dB, -80 to 0), range (dB, -80 to 0), attack (ms, "
-				"0.01 to "
-				"100), release (ms, 1 to 4000)}, compressor {on, threshold (dB, -60 to 0), ratio (1 to 20), attack "
-				"(ms, 0.1 to 100), release (ms, 10 to 2000), makeup (dB, 0 to 24)}}, then eq {bypass, bands: "
+				"0.01 to 100), release (ms, 1 to 4000), filter, filterFrequency (Hz, 25 to 20000) and filterQ (0.1 to "
+				"12) "
+				"(it detects a band of its input only), listen (plays that band)}, compressor {on, type (standard, "
+				"tube "
+				"or vintage, the one that plays), threshold (dB, -60 to 0), ratio (1 to 20), attack (ms, 0.1 to 100), "
+				"release (ms, 10 to 2000), makeup (dB, 0 to 24), autoMakeup (half of what a signal at 0 dB loses "
+				"instead)}, whose first five settings and makeup are the standard type's; the others have a fixed "
+				"threshold of -20 dB and settings of their own, tubeCompressor and vintageCompressor {input (dB, -24 "
+				"to "
+				"48: pushes the signal over the threshold), output (dB, from -24 or -48 to 24), attack (ms, 0.1 to "
+				"100), "
+				"release (ms, 10 to 1000), mix (%, the compressed signal's share), ratio (low or high; 2:1, 4:1, 8:1 "
+				"or "
+				"20:1)}, the tube one also drive (dB, 0 to 24, of the tube's curve), character (%, lets the lows pass "
+				"it "
+				"and gives the highs overtones) and the gate's filter with filterType (lowPass, bandPass or highPass), "
+				"the vintage one punch (lets the start of sounds pass)}, then eq {bypass, bands: "
 				"[{band (1 to 4), on, type (bell; band 1 also lowShelf or lowCut, band 4 highShelf or highCut, cuts "
 				"at 12 dB per octave), frequency (Hz, 20 to 20000), gain (dB, -24 to 24), q (0.1 to 12)}]}, then "
 				"the strip's tools {on, type (deEsser or envelopeShaper, the one that plays)} with the settings "
@@ -9997,11 +10037,21 @@ namespace gnubase::engine
 				"attackLength (ms, 5 to 200), output (dB, -24 to 24)}, saturation {on, type (tape or tube), drive (dB, "
 				"0 to 24), lowFilter (dB, -12 to 12, a shelf at 100 Hz), highFilter (Hz, 1000 to 20000, a cut that is "
 				"off at 20000), dual (two tape machines) and autoGain (takes half of the drive back), both for tape "
-				"only, output (dB, -24 to 24)} and limiter {on, type (brickwall or maximizer), threshold (dB, -30 to "
-				"0: no sample leaves above it), release (ms, 1 to 1000)}, whose maximizer has settings of its own, "
-				"maximizer {optimize (dB, 0 to 24: the gain into the limiting), mix (%, the limited signal's share; "
-				"the rest is the input, unlimited), output (dB, -30 to 0: the highest level), softClip}; both types "
-				"have 1 ms of latency. Everything starts off; changes glide, the modules but the limiter "
+				"only, output (dB, -24 to 24)} and limiter {on, type (brickwall, standard or maximizer), threshold "
+				"(dB, "
+				"-30 to 0: no sample leaves above it), release (ms, 1 to 1000)}, whose other types have settings of "
+				"their "
+				"own, standardLimiter {input (dB, -24 to 24), output (dB, -30 to 0: the highest level), release (ms, "
+				"0.1 "
+				"to 1000)} and maximizer {optimize (dB, 0 to 24: the gain into the limiting), mix (%, the limited "
+				"signal's share; the rest is the input, unlimited), output (as the standard limiter's), softClip, mode "
+				"(classic or modern), and for modern release (ms, 1 to 1000) and recover (%, the share of the "
+				"reduction "
+				"that goes at once)}; all types have 1 ms of latency. autoRelease, which the gate, the compressors and "
+				"the two limiters have, finds the release from the sound. sideChain of the gate, the compressor and "
+				"the "
+				"tools makes them go by their side-chain sources (channel.setSideChain). Everything starts off; "
+				"changes glide, the modules but the limiter "
 				"crossfade with their input over 5 ms when they switch on or off, and turning the limiter on "
 				"changes the channel's latency and starts it with 1 ms of silence. preFaderSlots (audio channels "
 				"only, 0 to 16, 16 by default) is how many of the channel's plugin slots, from the top, are before "

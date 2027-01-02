@@ -80,6 +80,7 @@ namespace gnubase::ui
 	Shell::~Shell()
 	{
 		m_windows.onWaiting({});
+		m_displayLost = false; // no window outlives the shell
 		quit();
 	}
 
@@ -307,6 +308,19 @@ namespace gnubase::ui
 			m_uiScaleChanged(before, scale);
 	}
 
+	void Shell::setContentScale(WindowId id, float scale)
+	{
+		const auto found = m_open.find(id);
+		if (found == m_open.end() || !(scale > 0.0F) || scale == found->second->m_contentScale)
+			return;
+		const float factor = scale / std::exchange(found->second->m_contentScale, scale);
+		Rect bounds = m_windows.bounds(id);
+		bounds.width = static_cast<int>(std::lround(static_cast<float>(bounds.width) * factor));
+		bounds.height = static_cast<int>(std::lround(static_cast<float>(bounds.height) * factor));
+		setBounds(id, bounds, true);
+		refresh(*found->second);
+	}
+
 	void Shell::setTheme(const std::string& name)
 	{
 		if (name == m_theme)
@@ -343,8 +357,9 @@ namespace gnubase::ui
 
 	void Shell::quit()
 	{
-		// The main window last, since it was opened first.
-		while (!m_open.empty())
+		// The main window last, since it was opened first. Without the display server they are gone already, and what
+		// is left of them may not survive being closed.
+		while (!m_displayLost && !m_open.empty())
 			close(std::prev(m_open.end())->first);
 		m_running = false;
 		// Nothing runs posted work any more: drop it, so that threads waiting for it learn so at once.
@@ -382,7 +397,7 @@ namespace gnubase::ui
 
 	void Shell::refresh(Window& window)
 	{
-		const float ratio = m_windows.scale(window.m_id) * m_uiScale;
+		const float ratio = m_windows.scale(window.m_id) * m_uiScale * window.m_contentScale;
 		const Size pixels = m_windows.pixelSize(window.m_id);
 		const bool ratioChanged = ratio != window.m_dpRatio;
 		if (ratioChanged)
@@ -415,6 +430,9 @@ namespace gnubase::ui
 		case WindowEventKind::Quit:
 			requestQuit();
 			return;
+		case WindowEventKind::DisplayLost:
+			m_displayLost = true;
+			[[fallthrough]];
 		case WindowEventKind::SignalQuit:
 			if (m_signalQuit)
 			{
@@ -594,7 +612,7 @@ namespace gnubase::ui
 	void Shell::draw(Window& window)
 	{
 		update(window);
-		if (!m_renderer.present(window.m_id, *window.m_context))
+		if (!m_displayLost && !m_renderer.present(window.m_id, *window.m_context))
 			logging::warning("Window {} couldn't be drawn", window.m_id);
 		++window.m_frames;
 		window.m_renderRequested = false;

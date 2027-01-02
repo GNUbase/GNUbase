@@ -30,7 +30,16 @@
 		#offline-audio
 		{
 			flex: 1;
+			min-width: 0;
 			margin-left: 8dp;
+		}
+
+		#offline-audio, #offline-audio span
+		{
+			display: block;
+			overflow: hidden;
+			white-space: nowrap;
+			text-overflow: ellipsis;
 		}
 
 		#offline-zones

@@ -923,7 +923,8 @@ namespace gnubase::engine::settings
 				{"audio.externalInstruments",
 					"The external instruments (reference manual pp. 48-50, docs/features/external-hardware.md), "
 					"hardware instruments that instrument tracks play, by name: each has returnPorts, one device input "
-					"port name per return channel or empty for none, its delay in milliseconds on top of the device's "
+					"port name per return channel or empty for none, furtherReturns, the ports of each of its other "
+					"returns, its delay in milliseconds on top of the device's "
 					"latency, its returnGain in dB, and midiDevice, the installed MIDI device whose output port plays "
 					"the track's MIDI (empty for none). externalInstrument.add, externalInstrument.set and "
 					"externalInstrument.remove change them.",
@@ -1531,6 +1532,31 @@ namespace gnubase::engine::settings
 					"tracks play what comes from their MIDI input. Off, they only record it, and play it while they "
 					"monitor.",
 					Json{{"type", "boolean"}}, true, true},
+				{"midi.scales",
+					"The musical scales (Musical Scale Setup, reference manual p. 1332), which midi.scales lists: "
+					"unused, "
+					"the factory scales that the lists of scales leave out, by name, and own, the user's own scales, "
+					"each "
+					"with a name, its pitches as semitones above its root (0 to 11; the root, 0, always belongs to it) "
+					"and whether the lists offer it (use, true without). A name that a factory scale or a scale before "
+					"it has names that one.",
+					Json{{"type", "object"},
+						{"properties",
+							{{"unused", {{"type", "array"}, {"items", {{"type", "string"}}}}},
+								{"own",
+									{{"type", "array"}, {"maxItems", 128},
+										{"items",
+											{{"type", "object"},
+												{"properties",
+													{{"name", {{"type", "string"}, {"minLength", 1}}},
+														{"pitches",
+															{{"type", "array"},
+																{"items",
+																	{{"type", "integer"}, {"minimum", 0},
+																		{"maximum", 11}}}}},
+														{"use", {{"type", "boolean"}}}}},
+												{"required", Json::array({"name", "pitches"})}}}}}}}},
+					Json{{"unused", Json::array()}, {"own", Json::array()}}},
 				{"midi.recordFilter",
 					"The MIDI filter (reference manual p. 1613). What MIDI recording leaves out: types, of notes, "
 					"controllers, pitchBend, channelPressure, polyPressure, programs and sysEx, which still play "
@@ -1924,7 +1950,7 @@ namespace gnubase::engine::settings
 					"Colors are #rrggbb.",
 					eventColorsSchema(),
 					Json{{"velocity",
-							 {"#3050c0", "#3080d0", "#30b0b0", "#40c050", "#a0c830", "#e0c030", "#e08030", "#e03030"}},
+							 {"#22c3e6", "#38a5f5", "#5b8cff", "#7f6bff", "#a45cff", "#c84cf5", "#e63fd6", "#ff3fa4"}},
 						{"pitch",
 							{"#e03838", "#e08c38", "#e0e038", "#8ce038", "#38e038", "#38e08c", "#38e0e0", "#388ce0",
 								"#3838e0", "#8c38e0", "#e038e0", "#e0388c"}},
@@ -2243,6 +2269,8 @@ namespace gnubase::engine::settings
 					"editInPlace (MIDI and instrument tracks: Edit In-Place, which opens and closes "
 					"the track's in-place editor), latencyCompensation (MIDI and instrument tracks: ASIO Latency "
 					"Compensation, which moves recorded notes and controllers by the current latency), "
+					"showLanes (audio, instrument and MIDI tracks: Show Lanes, which shows the track's lanes below "
+					"it), "
 					"channelConfiguration (audio, group and effect tracks: Channel "
 					"Configuration, which switches the channel between mono and stereo, "
 					"channel.switchMonoStereo), on the tempo track tempoTrack (Activate Tempo "
@@ -2284,13 +2312,16 @@ namespace gnubase::engine::settings
 												"groupEditing", "signatureLock", "signatureOptions", "arrangerChain",
 												"arrangerItem", "arrangerRepeat", "arrangerMode", "arrangerEditor",
 												"editInPlace", "latencyCompensation", "program", "channelConfiguration",
-												"editInstrument", "instrument", "showThumbnails",
-												"showFrameNumbers"}}}}}}},
-					Json{{"audio", {"mute", "solo", "record", "monitor", "read", "write", "channelConfiguration"}},
+												"editInstrument", "instrument", "showThumbnails", "showFrameNumbers",
+												"showLanes"}}}}}}},
+					Json{{"audio",
+							 {"mute", "solo", "record", "monitor", "read", "write", "channelConfiguration",
+								 "showLanes"}},
 						{"instrument",
 							{"mute", "solo", "record", "monitor", "read", "write", "editInstrument",
-								"latencyCompensation"}},
-						{"midi", {"mute", "solo", "record", "monitor", "read", "write", "latencyCompensation"}},
+								"latencyCompensation", "showLanes"}},
+						{"midi",
+							{"mute", "solo", "record", "monitor", "read", "write", "latencyCompensation", "showLanes"}},
 						{"group", {"mute", "solo", "read", "write", "channelConfiguration"}},
 						{"effect", {"mute", "solo", "read", "write", "channelConfiguration"}},
 						{"folder", {"mute", "solo", "read", "groupEditing"}},

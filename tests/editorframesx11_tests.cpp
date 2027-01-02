@@ -5,16 +5,15 @@
 #include "plugin/extensions.h"
 #include "plugin/remote/proxy.h"
 #include "testutils/testutils.h"
+#include "testutils/xvfb.h"
 #include "vst3adapter/adaptertest.h"
 
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
-#include <array>
 #include <atomic>
 #include <chrono>
-#include <csignal>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -35,10 +34,6 @@
 #include <X11/Xutil.h>
 #include <X11/extensions/XTest.h>
 #include <X11/keysym.h>
-#include <fcntl.h>
-#include <poll.h>
-#include <spawn.h>
-#include <sys/wait.h>
 #include <unistd.h>
 
 // CMake passes the full paths; the fallbacks only serve tools that compile this file on its own.
@@ -81,25 +76,14 @@ namespace
 		return true;
 	}
 
-	// Runs an X server that shows nothing and makes it the one of this process and the host processes it starts. Skips
-	// the test where there is none, unless GNUBASE_REQUIRE_XVFB is 1, as in CI.
+	// An X server that shows nothing (test::Xvfb), as the one of this process and the host processes it starts.
 	class XServer
 	{
 	public:
-		XServer()
+		XServer() : m_display(XOpenDisplay(m_server.name().c_str()))
 		{
-			std::string number;
-			if (start(number))
-				m_display = XOpenDisplay((":" + number).c_str());
-			if (m_display == nullptr)
-			{
-				stop();
-				const char* const required = std::getenv("GNUBASE_REQUIRE_XVFB");
-				if (required != nullptr && std::string_view(required) == "1")
-					FAIL("Xvfb doesn't start");
-				SKIP("Xvfb doesn't start");
-			}
-			setenv("DISPLAY", (":" + number).c_str(), 1);
+			REQUIRE(m_display != nullptr);
+			setenv("DISPLAY", m_server.name().c_str(), 1);
 			XSetErrorHandler([](Display*, XErrorEvent*) { return 0; }); // e.g. for a window that has just gone
 			m_root = DefaultRootWindow(m_display);
 		}
@@ -107,7 +91,6 @@ namespace
 		{
 			unsetenv("DISPLAY");
 			XCloseDisplay(m_display);
-			stop();
 		}
 		XServer(const XServer&) = delete;
 		XServer& operator=(const XServer&) = delete;
@@ -210,6 +193,14 @@ namespace
 			XSetInputFocus(m_display, window, RevertToParent, CurrentTime);
 			XFlush(m_display);
 		}
+		// The left mouse button, where the pointer then is.
+		void click(int x, int y) const
+		{
+			XTestFakeMotionEvent(m_display, -1, x, y, CurrentTime);
+			XTestFakeButtonEvent(m_display, 1, True, CurrentTime);
+			XTestFakeButtonEvent(m_display, 1, False, CurrentTime);
+			XFlush(m_display);
+		}
 		Window focus() const
 		{
 			Window window = None;
@@ -234,58 +225,6 @@ namespace
 		}
 
 	private:
-		bool start(std::string& number)
-		{
-			std::array<int, 2> pipe{};
-			if (pipe2(pipe.data(), O_CLOEXEC) != 0)
-				return false;
-			posix_spawn_file_actions_t actions;
-			posix_spawn_file_actions_init(&actions);
-			constexpr int displayFd = 100;
-			posix_spawn_file_actions_adddup2(&actions, pipe[1], displayFd);
-			posix_spawn_file_actions_addopen(&actions, 1, "/dev/null", O_WRONLY, 0);
-			posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0);
-			// It ends with this process's connection, also when the test crashes.
-			std::vector<std::string> arguments = {"Xvfb", "-displayfd", std::to_string(displayFd), "-screen", "0",
-				"1280x1024x24", "-nolisten", "tcp", "-terminate"};
-			std::vector<char*> argv;
-			argv.reserve(arguments.size() + 1);
-			for (std::string& argument : arguments)
-				argv.push_back(argument.data());
-			argv.push_back(nullptr);
-			if (posix_spawnp(&m_process, "Xvfb", &actions, nullptr, argv.data(), environ) != 0)
-				m_process = 0;
-			posix_spawn_file_actions_destroy(&actions);
-			close(pipe[1]);
-			// It writes the number of its display, and a line end, once it takes connections.
-			const auto deadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
-			bool started = false;
-			while (m_process != 0 && !started)
-			{
-				const auto left =
-					std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
-				pollfd ready{pipe[0], POLLIN, 0};
-				char next = 0;
-				if (left <= 0ms || poll(&ready, 1, static_cast<int>(left.count())) <= 0 || read(pipe[0], &next, 1) != 1)
-					break;
-				started = next == '\n';
-				if (!started)
-					number += next;
-			}
-			close(pipe[0]);
-			return started;
-		}
-
-		void stop()
-		{
-			if (m_process == 0)
-				return;
-			kill(m_process, SIGTERM);
-			int status = 0;
-			waitpid(m_process, &status, 0);
-			m_process = 0;
-		}
-
 		std::string bytes(Window window, const char* property, int expected) const
 		{
 			Atom type = None;
@@ -303,7 +242,7 @@ namespace
 			return result;
 		}
 
-		pid_t m_process = 0;
+		test::Xvfb m_server;
 		Display* m_display = nullptr;
 		Window m_root = None;
 	};
@@ -341,13 +280,27 @@ namespace
 			const std::scoped_lock lock(m_mutex);
 			return m_sizes;
 		}
+		void guiFrameMoved(int32_t x, int32_t y, uint32_t width, uint32_t height) override
+		{
+			const std::scoped_lock lock(m_mutex);
+			m_bounds = {x, y, width, height};
+		}
+		// The frame's outer rectangle as it was told last.
+		plugin::EditorArea bounds() const
+		{
+			const std::scoped_lock lock(m_mutex);
+			return m_bounds;
+		}
+		void guiFramePressed() override { ++presses; }
 
 		std::atomic<int> closed{0}; // 1: closed, 2: closed and destroyed
+		std::atomic<int> presses{0};
 
 	private:
 		mutable std::mutex m_mutex;
 		std::vector<plugin::KeyEvent> m_keys;
 		std::vector<Size> m_sizes;
+		plugin::EditorArea m_bounds;
 	};
 
 	// A plugin in a host process on a new X server, with a window of GNUbase's, which is this process.
@@ -497,6 +450,36 @@ TEST_CASE("an X11 frame stays in front of the window of GNUbase's that was activ
 	f.x.listWindows({other});
 	CHECK(eventually([&] { return f.x.transientFor(frame) == None; }));
 	CHECK(f.x.shows(frame));
+}
+
+TEST_CASE("the engine hears where an X11 frame is and of clicks into it", "[integration]")
+{
+	Fixture f;
+	const Window frame = f.open();
+	auto* const frames = plugin::extension<plugin::GuiFrame>(*f.remote);
+	REQUIRE(frames != nullptr);
+	plugin::EditorArea bounds;
+	REQUIRE(frames->guiFrameBounds(bounds));
+	CHECK(bounds == plugin::EditorArea{-32000, -32000, 640, 480});
+	XMoveWindow(f.x.display(), frame, 100, 200);
+	XFlush(f.x.display());
+	CHECK(eventually([&] { return f.host.bounds() == plugin::EditorArea{100, 200, 640, 480}; }));
+
+	// The window manager's borders count: left, right, top and bottom.
+	f.x.setValues(frame, "_NET_FRAME_EXTENTS", XA_CARDINAL, {2, 3, 20, 4});
+	CHECK(eventually([&] { return f.host.bounds() == plugin::EditorArea{98, 180, 645, 504}; }));
+	REQUIRE(f.gui->guiSetSize(800, 600));
+	CHECK(eventually([&] { return f.host.bounds() == plugin::EditorArea{98, 180, 805, 624}; }));
+
+	// The view gets its clicks itself, and the frame hears of them all the same.
+	f.x.click(150, 250);
+	CHECK(eventually([&] { return f.host.presses == 1; }));
+	f.x.click(1200, 1000); // beside it
+	f.x.click(150, 250);
+	CHECK(eventually([&] { return f.host.presses == 2; }));
+	REQUIRE(f.gui->guiHide());
+	CHECK(!frames->guiFrameBounds(bounds));
+	CHECK(f.host.presses == 2);
 }
 
 TEST_CASE("resizing and closing an X11 frame reaches the plugin and the engine", "[integration]")

@@ -19,6 +19,7 @@ namespace gnubase::engine
 		constexpr std::string_view g_prefix = "externalInstrument:";
 		constexpr const char* g_setting = "audio.externalInstruments";
 		constexpr const char* g_favorites = "audio.externalInstrumentFavorites";
+		constexpr int g_maxFurtherReturns = 15;
 
 		void require(bool condition, const std::string& message)
 		{
@@ -55,26 +56,25 @@ namespace gnubase::engine
 			}
 		}
 
-		Json portsSchema()
+		Json portsSchema(int channels)
 		{
-			return {
-				{"type", "array"}, {"minItems", 1}, {"maxItems", g_maxAudioChannels}, {"items", {{"type", "string"}}}};
+			return {{"type", "array"}, {"minItems", 1}, {"maxItems", channels}, {"items", {{"type", "string"}}}};
 		}
 
 		Json instrumentProperties()
 		{
 			const Json gain = {{"type", "number"}, {"minimum", -144}, {"maximum", 24}};
-			return {{"returnPorts", portsSchema()},
+			return {{"returnPorts", portsSchema(g_maxAudioChannels)},
+				{"furtherReturns", {{"type", "array"}, {"maxItems", g_maxFurtherReturns}, {"items", portsSchema(2)}}},
 				{"delay", {{"type", "number"}, {"minimum", -1000}, {"maximum", 1000}}}, {"returnGain", gain},
 				{"midiDevice", {{"type", "string"}}}};
 		}
 
-		Json withMidiDevice(const Json& instrument)
+		// An instrument's settings with what entries from before it was there lack.
+		Json complete(const Json& instrument)
 		{
-			if (!instrument.is_object() || instrument.contains("midiDevice"))
-				return instrument;
-			Json result = instrument;
-			result["midiDevice"] = "";
+			Json result = {{"furtherReturns", Json::array()}, {"midiDevice", ""}};
+			result.update(instrument);
 			return result;
 		}
 
@@ -90,7 +90,8 @@ namespace gnubase::engine
 		Json newInstrument()
 		{
 			const Json none = {"", ""};
-			return {{"returnPorts", none}, {"delay", 0.0}, {"returnGain", 0.0}, {"midiDevice", ""}};
+			return {{"returnPorts", none}, {"furtherReturns", Json::array()}, {"delay", 0.0}, {"returnGain", 0.0},
+				{"midiDevice", ""}};
 		}
 
 		Json named(const std::string& name, Json instrument)
@@ -99,7 +100,16 @@ namespace gnubase::engine
 			return instrument;
 		}
 
-		// The device channels of an instrument's named ports, -1 for one that is empty or that the device doesn't have.
+		// The ports of an instrument's returns, the main one first.
+		std::vector<Json> returnsOf(const Json& instrument)
+		{
+			std::vector<Json> returns = {instrument.at("returnPorts")};
+			if (const auto further = instrument.find("furtherReturns"); further != instrument.end())
+				returns.insert(returns.end(), further->begin(), further->end());
+			return returns;
+		}
+
+		// The device channels of a return's named ports, -1 for one that is empty or that the device doesn't have.
 		std::vector<int> portIndices(const Json& ports, const std::vector<std::string>& device)
 		{
 			std::vector<int> indices;
@@ -150,28 +160,34 @@ namespace gnubase::engine
 
 	void ExternalInstrument::setInputs(const float* const* inputs, int channels) noexcept
 	{
-		for (size_t c = 0; c < m_backs.size(); ++c)
-		{
-			const int port = m_setup.returnPorts[c];
-			m_backs[c] = port >= 0 && port < channels ? inputs[port] : nullptr;
-		}
+		for (size_t r = 0; r < m_backs.size(); ++r)
+			for (size_t c = 0; c < m_backs[r].size(); ++c)
+			{
+				const int port = m_setup.returns[r][c];
+				m_backs[r][c] = port >= 0 && port < channels ? inputs[port] : nullptr;
+			}
 	}
 
 	bool ExternalInstrument::activate(double /*sampleRate*/, uint32_t /*minFrames*/, uint32_t maxFrames)
 	{
 		m_maxFrames = maxFrames;
-		m_backs.assign(m_setup.returnPorts.size(), nullptr);
+		m_backs.clear();
+		for (const std::vector<int>& ports : m_setup.returns)
+			m_backs.emplace_back(ports.size(), nullptr);
 		return true;
 	}
 
 	plugin::ProcessStatus ExternalInstrument::process(const plugin::Process& process) noexcept
 	{
-		if (process.audioOutputCount != 1 || process.frames == 0 || process.frames > m_maxFrames)
+		if (process.audioOutputCount != m_backs.size() || process.frames == 0 || process.frames > m_maxFrames)
 			return plugin::ProcessStatus::Error;
 		const float gain = m_returnGain.load(std::memory_order_relaxed);
-		const plugin::AudioBuffer& out = process.audioOutputs[0];
-		convert(m_backs.data(), m_backs.size(), out.channels, out.channelCount, process.frames,
-			m_lastReturnGain < 0.0f ? gain : m_lastReturnGain, gain);
+		for (size_t r = 0; r < m_backs.size(); ++r)
+		{
+			const plugin::AudioBuffer& out = process.audioOutputs[r];
+			convert(m_backs[r].data(), m_backs[r].size(), out.channels, out.channelCount, process.frames,
+				m_lastReturnGain < 0.0f ? gain : m_lastReturnGain, gain);
+		}
 		m_lastReturnGain = gain;
 		return plugin::ProcessStatus::Continue;
 	}
@@ -183,17 +199,18 @@ namespace gnubase::engine
 
 	bool ExternalInstrument::audioPortInfo(bool input, uint32_t index, plugin::AudioPortInfo& info) const
 	{
-		if (input || index != 0)
+		if (input || index >= m_setup.returns.size())
 			return false;
-		info.id = 0;
-		info.name = "Return";
-		info.channelCount = m_channels;
+		const bool main = index == 0;
+		info.id = index;
+		info.name = main ? "Return" : "Return " + std::to_string(index + 1);
+		info.channelCount = main ? m_channels : static_cast<uint32_t>(m_setup.returns[index].size());
 		info.layout = plugin::ChannelLayout::Other;
-		if (m_channels == 1)
+		if (info.channelCount == 1)
 			info.layout = plugin::ChannelLayout::Mono;
-		else if (m_channels == 2)
+		else if (info.channelCount == 2)
 			info.layout = plugin::ChannelLayout::Stereo;
-		info.flags = plugin::AudioPortInfo::Main;
+		info.flags = main ? plugin::AudioPortInfo::Main : 0;
 		return true;
 	}
 
@@ -207,8 +224,8 @@ namespace gnubase::engine
 		if (instrument == m_externalInstruments.end())
 			return nullptr;
 		auto setup = std::make_shared<ExternalInstrumentSetup>();
-		setup->returnPorts =
-			portIndices(instrument->at("returnPorts"), m_hardware ? m_hardware->setup().inputPorts : m_inputPorts);
+		for (const Json& ports : returnsOf(*instrument))
+			setup->returns.push_back(portIndices(ports, m_hardware ? m_hardware->setup().inputPorts : m_inputPorts));
 		const int64_t delay =
 			std::llround(instrument->at("delay").get<double>() * m_device->format().sampleRate / 1000.0);
 		setup->latency = static_cast<uint32_t>(std::max<int64_t>(deviceRoundTrip() + delay, 0));
@@ -228,7 +245,8 @@ namespace gnubase::engine
 				continue;
 			if (const auto setting = m_externalInstruments.find(external->descriptor().name);
 				setting != m_externalInstruments.end())
-				external->setReturnGain(linear(*setting, "returnGain"));
+				// Bypassed, all its returns glide to silence. The slot's own bypass has only the main one.
+				external->setReturnGain(slot->bypassed() ? 0.0f : linear(*setting, "returnGain"));
 			slots.push_back(external);
 		}
 		return slots;
@@ -241,26 +259,27 @@ namespace gnubase::engine
 			if (channel.instrumentSlot)
 				if (std::optional<std::string> name = externalInstrumentName(channel.instrumentSlot->plugin))
 					used.insert(std::move(*name));
-		const auto missing = [this](const Json& ports)
+		const auto missing = [this](const Json& instrument)
 		{
 			Json names = Json::array();
-			for (const Json& port : ports)
-				if (const auto wanted = port.get<std::string>(); m_device && !wanted.empty() &&
-					std::find(m_inputPorts.begin(), m_inputPorts.end(), wanted) == m_inputPorts.end())
-					names.push_back(wanted);
+			for (const Json& ports : returnsOf(instrument))
+				for (const Json& port : ports)
+					if (const auto wanted = port.get<std::string>(); m_device && !wanted.empty() &&
+						std::find(m_inputPorts.begin(), m_inputPorts.end(), wanted) == m_inputPorts.end())
+						names.push_back(wanted);
 			return names;
 		};
 		Json instruments = Json::array();
 		for (const auto& [name, instrument] : m_settings.value(g_setting).items())
 		{
-			Json listed = named(name, withMidiDevice(instrument));
+			Json listed = named(name, complete(instrument));
 			listed["used"] = used.erase(name) != 0;
-			listed["missingPorts"] = missing(instrument.at("returnPorts"));
+			listed["missingPorts"] = missing(instrument);
 			instruments.push_back(std::move(listed));
 		}
 		Json favorites = Json::array();
 		for (const auto& [name, instrument] : m_settings.value(g_favorites).items())
-			favorites.push_back(named(name, withMidiDevice(instrument)));
+			favorites.push_back(named(name, complete(instrument)));
 		return {{"instruments", std::move(instruments)}, {"missing", used}, {"favorites", std::move(favorites)}};
 	}
 
@@ -271,7 +290,11 @@ namespace gnubase::engine
 			{"type", "object"}, {"properties", {{"instrument", parameters}}}, {"required", {"instrument"}}};
 		const std::string settings =
 			"returnPorts has one device input port name per return channel (audio.ports: 1 for mono, 2 for stereo, up "
-			"to 16), empty for a channel that uses none; several instruments and busses may share a port. delay is the "
+			"to 16), empty for a channel that uses none; several instruments and busses may share a port. "
+			"furtherReturns "
+			"are up to 15 more mono and stereo returns, each a list of ports like returnPorts: they are the "
+			"instrument's "
+			"further outputs, which instrument.setOutputActive gives a channel of their own. delay is the "
 			"hardware's own latency in milliseconds (-1000 to 1000), on top of the device's input and output latency, "
 			"which is always compensated. returnGain is in dB (-144 to 24). midiDevice is the installed MIDI device "
 			"whose output port plays the track's MIDI, empty for none. ";
@@ -285,7 +308,7 @@ namespace gnubase::engine
 					require(value.contains(name) != add,
 						(add ? "there is already an external instrument " : "there is no external instrument ") + name);
 					Json instruments = value;
-					changed = add ? newInstrument() : withMidiDevice(value.at(name));
+					changed = add ? newInstrument() : complete(value.at(name));
 					changed.update(context.parameters());
 					changed.erase("name");
 					instruments[name] = changed;
@@ -339,7 +362,7 @@ namespace gnubase::engine
 			const auto name = context.parameters().at("name").get<std::string>();
 			const Json instruments = engine.setting(from);
 			require(instruments.contains(name), missing + name);
-			const Json copiedInstrument = withMidiDevice(instruments.at(name));
+			const Json copiedInstrument = complete(instruments.at(name));
 			engine.modifySetting(context, to,
 				[&](const Json& value)
 				{

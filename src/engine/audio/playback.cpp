@@ -1075,21 +1075,24 @@ namespace gnubase::engine
 				}
 			}
 			std::vector<bool> taken = reading;
-			std::vector<bool> claimed(m_voices.size(), false); // has one of the entries at the cursor
+			std::vector<bool> claimed(m_voices.size(), false);      // has one of the entries at the cursor
+			std::vector<bool> pointMatched(m_voices.size(), false); // has a point
 
 			std::vector<Point> unmet;
 			const auto slack = static_cast<time::Samples>(m_sampleRate / 10.0);
-			// Keeps a free voice that waits at the point, unread since its cue, if there is one.
+			// Keeps the voice waiting at the point, unread since its cue, if there is one. A voice the cursor
+			// kept already for being near it, as the loop points of a short cycle are, still serves its point.
 			const auto keepWaiting = [&](const Point& point)
 			{
 				const auto waiting = std::find_if(mine.begin(), mine.end(),
 					[&](size_t i)
 					{
-						return !taken[i] && m_voices[i]->media == point.media && !states[i].started &&
-							states[i].cueFrame == point.frame;
+						return !pointMatched[i] && !claimed[i] && m_voices[i]->media == point.media &&
+							!states[i].started && states[i].cueFrame == point.frame;
 					});
 				if (waiting == mine.end())
 					return false;
+				pointMatched[*waiting] = true;
 				taken[*waiting] = true;
 				return true;
 			};

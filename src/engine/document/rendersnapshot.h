@@ -410,6 +410,7 @@ namespace gnubase::engine
 		// Instrument tracks whose instrument is a plugin (#73): the slot the engine hosts it in, keyed by the channel's
 		// id; none for a built-in instrument.
 		std::optional<RenderSlot> instrumentSlot;
+		std::vector<RenderSideChainSource> stripSideChain; // of the strip's dynamics, input StripSideChain's
 		// A rack return that plays a further output of another channel's plugin instrument: that channel's index in
 		// RenderSnapshot::channels, or -1, and the plugin's output port.
 		int outputOf = -1;
@@ -425,7 +426,7 @@ namespace gnubase::engine
 		bool panBypass = false;
 		std::optional<int> midiVolume; // MIDI channels: CC 7 and CC 10 to send, 0 to 127
 		std::optional<int> midiPan;
-		std::optional<int> program; // MIDI channels: the program change to send, with bank select if bank is set
+		std::optional<int> program; // MIDI channels and external instruments: the program change, after bank if set
 		std::optional<int> bank;
 		uint8_t midiChannel = 0;    // MIDI channels: the MIDI channel the above go out on, 0 to 15 (Any: 0)
 		std::string midiOutputPort; // MIDI channels: the MIDI output port they play to (Channel::midiPort), or empty

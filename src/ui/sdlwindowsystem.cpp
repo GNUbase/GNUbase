@@ -2,6 +2,9 @@
 #include "ui/sdlwindowsystem.h"
 
 #include "platform/log.h"
+#ifdef __linux__
+#include "ui/displaywatch.h"
+#endif
 #ifdef __APPLE__
 #include "ui/macmenubar.h"
 #include "ui/macwindows.h"
@@ -23,6 +26,8 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <system_error>
+#include <thread>
 #include <utility>
 
 #ifdef _WIN32
@@ -617,6 +622,10 @@ namespace gnubase::ui
 			SDL_SetBooleanProperty(properties, SDL_PROP_WINDOW_CREATE_UTILITY_BOOLEAN, true);
 		if (!spec.focusable)
 			SDL_SetBooleanProperty(properties, SDL_PROP_WINDOW_CREATE_FOCUSABLE_BOOLEAN, false);
+#ifdef __linux__
+		if (spec.frameLayer)
+			SDL_SetPointerProperty(properties, SDL_PROP_WINDOW_CREATE_PARENT_POINTER, layerOwner());
+#endif
 		SDL_Window* window = SDL_CreateWindowWithProperties(properties);
 		SDL_DestroyProperties(properties);
 		if (window == nullptr)
@@ -631,7 +640,90 @@ namespace gnubase::ui
 			logging::debug("SDL cannot set a window's icon: {}", SDL_GetError());
 		if (spec.frameLayer)
 			addLayerWindow(id);
+#ifdef __linux__
+		if (m_displayWatch == nullptr)
+			watchDisplay(window);
+#endif
 		return id;
+	}
+
+#ifdef __linux__
+	namespace
+	{
+		// A function of a library that SDL's video driver has loaded; null if it isn't there.
+		template <typename Function> Function* loadedFunction(const char* library, const char* name)
+		{
+			SDL_SharedObject* object = SDL_LoadObject(library);
+			if (object == nullptr)
+				return nullptr;
+			auto* function = reinterpret_cast<Function*>(SDL_LoadFunction(object, name));
+			SDL_UnloadObject(object); // SDL holds it as long as its video runs
+			return function;
+		}
+
+		constexpr const char* g_xlib = "libX11.so.6";
+		std::thread::id g_uiThread; // for xlibError: Xlib hands its handler no data
+
+		// Xlib calls it on the thread that used a broken connection, and ends the process once it returns. Going on
+		// isn't safe either (XSetIOErrorExitHandler): SDL's calls then overrun Xlib's buffers.
+		int xlibError(void* /*display*/)
+		{
+			logging::warning("The connection to the X server is broken");
+			if (std::this_thread::get_id() == g_uiThread)
+				std::this_thread::sleep_for(std::chrono::hours(1)); // until the rescue has ended the process
+			return 0;
+		}
+	}
+
+	void SdlWindowSystem::watchDisplay(SDL_Window* window)
+	{
+		const SDL_PropertiesID properties = SDL_GetWindowProperties(window);
+		int connection = -1;
+		if (void* wayland = SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nullptr))
+		{
+			if (auto* socketOf = loadedFunction<int(void*)>("libwayland-client.so.0", "wl_display_get_fd"))
+				connection = socketOf(wayland);
+		}
+		else if (void* x11 = SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr))
+		{
+			if (auto* socketOf = loadedFunction<int(void*)>(g_xlib, "XConnectionNumber"))
+				connection = socketOf(x11);
+		}
+		if (connection < 0)
+			return;
+		try
+		{
+			m_displayWatch = std::make_unique<DisplayWatch>(connection, [this] { displayLost(); });
+			m_watchingDisplay = true;
+		}
+		catch (const std::system_error& error)
+		{
+			logging::warning("{}", error.what());
+		}
+	}
+#endif
+
+	void SdlWindowSystem::displayLost()
+	{
+		// nextEvent sees it within checkSignal.
+		if (!m_displayLost.exchange(true))
+			logging::warning("The display server is gone");
+	}
+
+	void SdlWindowSystem::rescueFromLostDisplay(
+		[[maybe_unused]] std::chrono::milliseconds grace, [[maybe_unused]] std::function<void()> rescue)
+	{
+#ifdef __linux__
+		if (m_displayWatch == nullptr)
+			return;
+		m_displayWatch->setRescue(grace, std::move(rescue));
+		if (std::string(driver()) != "x11")
+			return;
+		using ErrorHandler = int(void* display);
+		g_uiThread = std::this_thread::get_id();
+		if (auto* setErrorHandler = loadedFunction<ErrorHandler*(ErrorHandler*)>(g_xlib, "XSetIOErrorHandler"))
+			setErrorHandler(xlibError);
+#endif
 	}
 
 #ifdef _WIN32
@@ -940,6 +1032,12 @@ namespace gnubase::ui
 		m_inputTargets.erase(window);
 		m_drops.erase(window);
 		m_layerWindows.erase(window);
+#ifdef __linux__
+		// SDL destroys a window's children with it: the next followLayerWindows gives the layer another one.
+		for (const auto& [id, state] : m_layerWindows)
+			if (SDL_Window* sdl = sdlWindow(id); sdl != nullptr && SDL_GetWindowParent(sdl) == sdlWindow(window))
+				SDL_SetWindowParent(sdl, nullptr);
+#endif
 		if (m_dragSource == window)
 			m_dragSource = 0; // SDL no longer tells of its end
 		SDL_DestroyWindow(sdlWindow(window));
@@ -969,6 +1067,16 @@ namespace gnubase::ui
 	void SdlWindowSystem::setBounds(WindowId window, const Rect& bounds)
 	{
 		SDL_Window* sdl = sdlWindow(window);
+#ifndef _WIN32
+		// A header that grows over its frame for a menu comes in front of it, as a click into the frame put that there.
+		if (int height = 0;
+			m_layerWindows.count(window) != 0 && SDL_GetWindowSize(sdl, nullptr, &height) && bounds.height > height)
+		{
+			SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_RAISED, "0");
+			SDL_RaiseWindow(sdl);
+			SDL_ResetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_RAISED);
+		}
+#endif
 		SDL_SetWindowPosition(sdl, bounds.x, bounds.y);
 		SDL_SetWindowSize(sdl, bounds.width, bounds.height);
 	}
@@ -1056,6 +1164,15 @@ namespace gnubase::ui
 #endif
 	}
 
+	bool SdlWindowSystem::activeWithDockedEditor()
+	{
+#ifdef __APPLE__
+		return macApplicationActive();
+#else
+		return true; // Windows' host process puts the window in front
+#endif
+	}
+
 	FrameLayerState SdlWindowSystem::frameLayer(WindowId window) const
 	{
 		FrameLayerState state;
@@ -1067,8 +1184,9 @@ namespace gnubase::ui
 		return state;
 	}
 
-	// Puts a new window into the layer of the plugin editors' frames, with what Windows tells of the active
-	// application and of GNUbase's windows being minimized. Nothing elsewhere: the header shows over Windows' frames.
+	// Puts a new window into the layer of the plugin editors' frames, with what Windows or macOS tells of the active
+	// application and of GNUbase's windows being minimized. On Linux the window manager does it all for a window that
+	// belongs to another one.
 	void SdlWindowSystem::addLayerWindow(WindowId window)
 	{
 		m_layerWindows[window] = LayerWindow{};
@@ -1082,6 +1200,19 @@ namespace gnubase::ui
 		if (m_minimizeHook == nullptr)
 			m_minimizeHook = SetWinEventHook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND, nullptr,
 				minimizeChanged, 0, 0, WINEVENT_OUTOFCONTEXT);
+#elif defined(__APPLE__)
+		if (void* const own = SDL_GetPointerProperty(
+				SDL_GetWindowProperties(sdlWindow(window)), SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, nullptr))
+			macJoinFrameLayer(own);
+		if (m_framesShow == nullptr)
+			m_framesShow = watchMacFramesShow(
+				[event = m_layerEvent]
+				{
+					SDL_Event changed{};
+					changed.type = event;
+					if (event == 0 || !SDL_PushEvent(&changed))
+						logging::debug("Cannot hand a window's change to the UI: {}", SDL_GetError());
+				});
 #endif
 		followLayerWindows();
 	}
@@ -1122,6 +1253,27 @@ namespace gnubase::ui
 		return any && !open;
 	}
 
+#ifdef __linux__
+	SDL_Window* SdlWindowSystem::layerOwner() const
+	{
+		const auto belongs = [this](SDL_Window* window)
+		{ return window != nullptr && m_layerWindows.count(SDL_GetWindowID(window)) == 0; };
+		if (SDL_Window* focused = SDL_GetKeyboardFocus(); belongs(focused))
+			return focused;
+		for (const auto& [id, state] : m_layerWindows)
+			if (SDL_Window* sdl = sdlWindow(id); sdl != nullptr && SDL_GetWindowParent(sdl) != nullptr)
+				return SDL_GetWindowParent(sdl); // while another application has the focus
+		int count = 0;
+		SDL_Window** windows = SDL_GetWindows(&count);
+		SDL_Window* first = nullptr; // SDL lists the newest one first, so this is the project window
+		for (int i = 0; i < count; ++i)
+			if (belongs(windows[i]))
+				first = windows[i];
+		SDL_free(static_cast<void*>(windows));
+		return first;
+	}
+#endif
+
 	// Keeps the layer windows with the plugin editors' frames, as the hosts keep those (pluginhost/editorframes.cpp):
 	// topmost while GNUbase or one of its plugin hosts is the active application, otherwise right behind the active
 	// one's window, and put away while every window GNUbase shows is minimized. A window that was hidden before shows
@@ -1130,18 +1282,29 @@ namespace gnubase::ui
 	{
 		if (m_layerWindows.empty())
 			return;
-		const bool minimized = windowsMinimized();
+#ifdef __linux__
+		// The window manager keeps them in front of their parent and minimizes them with it.
+		SDL_Window* const owner = layerOwner();
+		for (const auto& [id, state] : m_layerWindows)
+			if (SDL_Window* sdl = sdlWindow(id);
+				sdl != nullptr && SDL_GetWindowParent(sdl) != owner && !SDL_SetWindowParent(sdl, owner))
+				logging::debug("SDL cannot set a window's parent: {}", SDL_GetError());
+#else
 #ifdef _WIN32
+		const bool minimized = windowsMinimized();
 		const bool active = applicationActive();
 		const HWND activeWindow = g_foreground;
+#else
+		const bool active = macFramesShow();
+		const bool minimized = windowsMinimized() || !active; // macOS' frames hide with another application, too
 #endif
 		for (auto& [id, state] : m_layerWindows)
 		{
 			SDL_Window* sdl = sdlWindow(id);
 			if (sdl == nullptr)
 				continue;
-#ifdef _WIN32
 			state.topmost = active;
+#ifdef _WIN32
 			if (HWND window = nativeWindow(sdl); window != nullptr)
 			{
 				if (active)
@@ -1175,6 +1338,7 @@ namespace gnubase::ui
 				}
 			}
 		}
+#endif
 	}
 
 	void SdlWindowSystem::raise(WindowId window)
@@ -1331,6 +1495,19 @@ namespace gnubase::ui
 		constexpr auto checkSignal = std::chrono::milliseconds(100);
 		for (;;)
 		{
+			if (m_displayLost && !m_displayLostTold)
+			{
+				m_displayLostTold = true;
+				return WindowEvent{WindowEventKind::DisplayLost};
+			}
+			if (m_displayLost)
+			{
+				// SDL has nothing to tell any more, and would return at once: the shell looks for posted work instead.
+				if (timeout && *timeout <= std::chrono::milliseconds(0))
+					return std::nullopt;
+				std::this_thread::sleep_for(std::chrono::milliseconds(10));
+				return WindowEvent{WindowEventKind::Wake};
+			}
 			if (g_signalQuit != 0)
 			{
 				g_signalQuit = 0;
@@ -1382,6 +1559,13 @@ namespace gnubase::ui
 
 	void SdlWindowSystem::wake()
 	{
+#ifdef __linux__
+		// SDL's X11 driver wakes its own wait through Xlib, which ends the process when the server is gone.
+		if (m_watchingDisplay && m_displayWatch->lost())
+			displayLost();
+#endif
+		if (m_displayLost)
+			return; // nextEvent doesn't wait
 		// SDL's event queue takes events from any thread.
 		SDL_Event event{};
 		event.type = m_wakeEvent;
@@ -1394,8 +1578,17 @@ namespace gnubase::ui
 #ifdef __APPLE__
 		if (event.type == SDL_EVENT_WINDOW_MINIMIZED || event.type == SDL_EVENT_WINDOW_RESTORED ||
 			event.type == SDL_EVENT_WINDOW_MAXIMIZED || event.type == SDL_EVENT_WINDOW_SHOWN ||
-			event.type == SDL_EVENT_WINDOW_HIDDEN || event.type == SDL_EVENT_WINDOW_DESTROYED)
+			event.type == SDL_EVENT_WINDOW_HIDDEN || event.type == SDL_EVENT_WINDOW_DESTROYED ||
+			// The system has it on the screen only now, or no longer: the plugin hosts ask the system.
+			event.type == SDL_EVENT_WINDOW_EXPOSED || event.type == SDL_EVENT_WINDOW_OCCLUDED)
+		{
 			m_minimizedNotice.set(windowsMinimized());
+			followLayerWindows();
+		}
+#endif
+#ifdef __linux__
+		if (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED || event.type == SDL_EVENT_WINDOW_DESTROYED)
+			followLayerWindows();
 #endif
 		if (event.type == m_wakeEvent && m_wakeEvent != 0)
 			return WindowEvent{WindowEventKind::Wake};
@@ -1422,6 +1615,14 @@ namespace gnubase::ui
 			event.type == SDL_EVENT_JOYSTICK_REMOVED)
 			return WindowEvent{WindowEventKind::Wake};
 
+#ifdef __linux__
+		// SDL's Wayland driver asks to quit when the compositor is gone, and may notice it before the watch.
+		if (event.type == SDL_EVENT_QUIT && m_displayWatch != nullptr && m_displayWatch->lost())
+		{
+			displayLost(); // it quits without a question, which nobody would see
+			return std::nullopt;
+		}
+#endif
 		SDL_Window* window = SDL_GetWindowFromEvent(&event);
 		const WindowId id = window != nullptr ? SDL_GetWindowID(window) : 0;
 		switch (event.type)

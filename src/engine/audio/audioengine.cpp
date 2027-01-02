@@ -3525,6 +3525,10 @@ namespace gnubase::engine
 			const auto sequencer = m_sequencers.find(channel.id);
 			if (channel.type == TrackType::Instrument && sequencer != m_sequencers.end())
 				sourceStrip->chasedWhenHeard({}, sequencer->second);
+			// Another port of an external instrument's MIDI device gets its patch.
+			if (channel.type == TrackType::Instrument)
+				if (const std::string port = midiOutputPort(channel); !port.empty())
+					sourceStrip->playsToPort(m_midi.outputSlot(port));
 			if (channel.type == TrackType::Midi && sequencer != m_sequencers.end())
 			{
 				if (channel.output.kind == RenderTarget::Kind::Channel)
@@ -3694,13 +3698,14 @@ namespace gnubase::engine
 			// channel, whichever channel the slot is on. Its gain glides from the last graph's when it is the same
 			// source, and in from silence otherwise. The slot's channel keeps the gain, by the slot's index there and
 			// the source's index in it.
-			const auto addSideChain = [&](ObjectId owner, const RenderSlot& slot, size_t slotIndex)
+			const auto addSideChain =
+				[&](ObjectId owner, const std::vector<RenderSideChainSource>& sources, size_t slotIndex)
 			{
 				const std::shared_ptr<ChannelState>& destinationState = states.at(owner);
-				for (size_t sourceIndex = 0; sourceIndex < slot.sideChain.size() && sourceIndex < g_maxSideChainSources;
+				for (size_t sourceIndex = 0; sourceIndex < sources.size() && sourceIndex < g_maxSideChainSources;
 					++sourceIndex)
 				{
-					const RenderSideChainSource& sideChain = slot.sideChain[sourceIndex];
+					const RenderSideChainSource& sideChain = sources[sourceIndex];
 					if (sideChain.channel != static_cast<int>(i))
 						continue;
 					if (sideChain.preFader && !tap)
@@ -3722,44 +3727,19 @@ namespace gnubase::engine
 			for (const RenderChannel& destination : snapshot.channels)
 			{
 				for (size_t slotIndex = 0; slotIndex < destination.slots.size(); ++slotIndex)
-					addSideChain(destination.id, destination.slots[slotIndex], slotIndex);
+					addSideChain(destination.id, destination.slots[slotIndex].sideChain, slotIndex);
 				if (destination.instrumentSlot)
-					addSideChain(destination.id, *destination.instrumentSlot, g_maxSlots);
+					addSideChain(destination.id, destination.instrumentSlot->sideChain, g_maxSlots);
 				// A modulator's side-chain sources (#187, pp. 1075-1076): the channel's own node gets them, at the port
 				// of the modulator's place among the channel's; their gain state is past the slots' and the hosted
 				// instrument's.
 				for (size_t m = 0; m < destination.modulators.size() && m < g_maxModulators; ++m)
-				{
-					const std::shared_ptr<ChannelState>& destinationState = states.at(destination.id);
-					const std::vector<RenderSideChainSource>& sources = destination.modulators[m].sideChain;
-					for (size_t sourceIndex = 0; sourceIndex < sources.size() && sourceIndex < g_maxSideChainSources;
-						++sourceIndex)
-					{
-						const RenderSideChainSource& sideChain = sources[sourceIndex];
-						if (sideChain.channel != static_cast<int>(i))
-							continue;
-						if (sideChain.preFader && !tap)
-						{
-							tap = std::make_shared<PreFaderTap>(channelCount(channel.format));
-							fader->tapPreFader(tap, m_mutePreSends);
-						}
-						while (sendNode < desc.nodes.size() && desc.nodes[sendNode].kind != graph::NodeKind::Send)
-							++sendNode;
-						if (sendNode >= desc.nodes.size())
-							break; // no send node for it: the graph didn't make one
-						const size_t index = (((g_maxSlots + 1) + m) * g_maxSideChainSources) + sourceIndex;
-						ChannelState::SendGain& gainState = destinationState->sideChainSends[index];
-						const bool fromSilence =
-							gainState.destination != channel.id && state->played.load(std::memory_order_relaxed);
-						gainState.destination = channel.id;
-						desc.nodes[sendNode++].processor = std::make_shared<SideChainStrip>(
-							destinationState, index, sideChain.gain, sideChain.preFader ? tap : nullptr, fromSilence);
-					}
-				}
+					addSideChain(destination.id, destination.modulators[m].sideChain, g_maxSlots + 1 + m);
+				addSideChain(destination.id, destination.stripSideChain, ChannelState::g_stripSideChain);
 			}
 			for (const RenderBus& destination : snapshot.busses)
 				for (size_t slotIndex = 0; slotIndex < destination.slots.size(); ++slotIndex)
-					addSideChain(destination.id, destination.slots[slotIndex], slotIndex);
+					addSideChain(destination.id, destination.slots[slotIndex].sideChain, slotIndex);
 			// PFL: the channel's listen node reads its pre-fader tap, like its pre-fader sends do.
 			if (listenPreFader && listenChannels.count(channel.id) != 0)
 			{
@@ -5021,8 +5001,8 @@ namespace gnubase::engine
 			logging::warning("The audio device {} plays without inputs: {}", info.name, reason);
 		prepareRecorder();
 		m_loudness.prepare(m_device->format().sampleRate, keepMeasurement);
-		if (m_slots && !keepMeasurement)
-			m_slots->resetPeakLoads();
+		if (!keepMeasurement)
+			resetSideMeasurements();
 		m_recordSetup = {}; // its pre-record follows the device's sample rate
 		m_capturedInput.assign(static_cast<size_t>(m_device->format().inputChannels),
 			std::vector<float>(static_cast<size_t>(std::llround(captureSeconds * m_device->format().sampleRate))));
@@ -5090,8 +5070,7 @@ namespace gnubase::engine
 		{
 			// E.g. unplugged: the engine goes on without it, or on the fallback, and tries again until it returns.
 			closeDevice();
-			if (m_slots)
-				m_slots->resetPeakLoads(); // the measurement ends with the device
+			resetSideMeasurements(); // the measurement ends with the device
 			if (!lost)
 			{
 				logging::warning(
@@ -5557,8 +5536,7 @@ namespace gnubase::engine
 		m_multiProcessing = multiProcessing;
 		m_threads = static_cast<size_t>(threads);
 		clearPerformance(); // threads that are dropped and added again would resume their old averages
-		if (m_slots)
-			m_slots->resetPeakLoads();
+		resetSideMeasurements();
 		m_workers.reset(); // a new try at real-time priority
 		if (!m_device)
 			return;
@@ -5714,6 +5692,13 @@ namespace gnubase::engine
 		publishPerformance(PerformanceData{});
 	}
 
+	void AudioEngine::resetSideMeasurements()
+	{
+		m_diskDropoutsBefore = m_playback.dropouts();
+		if (m_slots)
+			m_slots->resetPeakLoads();
+	}
+
 	Json AudioEngine::resetPerformance()
 	{
 		// Read once, so that a dropout reported meanwhile counts in the measurement that ends or in the new one.
@@ -5721,8 +5706,7 @@ namespace gnubase::engine
 		Json ended = performance(deviceOverloads);
 		m_deviceOverloadsBefore = deviceOverloads;
 		m_deviceOverloadsKept = 0;
-		if (m_slots)
-			m_slots->resetPeakLoads();
+		resetSideMeasurements();
 		if (m_device && m_device->running())
 		{
 			m_resetPerformance.store(true, std::memory_order_release); // the audio thread owns the meter
@@ -5759,7 +5743,7 @@ namespace gnubase::engine
 			{"threads", threads}, {"prefetchLoad", data.prefetchLoad()},
 			{"prefetchThreads", std::move(prefetchThreads)}, {"prefetchDropouts", data.prefetchDropouts},
 			{"jitter", data.jitter}, {"maxJitter", data.maxJitter}, {"diskLoad", m_playback.diskLoad()},
-			{"diskDropouts", m_playback.dropouts()}, {"blockSize", blockSize},
+			{"diskDropouts", m_playback.dropouts() - m_diskDropoutsBefore}, {"blockSize", blockSize},
 			{"deadline", m_device ? blockSize / format.sampleRate : 0.0}};
 	}
 
@@ -6071,9 +6055,9 @@ namespace gnubase::engine
 				"setting is off; prefetchDropouts: blocks of a channel or bus that were silent because such a thread "
 				"was late; jitter: how far the time "
 				"between two blocks' starts is off the block's duration, in seconds, averaged over about 0.3 s, and "
-				"maxJitter: the most. Average, peak, overloads, prefetchDropouts, cycles and maxJitter count since the "
-				"last audio.resetPerformance, also across audio.reset; everything starts over with "
-				"a new device or new processing threads. "
+				"maxJitter: the most. Average, peak, overloads, prefetchDropouts, cycles, maxJitter and diskDropouts "
+				"count since the last audio.resetPerformance, also across audio.reset; everything starts over with a "
+				"new device or new processing threads. "
 				"diskLoad: how far the disk stream furthest behind has run empty, 0 to 1; diskDropouts: frames of "
 				"audio track playback that were silent because a disk stream was late. blockSize: the device's "
 				"block size in frames and deadline: how long it plays, in seconds, which processing it may take; 0 "
@@ -6117,11 +6101,10 @@ namespace gnubase::engine
 		engine.registerCommand(
 			{"audio.resetPerformance", 1,
 				"Starts a new performance measurement, like clicking the overload indicator: clears the peak, the "
-				"average, the overloads, prefetchDropouts, the cycles, maxJitter and the peaks of plugin.performance; "
-				"the averaged loads "
-				"and the history go on. Immediately while the device is stopped, "
-				"otherwise with its next block. Returns the measurement that ended, as audio.performance does, and "
-				"sends it as the event audio.performanceReset.",
+				"average, the overloads, prefetchDropouts, the cycles, maxJitter, the disk dropouts and the peaks of "
+				"plugin.performance; the averaged loads and the history go on. Immediately while the device is "
+				"stopped, otherwise with its next block. Returns the measurement that ended, as audio.performance "
+				"does, and sends it as the event audio.performanceReset.",
 				noParameters(), performanceSchema, false},
 			[this](CommandContext& context)
 			{

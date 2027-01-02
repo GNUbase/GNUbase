@@ -32,6 +32,7 @@
 #include "ui/modulatorspanel.h"
 #include "ui/onscreenkeyboard.h"
 #include "ui/pannerview.h"
+#include "ui/performancemonitor.h"
 #include "ui/pluginproblems.h"
 #include "ui/poolpanel.h"
 #include "ui/projectfiles.h"
@@ -236,6 +237,16 @@ namespace gnubase::app
 		// engine API.
 		void toggleHeadTracking();
 		ui::WindowId headTrackingWindow() const { return m_headTrackingWindow; }
+		// Opens the audio performance monitor (#3335, resources/ui/performance-monitor.rml,
+		// docs/features/performance.md) or closes it if it is open: the UI command window.performanceMonitor. Returns
+		// it, or null when it closed it. Throws std::runtime_error if the document can't be loaded.
+		ui::PerformanceMonitor* togglePerformanceMonitor();
+		// The performance monitor while its window is open, or null.
+		ui::PerformanceMonitor* performanceMonitor()
+		{
+			return m_shell.find(m_performanceMonitorWindow) != nullptr ? m_performanceMonitor.get() : nullptr;
+		}
+		ui::WindowId performanceMonitorWindow() const { return m_performanceMonitorWindow; }
 		// Shows a MIDI device's panels (#877, resources/ui/midi-device-panel.rml) in their window, which it opens or
 		// brings to the front.
 		void openDevicePanel(const std::string& device, const std::string& panel = std::string());
@@ -381,6 +392,7 @@ namespace gnubase::app
 		const ui::StringTable& strings() const { return m_strings; }
 
 		ui::Shell& shell() { return m_shell; }
+		ui::SdlWindowSystem& windows() { return m_windows; }
 		ui::Window& mainWindow() { return m_main; }
 		ui::RmlUi& rmlui() { return m_rmlui; }
 		scripting::Runtime& lua() { return m_lua; }
@@ -466,6 +478,7 @@ namespace gnubase::app
 		// and closes with it. Its window grows for a menu that opens in it, and gets its bounds back afterwards.
 		struct PluginEditorHeader
 		{
+			std::string name; // the plugin's
 			bool floating = false;
 			bool shown = true;
 			std::optional<ui::Rect> frame;  // the frame window's outer rectangle
@@ -796,6 +809,8 @@ namespace gnubase::app
 		void showExtensionPanel();
 		// True while an editor lies over the panel, which has to follow the windows' order.
 		bool followExtensions();
+		// After a click into the editor there: brings its window to the front if the click doesn't.
+		void raiseExtension();
 		ui::SelectedExtension selectedExtension(const std::vector<uint64_t>& events) const;
 		// After a drag took events from a track with an extension to one without: asks whether to bounce them (p. 707).
 		void leftExtension(std::vector<uint64_t> events);
@@ -919,6 +934,8 @@ namespace gnubase::app
 		ui::WindowId m_mappingAssistantWindow = 0;
 		std::unique_ptr<ui::RemoteControlEditorWindow> m_remoteEditor;
 		ui::WindowId m_remoteControlEditorWindow = 0;
+		std::unique_ptr<ui::PerformanceMonitor> m_performanceMonitor;
+		ui::WindowId m_performanceMonitorWindow = 0;
 		std::unique_ptr<ui::VideoPlayer> m_videoPlayer;
 		ui::WindowId m_videoPlayerWindow = 0;
 		std::optional<ui::Subscription> m_videoSettingsChanged; // settings.changed of video.settings, while open
@@ -1019,6 +1036,7 @@ namespace gnubase::app
 		ui::Subscription m_pluginEditorHidden;        // plugin.editorHidden
 		ui::Subscription m_pluginEditorFrame;         // plugin.editorFrame
 		ui::Subscription m_pluginEditorPressed;       // plugin.editorPressed
+		ui::Subscription m_extensionEditorPressed;    // extension.editorPressed
 		ui::Subscription m_pluginEditorKey;           // plugin.editorKey
 		ui::Subscription m_pluginEditorResized;       // plugin.editorResized
 		ui::Subscription m_pluginHostMenuOpened;      // plugin.hostMenu
@@ -1039,6 +1057,7 @@ namespace gnubase::app
 		std::map<ui::WindowId, std::unique_ptr<ui::MainMenu>> m_windowMenus;
 		Rml::ObserverPtr<Rml::Element> m_audioConnections;
 		Rml::ObserverPtr<Rml::Element> m_addBus;
+		Rml::ObserverPtr<Rml::Element> m_createMidiDevice;
 
 		Rml::ObserverPtr<Rml::Element> m_studioSetup; // the open studio setup dialog's document
 		uint64_t m_quickControlRemoteFocus = 0;       // the track last sent to quickControl.remoteFocus

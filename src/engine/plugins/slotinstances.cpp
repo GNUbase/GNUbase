@@ -1615,6 +1615,18 @@ namespace gnubase::engine::plugins
 								instance->editorEpoch = epoch;
 								instance->guiOpen = true;
 							}
+							// A frame that the window manager placed just before the editor was known here:
+							// guiFrameMoved didn't take that.
+							plugin::EditorArea bounds;
+							if (auto* frame = plugin::extension<plugin::GuiFrame>(processor->plugin()); result.ok &&
+								!result.frame && !result.floating && !result.docked && frame != nullptr &&
+								frame->guiFrameBounds(bounds))
+							{
+								const std::scoped_lock lock(instance->mutex);
+								if (instance->editor)
+									instance->editor->frame = bounds;
+								result.frame = bounds;
+							}
 						}
 						promise->set_value(std::move(result));
 					}

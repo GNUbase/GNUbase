@@ -706,8 +706,9 @@ namespace gnubase::engine
 		// The gains of the side-chain sources (#74) of the slots on this channel, by the slot's index times
 		// g_maxSideChainSources plus the source's index in the slot; the hosted instrument slot uses the index
 		// g_maxSlots. A modulator's side-chain sources (#187) come after those, by the modulator's place among the
-		// channel's times g_maxSideChainSources plus the source's index.
-		std::array<SendGain, (g_maxSlots + 1 + g_maxModulators) * g_maxSideChainSources> sideChainSends;
+		// channel's times g_maxSideChainSources plus the source's index, and the strip's (#3370) after them.
+		static constexpr size_t g_stripSideChain = g_maxSlots + 1 + g_maxModulators;
+		std::array<SendGain, (g_stripSideChain + 1) * g_maxSideChainSources> sideChainSends;
 	};
 
 	// A channel's audio before its fader, after the strip's sections, for its pre-fader sends: the channel's strip
@@ -900,6 +901,9 @@ namespace gnubase::engine
 			m_midiOutput = output;
 			m_sentAgain = graph::EventBuffer(graph::g_maxEventsPerBlock);
 		}
+		// Command thread, before the graph compiles: the strip runs an external instrument, whose MIDI leaves on this
+		// output slot (MidiPorts::outputSlot). Its patch goes out again with another one.
+		void playsToPort(int slot) { m_midiOutput = static_cast<ObjectId>(slot) + 1; }
 		// Command thread, before the graph compiles, on the strip of a MIDI track's send to another instrument track:
 		// the send's ProcessEvent::send. Silencing the track ends what the send holds there, not what others do.
 		void playsSend(uint32_t send) { m_send = send; }
@@ -965,7 +969,7 @@ namespace gnubase::engine
 		std::vector<graph::ProcessEvent> m_channelKinds;    // see chasedWhenHeard
 		std::shared_ptr<const MidiSequencer> m_chaser;
 		uint64_t m_project = 0;                        // see playsProject
-		ObjectId m_midiOutput = 0;                     // this graph's MIDI destination (playsMidiTrack)
+		ObjectId m_midiOutput = 0;                     // this graph's MIDI destination (playsMidiTrack, playsToPort)
 		uint32_t m_send = 0;                           // see playsSend
 		std::vector<float> m_midiLevel;                // a block of meterMidi's levels, on a MIDI track's strip
 		std::shared_ptr<SoundPortEvents> m_soundPorts; // see playsSoundPorts

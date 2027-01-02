@@ -724,6 +724,8 @@ namespace gnubase::engine
 		Json resetPerformance();
 		// Command thread, while no block runs: the next measurement starts from nothing.
 		void clearPerformance();
+		// Command thread: the disk's dropouts and the plugins' peaks, which the meter doesn't have, start over.
+		void resetSideMeasurements();
 		void publishPerformance(const PerformanceData& data);
 		Json performanceHistory(const Json& parameters) const;
 		audio::DummyDevice& requireDummy();
@@ -1404,6 +1406,7 @@ namespace gnubase::engine
 		bool m_midiWasPlaying = false;        // audio thread: playing or counting in in the preceding block
 		uint64_t m_deviceOverloadsBefore = 0; // the device's overloads when the measurement started
 		uint64_t m_deviceOverloadsKept = 0;   // the dropouts of the devices before an audio.reset
+		uint64_t m_diskDropoutsBefore = 0;    // m_playback's dropouts when the measurement started
 
 		// The cue thread, while the device runs in real time. It reads the transport's settings and play state from
 		// m_cueState, which the command thread updates.

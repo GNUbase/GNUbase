@@ -85,6 +85,8 @@ namespace gnubase::engine
 			const Clip& clip, ObjectId event, double scale, const std::optional<plugin::EditorArea>& area);
 		// Docks the clip's open editor over the area, or without one makes it a window of its own.
 		void place(ObjectId clip, const std::optional<plugin::EditorArea>& area);
+		// Another UI scale for the open editors of a plugin.
+		void setScale(const std::string& plugin, double scale);
 		// Whether that instance is still the clip's.
 		bool has(ObjectId clip, uint64_t instance) const;
 		// Why the clip's plugin couldn't be made, or an empty string.
@@ -93,7 +95,8 @@ namespace gnubase::engine
 		void close(ObjectId clip, bool discard);
 		// The edits that the plugins reported since: each starts a job.
 		void update();
-		// Announces the editors that closed since, also those whose plugin failed or whose extension is gone. The
+		// Announces the editors that closed since, also those whose plugin failed or whose extension is gone, and the
+		// presses in editors. The
 		// engine calls it after every command, so that none is mistaken for the clip's next editor.
 		void announceClosed(CommandContext& context);
 		// An edit's job for that instance is done.

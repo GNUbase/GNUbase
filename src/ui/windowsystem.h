@@ -37,7 +37,8 @@ namespace gnubase::ui
 		bool focusable = true;      // false: clicks don't take the keyboard focus, e.g. the plugin editor's header
 		// In the layer of the plugin editors' frames, which the plugin hosts keep in front (#69): topmost while GNUbase
 		// or one of its plugin hosts is the active application, otherwise right behind the active one's window, and put
-		// away while every window GNUbase shows is minimized. For a header glued to a frame.
+		// away while every window GNUbase shows is minimized. On macOS it is put away while another application is the
+		// active one, and on Linux it belongs to the window the user was in last. For a header glued to a frame.
 		bool frameLayer = false;
 	};
 
@@ -90,6 +91,7 @@ namespace gnubase::ui
 		DisplaysChanged,  // a monitor was connected, disconnected, moved or changed its scale
 		Quit,             // the application should quit, e.g. Cmd+Q or the last window closed by the OS
 		SignalQuit,       // SIGINT or SIGTERM: quit after an auto save, without asking
+		DisplayLost,      // the display server is gone, and every window with it: the same, and draw no more
 		FilesDropped,     // files were dragged from elsewhere and dropped on the window
 		FileDialogClosed, // a file dialog was answered, cancelled or failed
 		Wake,             // another thread asked the UI thread to wake up (wake), e.g. for work it posted
@@ -238,10 +240,10 @@ namespace gnubase::ui
 		// is in front; elsewhere only a minimized one counts.
 		virtual bool covered(WindowId window, const Rect& area) const = 0;
 
-		// What the layer of the plugin editors' frames did with the window (WindowSpec::frameLayer): Windows tells when
-		// another application is the active one and when GNUbase's windows are minimized, as the plugin hosts hear it
-		// for their frames (docs/features/plugin-editor-windows.md). Nothing elsewhere, where there are no frames over
-		// it: the header shows on Windows only.
+		// What the layer of the plugin editors' frames did with the window (WindowSpec::frameLayer): Windows and macOS
+		// tell when another application is the active one and when GNUbase's windows are minimized, as the plugin hosts
+		// hear it for their frames (docs/features/plugin-editor-windows.md). Nothing on Linux, where the window manager
+		// does that for the windows of a parent.
 		virtual FrameLayerState frameLayer(WindowId window) const = 0;
 
 		// The size of what the window shows, in pixels.
