@@ -24,6 +24,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -207,7 +208,7 @@ namespace gnubase::ui
 		bool isBus(uint64_t track) const;
 		const std::vector<double>& laneTops() const { return m_laneTops; }
 		// A track's height: its own, at least g_inPlaceHeight while its in-place editor is open. Its lanes (#99) have
-		// its own height.
+		// its own height unless they have one of their own (laneHeight).
 		double trackHeight(uint64_t track) const;
 		double ownHeight(uint64_t track) const;
 		void setTrackHeight(uint64_t track, double height);
@@ -219,6 +220,11 @@ namespace gnubase::ui
 		// The heights tracks have of their own, by track, and replacing them all (the project's, trackLayout.get).
 		const std::map<uint64_t, double>& ownTrackHeights() const { return m_heights; }
 		void setOwnTrackHeights(std::map<uint64_t, double> heights);
+		// The same for the heights of a track's lanes (#3371, reference manual p. 227), by track and lane.
+		using LaneHeights = std::map<std::pair<uint64_t, int>, double>;
+		double laneHeight(uint64_t track, int lane) const;
+		const LaneHeights& ownLaneHeights() const { return m_laneHeights; }
+		void setOwnLaneHeights(LaneHeights heights);
 		void setHiddenTracks(std::set<uint64_t> tracks);
 		// The tracks whose in-place editors are open (#131, ui/inplaceeditor.h): they are at least g_inPlaceHeight
 		// high, for the editor over their lane.
@@ -804,7 +810,11 @@ namespace gnubase::ui
 			uint64_t track = 0;
 			bool linear = false; // its track's time base
 			bool midi = false;   // a MIDI part
-			bool video = false;  // a video event (#198)
+			// Audio events and audio parts: where it is in the track's stack, higher in front, whatever is soloed: not
+			// behind the others as a muted one that hides nothing, its place (front), rank and id.
+			using Place = std::tuple<bool, uint64_t, int64_t, uint64_t>;
+			Place place;
+			bool video = false; // a video event (#198)
 		};
 
 		void ProcessEvent(Rml::Event& event) override;
@@ -1020,6 +1030,11 @@ namespace gnubase::ui
 		// Fills the context menu's To Front submenu (reference manual p. 226) with the events that overlap at x and y
 		// on their track, by name, the one in front first; it is hidden where fewer than two do.
 		void showToFrontMenu(double x, double y);
+		// Fills the event display's Set to Region submenu with the regions of the clip of the audio event at a point
+		// (reference manual p. 226), or hides it without any.
+		void showRegionMenu(double x, double y);
+		// Fills a menu with them; whether at least two overlap there.
+		bool fillToFrontMenu(Rml::Element& menu, double x, double y);
 		void areaMove(Rml::Event& event, double dx, double dy);
 		// A Ctrl/Shift press left for a click: drags the pressed event once the drag starts.
 		void narrowToPressed();
@@ -1318,6 +1333,27 @@ namespace gnubase::ui
 		void toolMove(double x, double y);
 		void toolUp(double x, double y);
 		bool toolDoubleClick(double x, double y); // whether it took the double click
+		// Whether the display lane is a track's own, not one of its lanes (#99) or automation tracks.
+		bool ownLane(size_t lane) const;
+		// The comp tool (comptool.cpp, reference manual pp. 228-229): a press, a click released, and its pointer. A
+		// drag on a track's own lane moves the pressed take, or its edge, with the unlocked takes that start and end
+		// with it (takesWith), whatever their lanes.
+		bool compDown(double x, double y);
+		void compClick(double x);
+		std::string compPointer(double x, double y, const std::string& keys) const;
+		bool compSlips(const std::string& keys) const; // whether a drag with the keys slips the takes' content
+		std::vector<uint64_t> takesWith(const Shown& take) const;
+		// Brings a take to the front, or one on a lane that is in front already back: an audio take behind the others,
+		// while a MIDI part is muted.
+		void bringTakeToFront(const Shown& take);
+		// With the object selection tool, the take whose handle in the middle of its lower border is there (reference
+		// manual pp. 226, 228), and a click on it: on a lane it brings the take to the front, on the track's own lane
+		// it opens the document's menu #to-front-menu with the events stacked there.
+		const Shown* takeHandleAt(double x, double y) const;
+		bool hasTakeHandle(const Shown& take) const;
+		// Shows the handle of the take under the mouse (.take-handle) while the object selection tool would use it.
+		void showTakeHandle();
+		void takeHandleClick();
 		// The selection range's edges, of which a press just inside one drags it, with the range tool and no Shift.
 		enum class RangeEdge : uint8_t
 		{
@@ -1560,6 +1596,7 @@ namespace gnubase::ui
 		std::set<uint64_t> m_inPlaceToolbars;   // showInPlaceToolbar's, of those
 		std::vector<double> m_laneTops = {0.0};
 		std::map<uint64_t, double> m_heights; // set by setTrackHeight, before zoom
+		LaneHeights m_laneHeights;            // set by setOwnLaneHeights, before zoom
 		std::set<uint64_t> m_hidden;
 		engine::Json m_project;
 		uint64_t m_loads = 0;
@@ -1698,8 +1735,11 @@ namespace gnubase::ui
 		// A Ctrl/Shift press whose keys are also a drag's tool modifier, e.g. Copy (#474): a click adds the pressed
 		// event to the selection or takes it out, a drag narrows the selection to it first (#1018).
 		bool m_clickToggles = false;
-		double m_dragLaneY = 0.0; // where a drag of events started, in dp from the top of the first lane
-		double m_end = 0.0;       // of the last event
+		std::vector<uint64_t> m_compTakes; // what a drag of the comp tool selects and moves or sizes, once it starts
+		bool m_takeHandle = false;         // the press is on a take's handle (takeHandleAt)
+		uint64_t m_regionEvent = 0;        // the audio event whose regions the Set to Region submenu lists
+		double m_dragLaneY = 0.0;          // where a drag of events started, in dp from the top of the first lane
+		double m_end = 0.0;                // of the last event
 		double m_length = g_defaultProjectLength; // the project setup's
 		bool m_loading = false;
 		bool m_stale = false;
@@ -1821,6 +1861,7 @@ namespace gnubase::ui
 		int64_t m_linePeriods = 1;                      // the line tool's period, in grid steps (Shift, p. 874)
 		Rml::Element* m_automationArea = nullptr;       // the curves, a .automation-lane each
 		Rml::Element* m_editor = nullptr;               // .automation-editor around the selected points
+		Rml::Element* m_takeHandleMark = nullptr;       // .take-handle, the handle of the take under the mouse
 		Rml::Element* m_scaleHandle = nullptr;          // .automation-scale, a segment's vertical scaling handle
 		Rml::Element* m_curveEditor = nullptr; // .volume-curve-editor around the selected curve points (p. 400)
 		AutomationGesture m_gesture = AutomationGesture::None;
