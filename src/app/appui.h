@@ -486,6 +486,7 @@ namespace gnubase::app
 			ui::WindowId window = 0;        // its window, while open and shown
 		};
 		void updatePluginEditorHeader(uint64_t slot);
+		std::string pluginNameOf(uint64_t slot) const; // of an insert slot; empty for others
 		// On native Wayland, tells the engine which window the plugins' editors stay in front of: the one the user was
 		// in last (plugin.setEditorOwner).
 		void updateEditorOwner();

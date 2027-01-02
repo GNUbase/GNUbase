@@ -1199,14 +1199,27 @@ namespace gnubase::app
 		m_binding.send("editor.suspend", {{"suspended", suspended}});
 	}
 
+	std::string AppUi::pluginNameOf(uint64_t slot) const
+	{
+		if (m_eventDisplay == nullptr || !m_eventDisplay->project().is_object())
+			return {};
+		for (const engine::Json& each : m_eventDisplay->project().value("slots", engine::Json::array()))
+			if (each.value("id", uint64_t{0}) == slot)
+				return each.value("name", std::string());
+		return {};
+	}
+
 	void AppUi::updatePluginEditorHeader(uint64_t slot)
 	{
 		const auto found = m_pluginEditorHeaders.find(slot);
 		if (found == m_pluginEditorHeaders.end())
 			return;
 		PluginEditorHeader& header = found->second;
+		// On native Wayland no window can be glued to another one, and no process knows where the frame is: the header
+		// is a window with a title bar of its own there, in front of GNUbase's as the frame is.
+		const bool glued = m_windows.windowPositionsKnown();
 		const bool wanted = m_openPluginEditors.count(slot) != 0 && header.shown && !header.floating &&
-			header.frame.has_value() && header.frame->width > 0 && header.frame->height > 0;
+			(!glued || (header.frame.has_value() && header.frame->width > 0 && header.frame->height > 0));
 		if (!wanted)
 		{
 			if (header.window != 0)
@@ -1221,7 +1234,8 @@ namespace gnubase::app
 			header.bottom = 0.0F;
 			return;
 		}
-		const ui::Rect bounds = pluginEditorHeaderBounds(*header.frame);
+		const std::optional<ui::Rect> bounds =
+			glued ? std::optional(pluginEditorHeaderBounds(*header.frame)) : std::nullopt;
 		if (header.window != 0 && m_shell.find(header.window) == nullptr)
 		{
 			header.window = 0; // the user closed it, and the menu that was open with it
@@ -1233,11 +1247,15 @@ namespace gnubase::app
 			ui::WindowSpec spec;
 			spec.title = m_strings.text("pluginHeader.title");
 			spec.bounds = bounds;
+			spec.size = {720, 32};
 			spec.place = false;
-			spec.borderless = true;
+			spec.borderless = glued;
 			spec.utility = true;
 			spec.focusable = false;
 			spec.frameLayer = true;
+			if (!glued)
+				if (const std::string plugin = pluginNameOf(slot); !plugin.empty())
+					spec.title = plugin;
 			spec.hidden = m_hidden;
 			const ui::Window& window = m_shell.open(spec);
 			Rml::ElementDocument* document =
@@ -1254,14 +1272,16 @@ namespace gnubase::app
 			header.window = window.id();
 			return;
 		}
+		if (!bounds)
+			return;
 		// A menu that grew the window keeps it grown while it is open, and the frame may move meanwhile: the window
 		// follows it, with the room the menu asked for.
-		ui::Rect shown{bounds};
+		ui::Rect shown{*bounds};
 		const ui::Window* window = m_shell.find(header.window);
 		if (header.normal && window != nullptr)
 		{
-			header.normal = bounds;
-			shown = pluginEditorHeaderMenuBounds(bounds, header.bottom, window->context().GetDimensions().y);
+			header.normal = *bounds;
+			shown = pluginEditorHeaderMenuBounds(*bounds, header.bottom, window->context().GetDimensions().y);
 		}
 		const ui::Rect current = m_shell.bounds(header.window);
 		if (!(current == shown))
@@ -1430,7 +1450,9 @@ namespace gnubase::app
 				  PluginEditorHeader& header = m_pluginEditorHeaders[slot];
 				  header.floating = data.value("floating", false);
 				  header.shown = data.value("shown", true);
-				  header.frame = editorFrameOf(data);
+				  // On X11 the window manager may place the frame later, and plugin.editorFrame may come first.
+				  if (const std::optional<ui::Rect> frame = editorFrameOf(data))
+					  header.frame = frame;
 				  m_shell.post([this, slot] { updatePluginEditorHeader(slot); });
 			  })),
 		  m_pluginEditorClosed(m_binding.on("plugin.editorClosed",

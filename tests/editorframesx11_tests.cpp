@@ -193,6 +193,14 @@ namespace
 			XSetInputFocus(m_display, window, RevertToParent, CurrentTime);
 			XFlush(m_display);
 		}
+		// The left mouse button, where the pointer then is.
+		void click(int x, int y) const
+		{
+			XTestFakeMotionEvent(m_display, -1, x, y, CurrentTime);
+			XTestFakeButtonEvent(m_display, 1, True, CurrentTime);
+			XTestFakeButtonEvent(m_display, 1, False, CurrentTime);
+			XFlush(m_display);
+		}
 		Window focus() const
 		{
 			Window window = None;
@@ -272,13 +280,27 @@ namespace
 			const std::scoped_lock lock(m_mutex);
 			return m_sizes;
 		}
+		void guiFrameMoved(int32_t x, int32_t y, uint32_t width, uint32_t height) override
+		{
+			const std::scoped_lock lock(m_mutex);
+			m_bounds = {x, y, width, height};
+		}
+		// The frame's outer rectangle as it was told last.
+		plugin::EditorArea bounds() const
+		{
+			const std::scoped_lock lock(m_mutex);
+			return m_bounds;
+		}
+		void guiFramePressed() override { ++presses; }
 
 		std::atomic<int> closed{0}; // 1: closed, 2: closed and destroyed
+		std::atomic<int> presses{0};
 
 	private:
 		mutable std::mutex m_mutex;
 		std::vector<plugin::KeyEvent> m_keys;
 		std::vector<Size> m_sizes;
+		plugin::EditorArea m_bounds;
 	};
 
 	// A plugin in a host process on a new X server, with a window of GNUbase's, which is this process.
@@ -428,6 +450,36 @@ TEST_CASE("an X11 frame stays in front of the window of GNUbase's that was activ
 	f.x.listWindows({other});
 	CHECK(eventually([&] { return f.x.transientFor(frame) == None; }));
 	CHECK(f.x.shows(frame));
+}
+
+TEST_CASE("the engine hears where an X11 frame is and of clicks into it", "[integration]")
+{
+	Fixture f;
+	const Window frame = f.open();
+	auto* const frames = plugin::extension<plugin::GuiFrame>(*f.remote);
+	REQUIRE(frames != nullptr);
+	plugin::EditorArea bounds;
+	REQUIRE(frames->guiFrameBounds(bounds));
+	CHECK(bounds == plugin::EditorArea{-32000, -32000, 640, 480});
+	XMoveWindow(f.x.display(), frame, 100, 200);
+	XFlush(f.x.display());
+	CHECK(eventually([&] { return f.host.bounds() == plugin::EditorArea{100, 200, 640, 480}; }));
+
+	// The window manager's borders count: left, right, top and bottom.
+	f.x.setValues(frame, "_NET_FRAME_EXTENTS", XA_CARDINAL, {2, 3, 20, 4});
+	CHECK(eventually([&] { return f.host.bounds() == plugin::EditorArea{98, 180, 645, 504}; }));
+	REQUIRE(f.gui->guiSetSize(800, 600));
+	CHECK(eventually([&] { return f.host.bounds() == plugin::EditorArea{98, 180, 805, 624}; }));
+
+	// The view gets its clicks itself, and the frame hears of them all the same.
+	f.x.click(150, 250);
+	CHECK(eventually([&] { return f.host.presses == 1; }));
+	f.x.click(1200, 1000); // beside it
+	f.x.click(150, 250);
+	CHECK(eventually([&] { return f.host.presses == 2; }));
+	REQUIRE(f.gui->guiHide());
+	CHECK(!frames->guiFrameBounds(bounds));
+	CHECK(f.host.presses == 2);
 }
 
 TEST_CASE("resizing and closing an X11 frame reaches the plugin and the engine", "[integration]")

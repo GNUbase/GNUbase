@@ -922,6 +922,8 @@ namespace gnubase::plugin::remote
 			const bool result = type == Message::GuiShow ? showEditor(*gui) : gui->guiHide();
 			if (type == Message::GuiHide && m_frame)
 				m_frame->hide();
+			if (type == Message::GuiHide && m_floating)
+				m_floating->hidden();
 			reply.u8(result ? 1 : 0);
 			return true;
 		}

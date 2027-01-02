@@ -9,6 +9,7 @@
 #include "pluginhost/keyusages.h"
 
 #include <algorithm>
+#include <cmath>
 #include <map>
 #include <memory>
 #include <string>
@@ -23,15 +24,18 @@ using gnubase::plugin::WindowApi;
 using gnubase::plugin::WindowHandle;
 using gnubase::plugin::remote::EditorFrame;
 using gnubase::plugin::remote::EditorFrameListener;
+using gnubase::plugin::remote::FloatingEditor;
 
 namespace
 {
 	class MacFrame;
+	class MacFloating;
 }
 
 @interface GNUbaseEditorPanel : NSPanel
 @property(nonatomic) BOOL placed; // it stays where it is put, also where no monitor shows it: AppKit doesn't move it
 @property(nonatomic, copy) void (^onKey)(NSEvent* event); // a key that no view uses
+@property(nonatomic, copy) void (^onPress)(); // a mouse button went down in it
 @end
 
 @implementation GNUbaseEditorPanel
@@ -60,6 +64,9 @@ namespace
 // panel that has the keys already gives its view every click.
 - (void)sendEvent:(NSEvent*)event
 {
+	if (event.type == NSEventTypeLeftMouseDown || event.type == NSEventTypeRightMouseDown ||
+		event.type == NSEventTypeOtherMouseDown)
+		self.onPress();
 	if (event.type == NSEventTypeLeftMouseDown && !self.keyWindow &&
 		NSPointInRect(event.locationInWindow, self.contentView.frame))
 		[self makeKeyWindow];
@@ -79,6 +86,23 @@ namespace
 }
 @end
 
+// The last one that a key goes to which the views of a floating editor's window, and the window, don't use.
+@interface GNUbaseKeyReceiver : NSResponder
+@property(nonatomic, copy) void (^onKey)(NSEvent* event);
+@end
+
+@implementation GNUbaseKeyReceiver
+- (void)keyDown:(NSEvent*)event
+{
+	self.onKey(event);
+}
+
+- (void)keyUp:(NSEvent*)event
+{
+	self.onKey(event);
+}
+@end
+
 @interface GNUbaseEditorPanelDelegate : NSObject <NSWindowDelegate>
 @property(nonatomic) MacFrame* frame;
 @end
@@ -93,7 +117,11 @@ namespace
 	pid_t g_engine = 0;
 	bool g_minimized = false; // every window GNUbase shows is minimized, and the frames are hidden with them
 	int g_minimizedToken = NOTIFY_TOKEN_INVALID;
+	// GNUbase is the active application, but the user switched to a space without a window of its. The frames, which
+	// come along to every space for the one of a window in full screen, would be alone there.
+	bool g_alone = false;
 	std::vector<MacFrame*> g_frames;
+	std::vector<MacFloating*> g_floating;
 
 	// Whether GNUbase or one of its plugin hosts, a bridge too, is the active application.
 	bool gnubaseActive()
@@ -107,8 +135,13 @@ namespace
 			[other.URLByDeletingLastPathComponent isEqual:own.URLByDeletingLastPathComponent];
 	}
 
+	bool framesShow()
+	{
+		return !g_visible || (gnubaseActive() && !g_alone);
+	}
+
 	// The window of GNUbase's that is in front at the area of the desktop, whose origin is the primary monitor's upper
-	// left corner; 0 if none shows there.
+	// left corner; 0 if none shows there. Only windows on a space that shows count.
 	NSInteger engineWindowAt(CGRect area)
 	{
 		NSArray* const windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
@@ -126,6 +159,65 @@ namespace
 		return 0;
 	}
 
+	// The keys that an editor has no use for, on their way to GNUbase.
+	class KeysToEngine
+	{
+	public:
+		explicit KeysToEngine(EditorFrameListener& listener) : m_listener(listener) {}
+
+		void key(NSEvent* event)
+		{
+			gnubase::plugin::KeyEvent key;
+			const bool iso = KBGetLayoutType(LMGetKbdType()) == kKeyboardISO;
+			key.scancode = gnubase::pluginhost::usageOfMacKeyCode(event.keyCode, iso);
+			if (key.scancode == 0)
+				return;
+			key.down = event.type == NSEventTypeKeyDown;
+			if (!key.down && m_held.erase(key.scancode) == 0)
+				return; // GNUbase didn't get the press
+			// The character on the key, whatever the modifiers make of it: key commands are bound to that. Keys such as
+			// the arrows and F1 have control characters or ones of AppKit's own, which are none.
+			NSString* const characters = [event charactersByApplyingModifiers:0];
+			const unichar character = characters.length == 1 ? [characters characterAtIndex:0] : 0;
+			if (character >= 0x20 && character != 0x7F && character < 0xD800)
+				key.character = character;
+			const auto held = [event, &key](NSEventModifierFlags flag, uint32_t modifier)
+			{
+				if ((event.modifierFlags & flag) != 0)
+					key.modifiers |= modifier;
+			};
+			held(NSEventModifierFlagShift, gnubase::plugin::KeyEvent::Shift);
+			held(NSEventModifierFlagControl, gnubase::plugin::KeyEvent::Control);
+			held(NSEventModifierFlagOption, gnubase::plugin::KeyEvent::Alt);
+			held(NSEventModifierFlagCommand, gnubase::plugin::KeyEvent::Command);
+			key.repeat = key.down && event.ARepeat;
+			if (key.down)
+				m_held[key.scancode] = key.character;
+			m_listener.frameKey(key);
+		}
+
+		// Another window gets the keys from now on, their releases too.
+		void release()
+		{
+			while (!m_held.empty())
+				release(m_held.begin()->first);
+		}
+
+	private:
+		void release(uint32_t scancode)
+		{
+			gnubase::plugin::KeyEvent key;
+			key.scancode = scancode;
+			key.character = m_held[scancode];
+			key.down = false;
+			m_held.erase(scancode);
+			m_listener.frameKey(key);
+		}
+
+		EditorFrameListener& m_listener;
+		std::map<uint32_t, uint32_t> m_held; // the keys GNUbase got, which are down: characters by scancode
+	};
+
 	class MacFrame final : public EditorFrame
 	{
 	public:
@@ -140,12 +232,19 @@ namespace
 			m_panel.hidesOnDeactivate = NO; // the host process is never the active application
 			m_panel.floatingPanel = YES;
 			m_panel.placed = !g_visible;
+			// Also over GNUbase's window in full screen, which has a space of its own, and back: a window of another
+			// process only comes to that space if it can come to all of them.
+			m_panel.collectionBehavior =
+				NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
 			m_panel.contentView = [[GNUbaseEditorContent alloc] initWithFrame:m_panel.contentView.frame];
 			if (NSString* const text = [NSString stringWithUTF8String:title.c_str()]; text != nil)
 				m_panel.title = text;
 			m_delegate.frame = this;
 			m_panel.onKey = ^(NSEvent* event) {
 			  key(event);
+			};
+			m_panel.onPress = ^{
+			  pressed();
 			};
 			m_panel.delegate = m_delegate;
 			if (g_visible)
@@ -161,6 +260,8 @@ namespace
 			m_delegate.frame = nullptr;
 			m_panel.onKey = ^(NSEvent*) {
 			};
+			m_panel.onPress = ^{
+			};
 			m_panel.delegate = nil;
 			[m_panel orderOut:nil];
 			[m_panel close];
@@ -175,6 +276,26 @@ namespace
 		{
 			return {WindowApi::Cocoa,
 				static_cast<uint64_t>(reinterpret_cast<uintptr_t>((__bridge void*)m_panel.contentView)), {}};
+		}
+
+		// In points, from the upper left corner of the primary monitor, as SDL has GNUbase's windows.
+		bool bounds(gnubase::plugin::EditorArea& bounds) const override
+		{
+			const NSRect frame = m_panel.frame;
+			bounds.x = static_cast<int32_t>(std::lround(NSMinX(frame)));
+			bounds.y =
+				static_cast<int32_t>(std::lround(NSMaxY(NSScreen.screens.firstObject.frame) - NSMaxY(frame)));
+			bounds.width = static_cast<uint32_t>(std::lround(NSWidth(frame)));
+			bounds.height = static_cast<uint32_t>(std::lround(NSHeight(frame)));
+			return true;
+		}
+
+		// To the editor's header, which follows it.
+		void moved()
+		{
+			gnubase::plugin::EditorArea now;
+			if (m_shown && bounds(now))
+				m_listener.frameMoved(now.x, now.y, now.width, now.height);
 		}
 
 		void setSize(uint32_t width, uint32_t height) override
@@ -200,7 +321,7 @@ namespace
 		void show() override
 		{
 			m_shown = true;
-			order(!g_visible || gnubaseActive());
+			order(framesShow());
 		}
 
 		void hide() override
@@ -274,7 +395,7 @@ namespace
 						  display:YES];
 			}
 			m_setting = before;
-			order(!g_visible || gnubaseActive());
+			order(framesShow());
 			const NSSize content = m_panel.contentView.frame.size;
 			width = static_cast<uint32_t>(content.width);
 			height = static_cast<uint32_t>(content.height);
@@ -306,47 +427,28 @@ namespace
 
 		void closedByUser() { m_listener.frameClosed(); }
 
-		// A key that the editor has no use for.
-		void key(NSEvent* event)
+		// GNUbase closes its menus, and comes to the front if it isn't the active application but a docked editor that
+		// looks like a part of its window gets the click: then its window would take the keys, which the editor gets
+		// back (activated).
+		void pressed()
 		{
-			gnubase::plugin::KeyEvent key;
-			const bool iso = KBGetLayoutType(LMGetKbdType()) == kKeyboardISO;
-			key.scancode = gnubase::pluginhost::usageOfMacKeyCode(event.keyCode, iso);
-			if (key.scancode == 0)
-				return;
-			key.down = event.type == NSEventTypeKeyDown;
-			if (!key.down && m_held.erase(key.scancode) == 0)
-				return; // GNUbase didn't get the press
-			// The character on the key, whatever the modifiers make of it: key commands are bound to that. Keys such as
-			// the arrows and F1 have control characters or ones of AppKit's own, which are none.
-			NSString* const characters = [event charactersByApplyingModifiers:0];
-			const unichar character = characters.length == 1 ? [characters characterAtIndex:0] : 0;
-			if (character >= 0x20 && character != 0x7F && character < 0xD800)
-				key.character = character;
-			const auto held = [event, &key](NSEventModifierFlags flag, uint32_t modifier)
-			{
-				if ((event.modifierFlags & flag) != 0)
-					key.modifiers |= modifier;
-			};
-			held(NSEventModifierFlagShift, gnubase::plugin::KeyEvent::Shift);
-			held(NSEventModifierFlagControl, gnubase::plugin::KeyEvent::Control);
-			held(NSEventModifierFlagOption, gnubase::plugin::KeyEvent::Alt);
-			held(NSEventModifierFlagCommand, gnubase::plugin::KeyEvent::Command);
-			key.repeat = key.down && event.ARepeat;
-			if (key.down)
-				m_held[key.scancode] = key.character;
-			m_listener.frameKey(key);
+			m_keepKeys = m_docked && !gnubaseActive();
+			m_listener.framePressed();
 		}
 
-		// Another window gets the keys from now on, their releases too.
-		void releaseKeys()
+		void activated()
 		{
-			while (!m_held.empty())
-				release(m_held.begin()->first);
+			if (gnubaseActive() && std::exchange(m_keepKeys, false) && m_panel.visible)
+				[m_panel makeKeyWindow];
 		}
+
+		// A key that the editor has no use for, and another window getting the keys from now on.
+		void key(NSEvent* event) { m_keys.key(event); }
+		void releaseKeys() { m_keys.release(); }
 
 		void resizedByUser()
 		{
+			moved();
 			const NSSize content = m_panel.contentView.frame.size;
 			if (!m_setting)
 				m_listener.frameResized(static_cast<uint32_t>(content.width), static_cast<uint32_t>(content.height));
@@ -363,16 +465,6 @@ namespace
 		}
 
 	private:
-		void release(uint32_t scancode)
-		{
-			gnubase::plugin::KeyEvent key;
-			key.scancode = scancode;
-			key.character = m_held[scancode];
-			key.down = false;
-			m_held.erase(scancode);
-			m_listener.frameKey(key);
-		}
-
 		static constexpr NSWindowStyleMask g_style =
 			NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskNonactivatingPanel;
 		static constexpr NSWindowStyleMask g_dockedStyle =
@@ -381,18 +473,134 @@ namespace
 		EditorFrameListener& m_listener;
 		GNUbaseEditorPanelDelegate* m_delegate;
 		GNUbaseEditorPanel* m_panel;
-		std::map<uint32_t, uint32_t> m_held; // the keys GNUbase got, which are down: characters by scancode
+		KeysToEngine m_keys{m_listener};
 		CGRect m_area{}; // the area of the desktop it was docked over last
 		bool m_docked = false;
 		bool m_shown = false;
+		bool m_keepKeys = false; // a click in it activates GNUbase
 		bool m_setting = false; // the size changes by a call, not by the user
+	};
+
+	// The windows that a plugin makes for a floating editor, which stay in front of GNUbase's and hide with them as the
+	// frames do. Every window that appears while the plugin creates or shows the editor counts as one.
+	class MacFloating final : public FloatingEditor
+	{
+	public:
+		explicit MacFloating(EditorFrameListener& listener)
+			: m_keys(listener), m_receiver([[GNUbaseKeyReceiver alloc] init]), m_before([NSHashTable weakObjectsHashTable])
+		{
+			m_receiver.onKey = ^(NSEvent* event) {
+			  m_keys.key(event);
+			};
+			beforeShow();
+			g_floating.push_back(this);
+		}
+
+		~MacFloating() override
+		{
+			g_floating.erase(std::remove(g_floating.begin(), g_floating.end(), this), g_floating.end());
+			m_receiver.onKey = ^(NSEvent*) {
+			};
+			for (const Own& own : m_windows)
+				[NSNotificationCenter.defaultCenter removeObserver:own.resigned];
+		}
+
+		MacFloating(const MacFloating&) = delete;
+		MacFloating& operator=(const MacFloating&) = delete;
+		MacFloating(MacFloating&&) = delete;
+		MacFloating& operator=(MacFloating&&) = delete;
+
+		void created() override { discover(); }
+		void beforeShow() override
+		{
+			[m_before removeAllObjects];
+			for (NSWindow* const window in NSApp.windows)
+				[m_before addObject:window];
+		}
+		void shown() override
+		{
+			discover();
+			m_shown = true;
+			order(framesShow());
+		}
+		void hidden() override
+		{
+			m_shown = false;
+			for (Own& own : m_windows)
+				own.putAway = false;
+		}
+
+		// Hides the windows that show while another application is active or GNUbase is minimized, and shows those again.
+		void order(bool active)
+		{
+			if (!m_shown)
+				return;
+			for (Own& own : m_windows)
+			{
+				NSWindow* const window = own.window; // null: the plugin destroyed it
+				if (active && !g_minimized)
+				{
+					if (std::exchange(own.putAway, false))
+						[window orderFrontRegardless];
+				}
+				else if (window.visible)
+				{
+					own.putAway = true;
+					[window orderOut:nil];
+				}
+			}
+		}
+
+	private:
+		struct Own
+		{
+			__weak NSWindow* window = nil;
+			id resigned = nil;    // the observer of its losing the keys
+			bool putAway = false; // hidden here, not by the plugin
+		};
+
+		void discover()
+		{
+			for (NSWindow* const window in NSApp.windows)
+			{
+				if ([m_before containsObject:window])
+					continue;
+				[m_before addObject:window];
+				if (window.level == NSNormalWindowLevel)
+					window.level = NSFloatingWindowLevel;
+				window.collectionBehavior |=
+					NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
+				NSResponder* last = window;
+				while (last.nextResponder != nil)
+					last = last.nextResponder;
+				if (last != m_receiver)
+					last.nextResponder = m_receiver;
+				Own own;
+				own.window = window;
+				own.resigned = [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidResignKeyNotification
+																			   object:window
+																				queue:nil
+																		   usingBlock:^(NSNotification*) {
+																			 m_keys.release();
+																		   }];
+				m_windows.push_back(own);
+			}
+		}
+
+		KeysToEngine m_keys;
+		GNUbaseKeyReceiver* m_receiver;
+		NSHashTable<NSWindow*>* m_before; // the windows of other plugins, and those that are known already
+		std::vector<Own> m_windows;
+		bool m_shown = false;
 	};
 
 	void orderFrames()
 	{
-		const bool active = !g_visible || gnubaseActive();
+		const bool active = framesShow();
 		for (MacFrame* const frame : g_frames)
 			frame->order(active);
+		for (MacFloating* const editor : g_floating)
+			editor->order(active);
 	}
 
 	bool minimizedState(int token)
@@ -419,12 +627,24 @@ namespace
 														}];
 		[NSRunLoop.mainRunLoop addTimer:timer forMode:NSEventTrackingRunLoopMode];
 		[NSRunLoop.mainRunLoop addTimer:timer forMode:NSModalPanelRunLoopMode];
-		if (g_visible)
-			[NSWorkspace.sharedWorkspace.notificationCenter
+		if (!g_visible)
+			return;
+		[NSWorkspace.sharedWorkspace.notificationCenter
 				addObserverForName:NSWorkspaceDidActivateApplicationNotification
 							object:nil
 							 queue:nil
 						usingBlock:^(NSNotification*) {
+						  g_alone = false;
+						  orderFrames();
+						  for (MacFrame* const frame : g_frames)
+							  frame->activated();
+						}];
+		[NSWorkspace.sharedWorkspace.notificationCenter
+				addObserverForName:NSWorkspaceActiveSpaceDidChangeNotification
+							object:nil
+							 queue:nil
+						usingBlock:^(NSNotification*) {
+						  g_alone = engineWindowAt(CGRectInfinite) == 0;
 						  orderFrames();
 						}];
 	}
@@ -435,6 +655,11 @@ namespace
 {
 	if (self.frame != nullptr)
 		self.frame->releaseKeys();
+}
+- (void)windowDidMove:(NSNotification*)__unused notification
+{
+	if (self.frame != nullptr)
+		self.frame->moved();
 }
 - (BOOL)windowShouldClose:(NSWindow*)__unused sender
 {
@@ -477,6 +702,16 @@ namespace gnubase::pluginhost
 			{
 				prepare(serve);
 				return std::make_unique<MacFrame>(title, listener);
+			}
+		};
+		m_floatingFactory = [serve](WindowApi api, EditorFrameListener& listener) -> std::unique_ptr<FloatingEditor>
+		{
+			if (api != WindowApi::Cocoa)
+				return nullptr;
+			@autoreleasepool
+			{
+				prepare(serve);
+				return std::make_unique<MacFloating>(listener);
 			}
 		};
 	}
