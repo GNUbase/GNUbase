@@ -1433,6 +1433,18 @@ namespace gnubase::engine::plugins
 								instance->editorEpoch = epoch;
 								instance->guiOpen = true;
 							}
+							// A frame that the window manager placed just before the editor was known here:
+							// guiFrameMoved didn't take that.
+							plugin::EditorArea bounds;
+							if (auto* frame = plugin::extension<plugin::GuiFrame>(processor->plugin()); result.ok &&
+								!result.frame && !result.floating && !result.docked && frame != nullptr &&
+								frame->guiFrameBounds(bounds))
+							{
+								const std::scoped_lock lock(instance->mutex);
+								if (instance->editor)
+									instance->editor->frame = bounds;
+								result.frame = bounds;
+							}
 						}
 						promise->set_value(std::move(result));
 					}
@@ -1472,6 +1484,30 @@ namespace gnubase::engine::plugins
 				if (instance->editor)
 					instance->editor->docked = area.has_value();
 			});
+	}
+
+	void SlotInstances::setEditorScale(const std::string& plugin, double scale)
+	{
+		for (const auto& [slot, each] : m_instances)
+		{
+			if (each->plugin != plugin)
+				continue;
+			post(
+				[shared = m_shared, instance = each, scale]
+				{
+					const std::shared_ptr<PluginSlot> processor =
+						shared->closing ? nullptr : instance->currentProcessor();
+					if (!processor || processor->failed())
+						return;
+					{
+						const std::scoped_lock lock(instance->mutex);
+						if (!instance->editor || !instance->guiOpen)
+							return;
+					}
+					if (auto* gui = plugin::extension<plugin::Gui>(processor->plugin()))
+						static_cast<void>(gui->guiSetScale(scale));
+				});
+		}
 	}
 
 	SlotInstances::PendingEditor SlotInstances::closeEditor(uint64_t slot)

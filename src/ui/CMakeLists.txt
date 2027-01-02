@@ -11,6 +11,10 @@ target_include_directories(gnubase-ui-thirdparty SYSTEM PUBLIC "${rmluiBackends}
 	"${CMAKE_CURRENT_SOURCE_DIR}/sdlimage")
 target_compile_definitions(gnubase-ui-thirdparty PUBLIC RMLUI_SDL_VERSION_MAJOR=3)
 target_link_libraries(gnubase-ui-thirdparty PUBLIC RmlUi::RmlUi SDL3::SDL3)
+# The RmlUi fork's own changes reach these files too, so they are checked like its libraries (CMakeLists.txt).
+if(GNUBASE_SANITIZERS MATCHES "address")
+	gnubase_sanitize(gnubase-ui-thirdparty)
+endif()
 
 add_library(gnubase-ui STATIC
 	accessibility.cpp
@@ -29,6 +33,8 @@ add_library(gnubase-ui STATIC
 	canvas.cpp
 	canvas.h
 	channelstrip.h
+	chordassistant.cpp
+	chordassistant.h
 	chordpads.cpp
 	chordpads.h
 	clickpatterneditor.cpp
@@ -38,6 +44,7 @@ add_library(gnubase-ui STATIC
 	colormenu.cpp
 	colormenu.h
 	colorwidgets.cpp
+	comptool.cpp
 	controlroompanel.cpp
 	controlroompanel.h
 	controllerlanes.cpp
@@ -161,6 +168,8 @@ add_library(gnubase-ui STATIC
 	partborders.h
 	patterneditor.cpp
 	patterneditor.h
+	performancemonitor.cpp
+	performancemonitor.h
 	pluginproblems.cpp
 	pluginproblems.h
 	poolpanel.cpp
@@ -248,6 +257,8 @@ target_link_libraries(gnubase-ui
 if(WIN32)
 	# SetWindowSubclass, for the system menu's Show Menu Bar, and a window's visible bounds
 	target_link_libraries(gnubase-ui PRIVATE comctl32 dwmapi)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+	target_sources(gnubase-ui PRIVATE displaywatch.cpp displaywatch.h)
 elseif(APPLE)
 	target_sources(gnubase-ui PRIVATE macmenubar.h macmenubar.mm macwindows.h macwindows.mm)
 	set_source_files_properties(macmenubar.mm macwindows.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)

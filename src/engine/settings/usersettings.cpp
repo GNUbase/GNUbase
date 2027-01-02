@@ -923,7 +923,8 @@ namespace gnubase::engine::settings
 				{"audio.externalInstruments",
 					"The external instruments (reference manual pp. 48-50, docs/features/external-hardware.md), "
 					"hardware instruments that instrument tracks play, by name: each has returnPorts, one device input "
-					"port name per return channel or empty for none, its delay in milliseconds on top of the device's "
+					"port name per return channel or empty for none, furtherReturns, the ports of each of its other "
+					"returns, its delay in milliseconds on top of the device's "
 					"latency, its returnGain in dB, and midiDevice, the installed MIDI device whose output port plays "
 					"the track's MIDI (empty for none). externalInstrument.add, externalInstrument.set and "
 					"externalInstrument.remove change them.",
@@ -1143,6 +1144,12 @@ namespace gnubase::engine::settings
 					"editing.importAudio* settings. The dialog's Do not ask again switches to useSettings.",
 					Json{{"type", "string"}, {"enum", {"openOptionsDialog", "useSettings"}}}, "openOptionsDialog",
 					true},
+				{"editing.soloRecordFollowFocus",
+					"'Edit Solo'/'Record in MIDI Editors' Follow Focus (reference manual p. 1595): while the project "
+					"window has the keyboard focus outside its lower zone and the in-place editors, Solo Editor and "
+					"Record in Editor of the MIDI editors are suspended (editor.suspend). Off, the editors keep them "
+					"while they are open.",
+					Json{{"type", "boolean"}}, false, true},
 				{"editing.rangeToolSplitsPartlySelectedEvents",
 					"Range Tool Splits Partly Selected Events (reference manual pp. 276-277, 293, 1595): Mute, Unmute, "
 					"Invert Phase On/Off, and Range Start and Range End to Cursor on a selection range work on "
@@ -1525,9 +1532,35 @@ namespace gnubase::engine::settings
 					"tracks play what comes from their MIDI input. Off, they only record it, and play it while they "
 					"monitor.",
 					Json{{"type", "boolean"}}, true, true},
+				{"midi.scales",
+					"The musical scales (Musical Scale Setup, reference manual p. 1332), which midi.scales lists: "
+					"unused, "
+					"the factory scales that the lists of scales leave out, by name, and own, the user's own scales, "
+					"each "
+					"with a name, its pitches as semitones above its root (0 to 11; the root, 0, always belongs to it) "
+					"and whether the lists offer it (use, true without). A name that a factory scale or a scale before "
+					"it has names that one.",
+					Json{{"type", "object"},
+						{"properties",
+							{{"unused", {{"type", "array"}, {"items", {{"type", "string"}}}}},
+								{"own",
+									{{"type", "array"}, {"maxItems", 128},
+										{"items",
+											{{"type", "object"},
+												{"properties",
+													{{"name", {{"type", "string"}, {"minLength", 1}}},
+														{"pitches",
+															{{"type", "array"},
+																{"items",
+																	{{"type", "integer"}, {"minimum", 0},
+																		{"maximum", 11}}}}},
+														{"use", {{"type", "boolean"}}}}},
+												{"required", Json::array({"name", "pitches"})}}}}}}}},
+					Json{{"unused", Json::array()}, {"own", Json::array()}}},
 				{"midi.recordFilter",
 					"The MIDI filter (reference manual p. 1613). What MIDI recording leaves out: types, of notes, "
-					"controllers, pitchBend, channelPressure, polyPressure and programs, which still play (unless "
+					"controllers, pitchBend, channelPressure, polyPressure, programs and sysEx, which still play "
+					"(unless "
 					"midi.thruFilter has them); channels, MIDI channels 1 to 16, and controllers, controller numbers 0 "
 					"to 127, which MIDI thru leaves out too.",
 					Json{{"type", "object"},
@@ -1538,7 +1571,7 @@ namespace gnubase::engine::settings
 										 {{"type", "string"},
 											 {"enum",
 												 {"notes", "controllers", "pitchBend", "channelPressure",
-													 "polyPressure", "programs"}}}}}},
+													 "polyPressure", "programs", "sysEx"}}}}}},
 								{"channels",
 									{{"type", "array"},
 										{"items", {{"type", "integer"}, {"minimum", 1}, {"maximum", 16}}}}},
@@ -1560,12 +1593,14 @@ namespace gnubase::engine::settings
 					"How many MIDI events each MIDI or instrument track's retrospective buffer keeps of what came "
 					"from its MIDI input while it didn't record (midi.insertRetrospective); 0 keeps none, only the "
 					"catch "
-					"range's input (midi.recordCatchRange).",
+					"range's input (midi.recordCatchRange). Of SysEx a buffer keeps at most 4 MiB: the oldest events "
+					"go first.",
 					Json{{"type", "integer"}, {"minimum", 0}, {"maximum", 100000}}, 10000, true},
 				{"midi.thruFilter",
 					"The MIDI filter's Thru section (reference manual p. 1613): what MIDI thru leaves out, which is "
-					"still recorded: types, of notes, controllers, pitchBend, channelPressure, polyPressure and "
-					"programs. MIDI thru also leaves out midi.recordFilter's channels and controllers.",
+					"still recorded: types, of notes, controllers, pitchBend, channelPressure, polyPressure, "
+					"programs and sysEx, by default sysEx, as a dump echoed to its device confuses it (p. 1256). MIDI "
+					"thru also leaves out midi.recordFilter's channels and controllers.",
 					Json{{"type", "object"}, {"additionalProperties", false},
 						{"properties",
 							{{"types",
@@ -1574,8 +1609,8 @@ namespace gnubase::engine::settings
 										{{"type", "string"},
 											{"enum",
 												{"notes", "controllers", "pitchBend", "channelPressure", "polyPressure",
-													"programs"}}}}}}}}},
-					Json::object(), true},
+													"programs", "sysEx"}}}}}}}}},
+					Json{{"types", Json::array({"sysEx"})}}, true},
 				{"midi.snapPartsToBars", "Recorded MIDI parts start and end at whole bars.", Json{{"type", "boolean"}},
 					true, true},
 				{"midi.windowsMidiServices",
@@ -1717,6 +1752,12 @@ namespace gnubase::engine::settings
 					"(plugin.setAllowWindowResize, the reference manual's Allow Window to be Resized, pp. 565, 988). "
 					"Restored when GNUbase starts.",
 					Json{{"type", "object"}, {"additionalProperties", {{"type", "boolean"}}}}, Json::object()},
+				{"plugins.editorScale",
+					"The User Interface Scaling of the plugins' editors (reference manual p. 565), by plugin id: the "
+					"factor on top of ui.scale that plugin.setEditorScale sets. A plugin it leaves out has 1.",
+					Json{{"type", "object"},
+						{"additionalProperties", {{"type", "number"}, {"minimum", 0.5}, {"maximum", 4}}}},
+					Json::object()},
 				{"plugins.hidden",
 					"The plug-ins the plugin manager window hides from all collections (reference manual p. 1005), "
 					"by id: they stay out of the selectors (plugins.setHidden).",
@@ -1909,7 +1950,7 @@ namespace gnubase::engine::settings
 					"Colors are #rrggbb.",
 					eventColorsSchema(),
 					Json{{"velocity",
-							 {"#3050c0", "#3080d0", "#30b0b0", "#40c050", "#a0c830", "#e0c030", "#e08030", "#e03030"}},
+							 {"#22c3e6", "#38a5f5", "#5b8cff", "#7f6bff", "#a45cff", "#c84cf5", "#e63fd6", "#ff3fa4"}},
 						{"pitch",
 							{"#e03838", "#e08c38", "#e0e038", "#8ce038", "#38e038", "#38e08c", "#38e0e0", "#388ce0",
 								"#3838e0", "#8c38e0", "#e038e0", "#e0388c"}},
@@ -2129,7 +2170,7 @@ namespace gnubase::engine::settings
 					"suspendWhenEditing, Suspend Auto-Scroll when Editing. What it leaves out is off.",
 					autoScrollSchema(), Json::object()},
 				{"ui.editorAutoScroll",
-					"The key, drum and audio part editors' auto-scroll (pp. 316, 1192, 1224), as "
+					"The key, drum, audio part and tempo track editors' auto-scroll (pp. 316, 1192, 1224, 1448), as "
 					"ui.autoScroll.",
 					autoScrollSchema(), Json::object()},
 				{"ui.automationPanel",
@@ -2228,10 +2269,13 @@ namespace gnubase::engine::settings
 					"editInPlace (MIDI and instrument tracks: Edit In-Place, which opens and closes "
 					"the track's in-place editor), latencyCompensation (MIDI and instrument tracks: ASIO Latency "
 					"Compensation, which moves recorded notes and controllers by the current latency), "
+					"showLanes (audio, instrument and MIDI tracks: Show Lanes, which shows the track's lanes below "
+					"it), "
 					"channelConfiguration (audio, group and effect tracks: Channel "
 					"Configuration, which switches the channel between mono and stereo, "
 					"channel.switchMonoStereo), on the tempo track tempoTrack (Activate Tempo "
-					"Track), tempoLock (Lock), currentTempo (Current Tempo) and tempoType (Type of New Tempo Points), "
+					"Track), tempoLock (Lock), currentTempo (Current Tempo), tempoType (Type of New Tempo Points), "
+					"tempoLowerLimit and tempoUpperLimit (Visible Tempo Lower and Upper Limit, p. 162), "
 					"for marker tracks "
 					"addPositionMarker (Add Position Marker), addCycleMarker (Add Cycle Marker), activateMarkerTrack "
 					"(Activate Track) and the menus markerLocate (Locate), markerCycle (Cycle) and markerZoom (Zoom), "
@@ -2240,7 +2284,8 @@ namespace gnubase::engine::settings
 					"to Project Cursor Position), and for the transpose track transposeMute (Mute Transpose Events), "
 					"keepInOctave (Keep Transpose in Octave Range) and transposeLock (Lock), for the chord track "
 					"chordRecord (Record Enable), chordMute (Mute Chord Track), chordAudition (Select Track for "
-					"Auditioning) and showScales (Show Scales), for video tracks showThumbnails (Show Thumbnails) and "
+					"Auditioning), resolveDisplayConflicts (Resolve Display Conflicts) and showScales (Show Scales), "
+					"for video tracks showThumbnails (Show Thumbnails) and "
 					"showFrameNumbers (Show "
 					"Frame Numbers, reference manual p. 166), and for the arranger track arrangerChain (Select Active "
 					"Arranger Chain), arrangerItem (Current Item), arrangerRepeat (Current Repeat, such as 2/4), "
@@ -2258,21 +2303,25 @@ namespace gnubase::engine::settings
 										{"enum",
 											{"mute", "solo", "record", "monitor", "read", "write", "trim", "volume",
 												"pan", "timeBase", "lock", "midiChannel", "output", "tempoTrack",
-												"tempoLock", "currentTempo", "tempoType", "timeFormat", "timeOffsetOn",
-												"timeOffset", "setTimeOffset", "transposeMute", "keepInOctave",
-												"transposeLock", "chordRecord", "chordMute", "chordAudition",
+												"tempoLock", "currentTempo", "tempoType", "tempoLowerLimit",
+												"tempoUpperLimit", "timeFormat", "timeOffsetOn", "timeOffset",
+												"setTimeOffset", "transposeMute", "keepInOctave", "transposeLock",
+												"chordRecord", "chordMute", "chordAudition", "resolveDisplayConflicts",
 												"showScales", "addPositionMarker", "addCycleMarker",
 												"activateMarkerTrack", "markerLocate", "markerCycle", "markerZoom",
 												"groupEditing", "signatureLock", "signatureOptions", "arrangerChain",
 												"arrangerItem", "arrangerRepeat", "arrangerMode", "arrangerEditor",
 												"editInPlace", "latencyCompensation", "program", "channelConfiguration",
-												"editInstrument", "instrument", "showThumbnails",
-												"showFrameNumbers"}}}}}}},
-					Json{{"audio", {"mute", "solo", "record", "monitor", "read", "write", "channelConfiguration"}},
+												"editInstrument", "instrument", "showThumbnails", "showFrameNumbers",
+												"showLanes"}}}}}}},
+					Json{{"audio",
+							 {"mute", "solo", "record", "monitor", "read", "write", "channelConfiguration",
+								 "showLanes"}},
 						{"instrument",
 							{"mute", "solo", "record", "monitor", "read", "write", "editInstrument",
-								"latencyCompensation"}},
-						{"midi", {"mute", "solo", "record", "monitor", "read", "write", "latencyCompensation"}},
+								"latencyCompensation", "showLanes"}},
+						{"midi",
+							{"mute", "solo", "record", "monitor", "read", "write", "latencyCompensation", "showLanes"}},
 						{"group", {"mute", "solo", "read", "write", "channelConfiguration"}},
 						{"effect", {"mute", "solo", "read", "write", "channelConfiguration"}},
 						{"folder", {"mute", "solo", "read", "groupEditing"}},
@@ -2283,7 +2332,9 @@ namespace gnubase::engine::settings
 						{"tempo", {"tempoTrack", "tempoLock", "currentTempo", "tempoType"}},
 						{"signature", {"signatureLock", "signatureOptions"}},
 						{"transpose", {"transposeMute", "keepInOctave", "timeBase", "transposeLock"}},
-						{"chord", {"chordRecord", "chordMute", "showScales", "timeBase", "chordAudition"}},
+						{"chord",
+							{"chordRecord", "chordMute", "resolveDisplayConflicts", "showScales", "timeBase",
+								"chordAudition"}},
 						{"arranger",
 							{"arrangerMode", "timeBase", "arrangerChain", "arrangerItem", "arrangerRepeat",
 								"arrangerEditor"}},

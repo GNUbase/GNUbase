@@ -73,26 +73,22 @@
 	}
 	.dialog, dialog
 	{
-		decorator: svg-ninepatch(dialog.svg, 6 6 6 6);
+		decorator: svg-ninepatch(dialog.svg, 9 9 9 9);
 	}
 	.dialog-titlebar
 	{
-		decorator: svg-ninepatch(dialog-titlebar.svg, 6 6 6 6);
+		decorator: svg-ninepatch(dialog-titlebar.svg, 9 9 2 9);
 		font-weight: 600;
 	}
 	.panel
 	{
-		decorator: svg-ninepatch(panel.svg, 6 6 6 6);
+		decorator: svg-ninepatch(panel.svg, 9 9 9 9);
 	}
 	.panel-header
 	{
 		decorator: svg-ninepatch(panel-header.svg, 6 6 6 6);
 		color: #c8c8c8;
 		font-size: 12dp;
-	}
-	.toolbar
-	{
-		decorator: svg-ninepatch(toolbar.svg, 6 6 6 6);
 	}
 	.display, valuefield
 	{
@@ -108,6 +104,20 @@
 	.focus-ring
 	{
 		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6);
+	}
+	.page-title
+	{
+		font-size: 15dp;
+		font-weight: 600;
+	}
+	dialog .section, .page .section, .bus-heading, .map-heading, .rule-heading, .group-name
+	{
+		font-weight: 600;
+	}
+	.page .field
+	{
+		border-bottom-width: 1px;
+		border-bottom-color: #737373;
 	}
 	.menu, menu, select selectbox
 	{
@@ -198,29 +208,6 @@
 	{
 		border-top-color: #ffffff;
 	}
-	tabset tabs
-	{
-		decorator: svg-ninepatch(tabbar.svg, 6 6 6 6);
-	}
-	tabset tab
-	{
-		decorator: svg-ninepatch(tab-normal.svg, 6 6 6 6);
-		color: #c8c8c8;
-	}
-	tabset tab:hover
-	{
-		decorator: svg-ninepatch(tab-hover.svg, 6 6 6 6);
-		color: #ffffff;
-	}
-	tabset tab:selected
-	{
-		decorator: svg-ninepatch(tab-active.svg, 6 6 6 6);
-		color: #ffffff;
-	}
-	[tabbar=bottom] tabset tab:selected
-	{
-		decorator: svg-ninepatch(tab-active-bottom.svg, 6 6 6 6);
-	}
 	button
 	{
 		decorator: svg-ninepatch(button-normal.svg, 6 6 6 6);
@@ -284,6 +271,10 @@
 		font-size: 11dp;
 		font-weight: 600;
 	}
+	button.toggle:not(.checked) svg.icon
+	{
+		image-color: #c8c8c8;
+	}
 	button.toggle:hover
 	{
 		decorator: svg-ninepatch(toggle-hover.svg, 6 6 6 6);
@@ -292,7 +283,7 @@
 	button.toggle.checked
 	{
 		decorator: svg-ninepatch(toggle-on.svg, 6 6 6 6);
-		color: #000000;
+		color: #ffffff;
 	}
 	button.toggle.mute.checked
 	{
@@ -321,7 +312,7 @@
 	}
 	button.toggle.checked:not(:disabled) svg.icon
 	{
-		image-color: #000000;
+		image-color: #ffffff;
 	}
 	button.toggle.record.checked:not(:disabled) svg.icon
 	{
@@ -330,6 +321,10 @@
 	button.toggle.monitor.checked:not(:disabled) svg.icon
 	{
 		image-color: #000000;
+	}
+	button.toggle.suspended
+	{
+		color: #ffb000;
 	}
 	button.toggle.solo.defeated
 	{
@@ -443,11 +438,11 @@
 	}
 	input.range slidertrack, progress, .slider-track
 	{
-		decorator: svg-ninepatch(slider-track.svg, 1 1 1 1);
+		decorator: svg-ninepatch(slider-track.svg, 3 3 3 3);
 	}
 	input.range sliderprogress, progress fill, .slider-fill
 	{
-		decorator: svg-ninepatch(slider-fill.svg, 1 1 1 1);
+		decorator: svg-ninepatch(slider-fill.svg, 3 3 3 3);
 	}
 	input.range sliderbar, .slider-thumb
 	{
@@ -455,27 +450,27 @@
 	}
 	scrollbarvertical slidertrack
 	{
-		decorator: svg-ninepatch(scrollbar-track-vertical.svg, 3 3 3 3);
+		decorator: svg-ninepatch(scrollbar-track-vertical.svg, 5 4 5 4);
 	}
 	scrollbarvertical sliderbar
 	{
-		decorator: svg-ninepatch(scrollbar-thumb-vertical.svg, 2 2 2 2);
+		decorator: svg-ninepatch(scrollbar-thumb-vertical.svg, 6 4 6 4);
 	}
 	scrollbarvertical sliderbar:hover, scrollbarvertical sliderbar:active
 	{
-		decorator: svg-ninepatch(scrollbar-thumb-vertical-hover.svg, 2 2 2 2);
+		decorator: svg-ninepatch(scrollbar-thumb-vertical-hover.svg, 6 4 6 4);
 	}
 	scrollbarhorizontal slidertrack
 	{
-		decorator: svg-ninepatch(scrollbar-track-horizontal.svg, 3 3 3 3);
+		decorator: svg-ninepatch(scrollbar-track-horizontal.svg, 4 5 4 5);
 	}
 	scrollbarhorizontal sliderbar
 	{
-		decorator: svg-ninepatch(scrollbar-thumb-horizontal.svg, 2 2 2 2);
+		decorator: svg-ninepatch(scrollbar-thumb-horizontal.svg, 4 6 4 6);
 	}
 	scrollbarhorizontal sliderbar:hover, scrollbarhorizontal sliderbar:active
 	{
-		decorator: svg-ninepatch(scrollbar-thumb-horizontal-hover.svg, 2 2 2 2);
+		decorator: svg-ninepatch(scrollbar-thumb-horizontal-hover.svg, 4 6 4 6);
 	}
 	scrollbarcorner
 	{
@@ -485,13 +480,21 @@
 	{
 		decorator: svg(knob-base.svg);
 	}
+	knob-arc
+	{
+		color: #ffff00;
+	}
+	knob:disabled knob-arc
+	{
+		color: #c8c8c8;
+	}
 	.knob-pointer
 	{
 		decorator: svg(knob-pointer.svg);
 	}
 	.fader
 	{
-		decorator: svg-ninepatch(fader-track.svg, 2 2 2 2);
+		decorator: svg-ninepatch(fader-track.svg, 4 2 4 2);
 	}
 	.fader-cap
 	{
@@ -499,7 +502,7 @@
 	}
 	.meter
 	{
-		decorator: svg-ninepatch(meter-background.svg, 1 1 1 1);
+		decorator: svg-ninepatch(meter-background.svg, 3 3 3 3);
 	}
 	.meter-fill
 	{
@@ -543,7 +546,7 @@
 	}
 	.color-swatch.replacement
 	{
-		border-width: 3dp;
+		border-width: 2dp;
 		border-color: #ffffff;
 	}
 	.splitter-grip-vertical
@@ -568,6 +571,8 @@
 	{
 		color: #ffffff;
 		font-size: 11dp;
+		font-weight: 500;
+		stroke-color: #000000b3;
 	}
 	part-contents
 	{
@@ -578,7 +583,11 @@
 	curve
 	{
 		stroke-color: #00ffff;
-		stroke-width: 3dp;
+		stroke-width: 2dp;
+	}
+	fadedisplay, crossfadedisplay, envelopedisplay
+	{
+		decorator: svg-ninepatch(field-normal.svg, 6 6 6 6);
 	}
 	fadedisplay[disabled] curve
 	{
@@ -606,21 +615,27 @@
 	}
 	.event-display event-lanes.events, .event-display event-lanes.muted-events, .event-display event-lanes.selected-events, .event-display event-lanes.folder-data, .event-display .marker-events, .event-display fade-lines
 	{
-		event-inset: 0dp;
+		event-inset: 2dp;
 	}
 	.event-display event-lanes.events
 	{
-		own-fill-opacity: 1;
-		own-color-tint: none;
+		color: #ffff0073;
+		stroke-color: #ffff59;
+		own-fill-opacity: 0.45;
+		own-color-tint: #ffffff59;
+	}
+	.event-display event-lanes.events, .event-display event-lanes.muted-events, .event-display event-lanes.selected-events, .event-display event-names
+	{
+		event-radius: 3dp;
 	}
 	.event-display .waveforms waveform
 	{
-		own-color-tint: none;
-		event-inset: 0dp;
+		own-color-tint: #ffffff59;
+		event-inset: 2dp;
 	}
 	.event-display event-names, .event-display part-contents
 	{
-		event-inset: 0dp;
+		event-inset: 2dp;
 	}
 	.event-display event-names.muted-events
 	{
@@ -653,13 +668,13 @@
 	}
 	.event-display event-lanes.selected-events
 	{
-		color: #b6b604;
+		color: #ffffff29;
 		stroke-color: #ffffff;
 	}
 	.event-display.highlight-selected-borders event-lanes.selected-events
 	{
 		stroke-color: #ff8c8c;
-		stroke-width: 3dp;
+		stroke-width: 2dp;
 	}
 	.event-display fade-lines
 	{
@@ -806,7 +821,7 @@
 	.tempo-curve .tempo-line
 	{
 		stroke-color: #ffff00;
-		stroke-width: 3dp;
+		stroke-width: 2dp;
 	}
 	.tempo-curve.inactive .tempo-line
 	{
@@ -921,7 +936,7 @@
 		background-color: #0d0d0d;
 		border-width: 1dp;
 		border-color: #ffffff;
-		border-radius: 2dp;
+		border-radius: 4dp;
 	}
 	.chord-pad.unassigned
 	{
@@ -1036,7 +1051,7 @@
 	.chord-suggestion
 	{
 		color: #ffffff;
-		border-left-width: 3dp;
+		border-left-width: 2dp;
 		border-left-color: #ffffff;
 	}
 	.chord-suggestion.level-0
@@ -1111,6 +1126,10 @@
 	.track-list .drop-line
 	{
 		background-color: #ffff00;
+	}
+	.track-list .track-controls select.marker-menu
+	{
+		font-size: 11dp;
 	}
 	.track-list .track-controls input.current-tempo, .track-list .track-controls select.tempo-type
 	{
@@ -1226,7 +1245,7 @@
 	.mixer-channel-name.colored
 	{
 		color: #ffffff;
-		border-radius: 2dp;
+		border-radius: 4dp;
 	}
 	.mixer-channel-name.colored.bright
 	{
@@ -1248,10 +1267,29 @@
 	{
 		background-color: #ffb000;
 	}
+	modulator-graph
+	{
+		background-color: #000000;
+		border-radius: 4dp;
+	}
+	modulator-graph curve
+	{
+		stroke-color: #ffff00;
+	}
+	modulator-graph .modulator-node
+	{
+		background-color: #00ffff;
+		border-color: #ffffff;
+		border-radius: 3dp;
+	}
+	modulator-graph .modulator-node:hover
+	{
+		background-color: #ffffff;
+	}
 	eqdisplay
 	{
 		background-color: #000000;
-		border-radius: 2dp;
+		border-radius: 4dp;
 	}
 	eqdisplay curve.grid
 	{
@@ -1290,7 +1328,7 @@
 	panner
 	{
 		background-color: #000000;
-		border-radius: 2dp;
+		border-radius: 4dp;
 	}
 	panner curve.panner-room
 	{
@@ -1324,7 +1362,7 @@
 		background-color: #0d0d0d;
 		border-width: 1dp;
 		border-color: #ffffff;
-		border-radius: 2dp;
+		border-radius: 4dp;
 		font-size: 8dp;
 	}
 	panner .panner-speaker.solo
@@ -1350,7 +1388,7 @@
 	{
 		background-color: #0d0d0d;
 		border-color: #ffffff;
-		border-radius: 2dp;
+		border-radius: 4dp;
 	}
 	panner .panner-zone.active
 	{
@@ -1438,9 +1476,10 @@
 	}
 	.key-note
 	{
-		background-color: #9e9e05;
+		background-color: #c2c203;
 		border-width: 1px;
-		border-color: #ffff00;
+		border-color: #ffffff;
+		border-radius: 2dp;
 	}
 	.key-note.other-part
 	{
@@ -1449,8 +1488,8 @@
 	}
 	.key-note.selected
 	{
-		background-color: #00ffff;
-		border-color: #ffffff;
+		background-color: #ffffff;
+		border-color: #00ffff;
 	}
 	.key-note.inactive
 	{
@@ -1468,12 +1507,16 @@
 	}
 	.key-note.muted.selected
 	{
-		background-color: #82dbdb;
+		background-color: #dbdbdb;
 	}
 	.key-note-lyric
 	{
 		color: #ffffff;
 		font-size: 8dp;
+	}
+	.key-note.selected .key-note-lyric
+	{
+		color: #000000;
 	}
 	.key-editor-velocity
 	{
@@ -1589,6 +1632,10 @@
 		height: 1px;
 		background-color: #ffffff;
 	}
+	.key-note.selected .key-expression-step
+	{
+		background-color: #000000;
+	}
 	.key-expression-type
 	{
 		font-size: 9dp;
@@ -1602,6 +1649,10 @@
 	.key-expression-editor .key-expression-step
 	{
 		background-color: #00ffff;
+	}
+	.key-expression-editor .key-expression-step.selected
+	{
+		background-color: #ffffff;
 	}
 	.in-place-editor
 	{
@@ -1649,7 +1700,11 @@
 	}
 	.controller-bar, .controller-step, .controller-ramp
 	{
-		background-color: #9e9e05;
+		background-color: #c2c203;
+	}
+	.controller-bar
+	{
+		border-radius: 2dp 2dp 0 0;
 	}
 	.controller-bar.selected, .controller-step.selected, .controller-ramp.selected
 	{
@@ -1759,7 +1814,7 @@
 	}
 	.controller-lane-frame
 	{
-		border-width: 3dp;
+		border-width: 2dp;
 		border-color: #ffff00;
 	}
 	.semitone-line
@@ -1801,6 +1856,10 @@
 		border-color: #00ffff;
 	}
 	.smart-handle
+	{
+		background-color: #00ffff59;
+	}
+	.smart-handle.corner-left, .smart-handle.corner-top, .smart-handle.corner-right, .smart-handle:hover
 	{
 		background-color: #00ffff;
 	}
@@ -1850,13 +1909,13 @@
 	.ape-part-border
 	{
 		color: #ffff00;
-		border-left-width: 3dp;
+		border-left-width: 2dp;
 		border-left-color: #ffff00;
 	}
 	.ape-part-border[edge=end]
 	{
 		border-left-width: 0dp;
-		border-right-width: 3dp;
+		border-right-width: 2dp;
 		border-right-color: #ffff00;
 	}
 	.audio-part-editor .editor-part
@@ -1877,6 +1936,15 @@
 	.se-overview, .se-display
 	{
 		background-color: #000000;
+		border-radius: 4dp;
+	}
+	.se-inspector, .se-regions
+	{
+		decorator: svg-ninepatch(panel.svg, 9 9 9 9);
+	}
+	.se-inspector .section-header
+	{
+		font-weight: 600;
 	}
 	.se-overview-event
 	{
@@ -1903,7 +1971,7 @@
 	{
 		color: #00ffff;
 		stroke-color: #00ffff;
-		stroke-width: 3dp;
+		stroke-width: 2dp;
 	}
 	.se-outside
 	{
@@ -1951,7 +2019,7 @@
 	}
 	.se-pitch-segment.selected
 	{
-		border-width: 3dp;
+		border-width: 2dp;
 		border-color: #ffffff;
 	}
 	.se-pitch-segment.dragged
@@ -1990,7 +2058,7 @@
 	{
 		color: #00ffff;
 		stroke-color: #00ffff;
-		stroke-width: 3dp;
+		stroke-width: 2dp;
 	}
 	.sampler-display
 	{
@@ -2121,7 +2189,7 @@
 		color: #c8c8c8;
 		background-color: #000000;
 		border-color: #ffffff;
-		border-radius: 2dp;
+		border-radius: 4dp;
 	}
 	.drum-pad.assigned
 	{
@@ -2198,7 +2266,7 @@
 		color: #c8c8c8;
 		background-color: #000000;
 		border-color: #ffffff;
-		border-radius: 2dp;
+		border-radius: 4dp;
 	}
 	.midi-control.mapped
 	{
@@ -2239,7 +2307,7 @@
 		color: #ffffff;
 		background-color: #000000;
 		border-color: #ffffff;
-		border-radius: 2dp;
+		border-radius: 4dp;
 	}
 	.midi-overview-item.selected
 	{
@@ -2413,22 +2481,9 @@
 	{
 		background-color: #00ffff;
 	}
-	.docking [zone]
-	{
-		background-color: #000000;
-	}
-	.docking .zone-frame
-	{
-		border-width: 3dp;
-		border-color: #ffff00;
-	}
 	.docking .strip
 	{
 		background-color: #000000;
-	}
-	.docking .strip, .docking .toolbar
-	{
-		border-color: #ececec;
 	}
 	.docking .strip-grip
 	{
@@ -2519,6 +2574,53 @@
 	{
 		color: #ff8c8c;
 	}
+	.performance-graph
+	{
+		background-color: #000000;
+		border-radius: 5dp;
+		border: 1dp #999999;
+	}
+	.performance-graph curve.load
+	{
+		stroke-color: #00ffff;
+		stroke-width: 2dp;
+	}
+	.performance-graph curve.peak
+	{
+		stroke-color: #ffff00;
+		stroke-width: 1dp;
+	}
+	.performance-graph curve.ahead
+	{
+		stroke-color: #40ff80;
+		stroke-width: 1dp;
+	}
+	.performance-graph event-lanes.dropouts
+	{
+		color: #ff8c8c;
+		stroke-color: transparent;
+	}
+	.performance-number.load
+	{
+		color: #00ffff;
+	}
+	.performance-number.peak
+	{
+		color: #ffff00;
+	}
+	.performance-number.ahead
+	{
+		color: #40ff80;
+	}
+	.performance-label, .performance-plugin .track, .performance-scale
+	{
+		color: #c8c8c8;
+	}
+	.performance-monitor button.overload
+	{
+		decorator: svg-ninepatch(toggle-record.svg, 6 6 6 6);
+		color: #000000;
+	}
 	.media-list span.detail, .media-list span.col, .media-columns
 	{
 		color: #c8c8c8;
@@ -2574,7 +2676,7 @@
 	.onscreen-keyboard .black-key
 	{
 		background-color: #000000;
-		color: #c8c8c8;
+		color: #b2b2b2;
 		border-color: #ffffff;
 	}
 	.onscreen-keyboard .white-key.pressed, .onscreen-keyboard .black-key.pressed
@@ -2763,6 +2865,10 @@
 	{
 		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg(radio-on.svg);
 	}
+	.performance-monitor button.overload:focus-visible
+	{
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(toggle-record.svg, 6 6 6 6);
+	}
 	menubar button:focus-visible
 	{
 		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6);
@@ -2773,30 +2879,46 @@
 	}
 	menubar
 	{
+		background-color: #000000;
 	}
 	.toolbar
 	{
-		decorator: svg-ninepatch(toolbar.svg, 6 6 6 6);
+		decorator: none;
+		background-color: #000000;
+	}
+	.docking [zone] .toolbar
+	{
+		background-color: transparent;
 	}
 	.toolbar:not(.transport) button:not(.toggle):not(.primary), .transport .transport-section button:not(.toggle):not(.primary)
 	{
-		decorator: svg-ninepatch(button-normal.svg, 6 6 6 6);
-		color: #ffffff;
+		decorator: none;
+		background-color: transparent;
+		border-radius: 5dp;
+		color: #c8c8c8;
 	}
 	.toolbar:not(.transport) button:not(.toggle):not(.primary) svg.icon, .transport .transport-section button:not(.toggle):not(.primary) svg.icon
 	{
-		image-color: #ffffff;
+		image-color: #c8c8c8;
 	}
 	.toolbar:not(.transport) button[menu]:not(.toggle):not(.primary), .transport .transport-section button[menu]:not(.toggle):not(.primary)
 	{
-		decorator: svg-ninepatch(dropdown-button-normal.svg, 6 6 6 6);
+		decorator: svg-ninepatch(dropdown-button-normal.svg, 6 20 6 6);
+		color: #ffffff;
+		text-align: left;
+		padding-right: 22dp;
 	}
 	.toolbar:not(.transport) button.icon-only[menu]:not(.toggle):not(.primary), .transport .transport-section button.icon-only[menu]:not(.toggle):not(.primary)
 	{
+		decorator: none;
+		padding-right: 0;
+		text-align: center;
 	}
 	.toolbar:not(.transport) button:not(.toggle):not(.primary):hover, .transport .transport-section button:not(.toggle):not(.primary):hover
 	{
-		decorator: svg-ninepatch(button-hover.svg, 6 6 6 6);
+		decorator: none;
+		background-color: #2f2f0b;
+		color: #ffffff;
 	}
 	.toolbar:not(.transport) button:not(.toggle):not(.primary):hover svg.icon, .transport .transport-section button:not(.toggle):not(.primary):hover svg.icon
 	{
@@ -2804,98 +2926,129 @@
 	}
 	.toolbar:not(.transport) button[menu]:not(.toggle):not(.primary):hover, .transport .transport-section button[menu]:not(.toggle):not(.primary):hover
 	{
-		decorator: svg-ninepatch(dropdown-button-hover.svg, 6 6 6 6);
+		decorator: svg-ninepatch(dropdown-button-hover.svg, 6 20 6 6);
 	}
 	.toolbar:not(.transport) button.icon-only[menu]:not(.toggle):not(.primary):hover, .transport .transport-section button.icon-only[menu]:not(.toggle):not(.primary):hover
 	{
+		decorator: none;
 	}
 	.toolbar:not(.transport) button:not(.toggle):not(.primary):active, .transport .transport-section button:not(.toggle):not(.primary):active
 	{
-		decorator: svg-ninepatch(button-pressed.svg, 6 6 6 6);
+		decorator: none;
+		background-color: #3d3d00;
 	}
 	.toolbar:not(.transport) button[menu]:not(.toggle):not(.primary):active, .transport .transport-section button[menu]:not(.toggle):not(.primary):active
 	{
-		decorator: svg-ninepatch(dropdown-button-pressed.svg, 6 6 6 6);
+		decorator: svg-ninepatch(dropdown-button-pressed.svg, 6 20 6 6);
 	}
 	.toolbar:not(.transport) button.checked[menu]:not(.toggle):not(.primary), .transport .transport-section button.checked[menu]:not(.toggle):not(.primary)
 	{
-		decorator: svg-ninepatch(button-checked.svg, 6 6 6 6);
+		decorator: none;
 	}
 	.toolbar:not(.transport) button.checked:not(.toggle):not(.primary), .transport .transport-section button.checked:not(.toggle):not(.primary)
 	{
-		decorator: svg-ninepatch(button-checked.svg, 6 6 6 6);
+		decorator: none;
+		background-color: #ffff002e;
+		color: #ffff00;
 	}
 	.toolbar:not(.transport) button.checked:not(.toggle):not(.primary) svg.icon, .transport .transport-section button.checked:not(.toggle):not(.primary) svg.icon
 	{
-		image-color: #ffffff;
+		image-color: #ffff00;
 	}
 	.toolbar:not(.transport) button.suspended:not(.toggle):not(.primary), .transport .transport-section button.suspended:not(.toggle):not(.primary)
 	{
-		decorator: svg-ninepatch(button-normal.svg, 6 6 6 6);
+		decorator: none;
+		background-color: transparent;
 		color: #ffb000;
 	}
 	.toolbar:not(.transport) button.tapping:not(.toggle):not(.primary), .transport .transport-section button.tapping:not(.toggle):not(.primary)
 	{
-		decorator: svg-ninepatch(button-pressed.svg, 6 6 6 6);
+		decorator: none;
+		background-color: #3d3d00;
 	}
 	.toolbar:not(.transport) button:not(.toggle):not(.primary):disabled, .transport .transport-section button:not(.toggle):not(.primary):disabled
 	{
-		decorator: svg-ninepatch(button-disabled.svg, 6 6 6 6);
-		color: #c8c8c8;
+		decorator: none;
+		background-color: transparent;
+		color: #6e6e6e;
 	}
 	.toolbar:not(.transport) button:not(.toggle):not(.primary):disabled svg.icon, .transport .transport-section button:not(.toggle):not(.primary):disabled svg.icon
 	{
-		image-color: #c8c8c8;
+		image-color: #6e6e6e;
 	}
 	.toolbar:not(.transport) button[menu]:not(.toggle):not(.primary):disabled, .transport .transport-section button[menu]:not(.toggle):not(.primary):disabled
 	{
-		decorator: svg-ninepatch(dropdown-button-disabled.svg, 6 6 6 6);
-		color: #c8c8c8;
+		decorator: svg-ninepatch(dropdown-button-disabled.svg, 6 20 6 6);
+		color: #6e6e6e;
 	}
 	.toolbar:not(.transport) button.icon-only[menu]:not(.toggle):not(.primary):active, .transport .transport-section button.icon-only[menu]:not(.toggle):not(.primary):active
 	{
+		decorator: none;
 	}
 	.toolbar:not(.transport) button.icon-only[menu]:not(.toggle):not(.primary):disabled, .transport .transport-section button.icon-only[menu]:not(.toggle):not(.primary):disabled
 	{
+		decorator: none;
 	}
-	.transport #start svg.icon
+	.toolbar:not(.transport) [section=tools] button:not(.toggle):not(.primary), .transport .transport-section[section=transportControls] button:not(.toggle):not(.primary), .toolbar:not(.transport) button.key-tool:not(.toggle):not(.primary), .toolbar:not(.transport) button.list-tool:not(.toggle):not(.primary), .toolbar:not(.transport) button.se-tool:not(.toggle):not(.primary), .toolbar:not(.transport) button.ape-tool:not(.toggle):not(.primary), .toolbar:not(.transport) button[tempo-tool]:not(.toggle):not(.primary)
 	{
-		image-color: #ffffff;
+		decorator: svg-ninepatch(button-normal.svg, 6 6 6 6);
 	}
-	.transport button#start.checked
+	.toolbar:not(.transport) [section=tools] button:not(.toggle):not(.primary):hover, .transport .transport-section[section=transportControls] button:not(.toggle):not(.primary):hover, .toolbar:not(.transport) button.key-tool:not(.toggle):not(.primary):hover, .toolbar:not(.transport) button.list-tool:not(.toggle):not(.primary):hover, .toolbar:not(.transport) button.se-tool:not(.toggle):not(.primary):hover, .toolbar:not(.transport) button.ape-tool:not(.toggle):not(.primary):hover, .toolbar:not(.transport) button[tempo-tool]:not(.toggle):not(.primary):hover
 	{
-		decorator: svg-ninepatch(button-checked.svg, 6 6 6 6);
+		decorator: svg-ninepatch(button-hover.svg, 6 6 6 6);
 	}
-	.transport #start.checked svg.icon
-	{
-		image-color: #ffffff;
-	}
-	.transport #record svg.icon
-	{
-		image-color: #ffffff;
-	}
-	.transport button#record.checked
-	{
-		decorator: svg-ninepatch(button-checked.svg, 6 6 6 6);
-	}
-	.transport #record.checked svg.icon
-	{
-		image-color: #ffffff;
-	}
-	.transport button#record.waiting
+	.toolbar:not(.transport) [section=tools] button:not(.toggle):not(.primary):active, .transport .transport-section[section=transportControls] button:not(.toggle):not(.primary):active, .toolbar:not(.transport) button.key-tool:not(.toggle):not(.primary):active, .toolbar:not(.transport) button.list-tool:not(.toggle):not(.primary):active, .toolbar:not(.transport) button.se-tool:not(.toggle):not(.primary):active, .toolbar:not(.transport) button.ape-tool:not(.toggle):not(.primary):active, .toolbar:not(.transport) button[tempo-tool]:not(.toggle):not(.primary):active
 	{
 		decorator: svg-ninepatch(button-pressed.svg, 6 6 6 6);
 	}
+	.toolbar:not(.transport) [section=tools] button.checked:not(.toggle):not(.primary), .transport .transport-section[section=transportControls] button.checked:not(.toggle):not(.primary), .toolbar:not(.transport) button.key-tool.checked:not(.toggle):not(.primary), .toolbar:not(.transport) button.list-tool.checked:not(.toggle):not(.primary), .toolbar:not(.transport) button.se-tool.checked:not(.toggle):not(.primary), .toolbar:not(.transport) button.ape-tool.checked:not(.toggle):not(.primary), .toolbar:not(.transport) button[tempo-tool].checked:not(.toggle):not(.primary)
+	{
+		decorator: svg-ninepatch(button-checked.svg, 6 6 6 6);
+	}
+	.toolbar:not(.transport) [section=tools] button:not(.toggle):not(.primary):disabled, .transport .transport-section[section=transportControls] button:not(.toggle):not(.primary):disabled, .toolbar:not(.transport) button.key-tool:not(.toggle):not(.primary):disabled, .toolbar:not(.transport) button.list-tool:not(.toggle):not(.primary):disabled, .toolbar:not(.transport) button.se-tool:not(.toggle):not(.primary):disabled, .toolbar:not(.transport) button.ape-tool:not(.toggle):not(.primary):disabled, .toolbar:not(.transport) button[tempo-tool]:not(.toggle):not(.primary):disabled
+	{
+		decorator: svg-ninepatch(button-disabled.svg, 6 6 6 6);
+	}
+	.transport #start svg.icon
+	{
+		image-color: #ffff00;
+	}
+	.transport button#start.checked
+	{
+		decorator: none;
+		background-color: #ffff00;
+	}
+	.transport #start.checked svg.icon
+	{
+		image-color: #000000;
+	}
+	.transport #record svg.icon
+	{
+		image-color: #ff8c8c;
+	}
+	.transport button#record.checked
+	{
+		decorator: none;
+		background-color: #ff8c8c;
+	}
+	.transport #record.checked svg.icon
+	{
+		image-color: #000000;
+	}
+	.transport button#record.waiting
+	{
+		decorator: none;
+		background-color: #ff8c8c40;
+	}
 	.transport .primary-time
 	{
-	}
-	tabset tabs
-	{
-		decorator: svg-ninepatch(tabbar.svg, 6 6 6 6);
+		color: #ffffff;
+		font-weight: 600;
+		font-size: 15dp;
 	}
 	tabset tab
 	{
-		decorator: svg-ninepatch(tab-normal.svg, 6 6 6 6);
+		decorator: none;
 		color: #c8c8c8;
 	}
 	tabset tab:hover
@@ -2908,226 +3061,342 @@
 		decorator: svg-ninepatch(tab-active.svg, 6 6 6 6);
 		color: #ffffff;
 	}
-	[tabbar=bottom] tabset tab
-	{
-	}
 	[tabbar=bottom] tabset tab:selected
 	{
 		decorator: svg-ninepatch(tab-active-bottom.svg, 6 6 6 6);
 	}
 	.docking [zone]
 	{
+		decorator: svg-ninepatch(panel.svg, 9 9 9 9);
+		background-color: transparent;
+		border-radius: 8dp;
 	}
 	.docking .zone-frame
 	{
+		border-width: 1dp;
+		border-color: #ffff0059;
+		border-radius: 8dp;
 	}
 	.event-display
 	{
+		background-color: #000000;
 	}
 	.track-list
 	{
+		background-color: #060606;
 	}
 	.track-list listitem
 	{
+		decorator: svg-ninepatch(track-row-normal.svg, 6 6 8 6);
+		border-bottom-width: 0;
 	}
 	.track-list listitem:hover
 	{
+		decorator: svg-ninepatch(track-row-hover.svg, 6 6 8 6);
 	}
 	.track-list listitem.selected
 	{
+		decorator: svg-ninepatch(list-item-selected.svg, 6 6 6 6);
 	}
 	.track-list .track-color
 	{
+		border-radius: 2dp;
 	}
 	.track-list .track-name, .track-list .track-name-field, .track-list .track-versions-toggle, .track-list .track-controls
 	{
+		position: relative;
 	}
 	.track-list listitem > .tree-toggle
 	{
+		position: relative;
+		z-index: 0.5;
+	}
+	.track-list .automation-toggle, .track-list .track-versions-toggle
+	{
+		decorator: none;
+	}
+	.track-list .automation-toggle:hover, .track-list .track-versions-toggle:hover
+	{
+		decorator: svg-ninepatch(toggle-hover.svg, 6 6 6 6);
+	}
+	.track-list .automation-toggle svg.icon, .track-list .track-versions-toggle svg.icon
+	{
+		image-color: #c8c8c8;
 	}
 	.track-list .track-name
 	{
+		font-weight: 500;
 	}
 	.track-list .track-controls button
 	{
+		width: 20dp;
+		height: 18dp;
 	}
 	.track-list listitem[type=folder]:not(.colorized) .track-color[color]
 	{
+		left: 0;
+		top: 0;
+		bottom: 2dp;
+		width: auto;
+		right: 0;
+		border-radius: 5dp;
+		decorator: svg-ninepatch(track-row-folder.svg, 5 5 5 11);
 	}
 	.track-list listitem.selected[type] .track-color[color]
 	{
+		left: 0;
+		top: 0;
+		bottom: 2dp;
+		width: auto;
+		right: 0;
+		border-radius: 5dp;
+		decorator: svg-ninepatch(track-row-selected.svg, 6 6 6 11);
 	}
 	.track-list listitem[type=folder]:not(.colorized):hover .track-color[color]
 	{
+		decorator: svg-ninepatch(track-row-folder-hover.svg, 5 5 5 11);
 	}
 	.track-list listitem.selected[type]:hover .track-color[color]
 	{
+		decorator: svg-ninepatch(track-row-selected-hover.svg, 6 6 6 11);
 	}
 	.track-list .track-controls button[control=record]:not(.checked) svg.icon
 	{
+		image-color: #ff8c8c;
 	}
 	.track-list .track-controls button[control=chordRecord]:not(.checked) svg.icon
 	{
+		image-color: #ff8c8c;
 	}
 	.inspector-header .inspector-color[color]
 	{
+		display: block;
+		border-radius: 4dp;
 	}
 	.inspector-header textdisplay
 	{
+		decorator: none;
+		font-family: Inter;
+		font-size: 15dp;
+		font-weight: 600;
+	}
+	.inspector-section
+	{
+		background-color: #060606;
+		border-radius: 5dp;
 	}
 	.inspector-section button.section-header
 	{
-		decorator: svg-ninepatch(disclosure-open.svg, 6 6 6 6);
+		decorator: svg-ninepatch(disclosure-open.svg, 6 6 6 20);
+		background-color: #0d0d0d;
+		border-radius: 5dp;
 		color: #ffffff;
+		font-weight: 600;
+		padding-left: 22dp;
 	}
 	.inspector-section.collapsed button.section-header
 	{
-		decorator: svg-ninepatch(disclosure-closed.svg, 6 6 6 6);
+		decorator: svg-ninepatch(disclosure-closed.svg, 6 6 6 20);
 	}
 	.inspector-section button.section-header:hover
 	{
-		decorator: svg-ninepatch(button-hover.svg, 6 6 6 6);
+		background-color: #34340b;
 	}
 	.inspector-section button.section-header:active
 	{
-		decorator: svg-ninepatch(button-pressed.svg, 6 6 6 6);
+		background-color: #3d3d00;
 	}
 	.mixer-channel
 	{
+		decorator: svg-ninepatch(strip.svg, 6 7 6 7);
+		border-right-width: 0;
 	}
 	.mixer-channel-name
 	{
+		font-weight: 600;
+		font-size: 11dp;
+	}
+	[channel-width=3] .mixer-channel-name, [channel-width=4] .mixer-channel-name, [channel-width=5] .mixer-channel-name
+	{
+		font-size: 12dp;
 	}
 	.mixer-channel.selected
 	{
+		decorator: svg-ninepatch(strip-selected.svg, 6 7 6 7);
+		background-color: transparent;
 	}
 	.mixer-channel button.mixer-edit
 	{
+		decorator: svg-ninepatch(toggle-off.svg, 6 6 6 6);
+		color: #c8c8c8;
 	}
 	.mixer-channel button.mixer-edit:hover
 	{
+		decorator: svg-ninepatch(toggle-hover.svg, 6 6 6 6);
+		color: #ffffff;
 	}
 	.mixer-channel button.mixer-edit:active
 	{
+		decorator: svg-ninepatch(button-pressed.svg, 6 6 6 6);
 	}
 	.mixer-fader-scale span, .mixer-meter-scale span
 	{
+		color: #c8c8c8;
+	}
+	.mixer-readouts
+	{
+		font-size: 12dp;
+	}
+	.channel-settings .mixer-section, .channel-settings .mixer-fader
+	{
+		background-color: #0a0a0a;
+		border-radius: 5dp;
+	}
+	.channel-settings .mixer-channel, .channel-settings .mixer-channel.selected
+	{
+		decorator: none;
 	}
 	.info-line .info-field textdisplay
 	{
+		decorator: none;
+		font-family: Inter;
 	}
 	.info-line .info-color[color]
 	{
+		display: block;
+		border-radius: 4dp;
 	}
 	.info-line textdisplay[field=name]
 	{
+		min-width: 104dp;
 	}
 	.info-line .info-field, .status-line .status-field
 	{
+		margin-right: 6dp;
 	}
 	.info-line .info-field:not(.unavailable):not(.hidden) ~ .info-field, .status-line .status-field:not(.hidden) ~ .status-field
 	{
+		border-left-width: 1dp;
+		border-left-color: #ffffff;
+		padding-left: 6dp;
 	}
 	.transport .display
 	{
+		decorator: none;
 	}
 	.transport .transport-section valuefield
+	{
+		decorator: none;
+	}
+	.transport .transport-section .primary-time, .transport .transport-section valuefield[field=tempo], .transport .transport-section textdisplay[field=signature]
 	{
 		decorator: svg-ninepatch(display.svg, 6 6 6 6);
 	}
 	.toolbar:not(.transport) button:not(.toggle):not(.primary):focus-visible, .transport .transport-section button:not(.toggle):not(.primary):focus-visible
 	{
-		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(button-normal.svg, 6 6 6 6);
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6);
 	}
 	.toolbar:not(.transport) button[menu]:not(.toggle):not(.primary):focus-visible, .transport .transport-section button[menu]:not(.toggle):not(.primary):focus-visible
 	{
-		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(dropdown-button-normal.svg, 6 6 6 6);
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(dropdown-button-normal.svg, 6 20 6 6);
 	}
 	.toolbar:not(.transport) button.icon-only[menu]:not(.toggle):not(.primary):focus-visible, .transport .transport-section button.icon-only[menu]:not(.toggle):not(.primary):focus-visible
 	{
-		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(dropdown-button-normal.svg, 6 6 6 6);
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6);
 	}
 	.toolbar:not(.transport) button:not(.toggle):not(.primary):hover:focus-visible, .transport .transport-section button:not(.toggle):not(.primary):hover:focus-visible
 	{
-		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(button-hover.svg, 6 6 6 6);
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6);
 	}
 	.toolbar:not(.transport) button[menu]:not(.toggle):not(.primary):hover:focus-visible, .transport .transport-section button[menu]:not(.toggle):not(.primary):hover:focus-visible
 	{
-		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(dropdown-button-hover.svg, 6 6 6 6);
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(dropdown-button-hover.svg, 6 20 6 6);
 	}
 	.toolbar:not(.transport) button.icon-only[menu]:not(.toggle):not(.primary):hover:focus-visible, .transport .transport-section button.icon-only[menu]:not(.toggle):not(.primary):hover:focus-visible
 	{
-		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(dropdown-button-hover.svg, 6 6 6 6);
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6);
 	}
 	.toolbar:not(.transport) button:not(.toggle):not(.primary):active:focus-visible, .transport .transport-section button:not(.toggle):not(.primary):active:focus-visible
 	{
-		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(button-pressed.svg, 6 6 6 6);
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6);
 	}
 	.toolbar:not(.transport) button[menu]:not(.toggle):not(.primary):active:focus-visible, .transport .transport-section button[menu]:not(.toggle):not(.primary):active:focus-visible
 	{
-		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(dropdown-button-pressed.svg, 6 6 6 6);
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(dropdown-button-pressed.svg, 6 20 6 6);
 	}
 	.toolbar:not(.transport) button.checked[menu]:not(.toggle):not(.primary):focus-visible, .transport .transport-section button.checked[menu]:not(.toggle):not(.primary):focus-visible
 	{
-		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(button-checked.svg, 6 6 6 6);
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6);
 	}
 	.toolbar:not(.transport) button.checked:not(.toggle):not(.primary):focus-visible, .transport .transport-section button.checked:not(.toggle):not(.primary):focus-visible
 	{
-		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(button-checked.svg, 6 6 6 6);
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6);
 	}
 	.toolbar:not(.transport) button.suspended:not(.toggle):not(.primary):focus-visible, .transport .transport-section button.suspended:not(.toggle):not(.primary):focus-visible
 	{
-		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(button-normal.svg, 6 6 6 6);
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6);
 	}
 	.toolbar:not(.transport) button.tapping:not(.toggle):not(.primary):focus-visible, .transport .transport-section button.tapping:not(.toggle):not(.primary):focus-visible
 	{
-		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(button-pressed.svg, 6 6 6 6);
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6);
 	}
 	.toolbar:not(.transport) button.icon-only[menu]:not(.toggle):not(.primary):active:focus-visible, .transport .transport-section button.icon-only[menu]:not(.toggle):not(.primary):active:focus-visible
 	{
-		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(dropdown-button-pressed.svg, 6 6 6 6);
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6);
 	}
-	.transport button#start.checked:focus-visible
-	{
-		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(button-checked.svg, 6 6 6 6);
-	}
-	.transport button#record.checked:focus-visible
-	{
-		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(button-checked.svg, 6 6 6 6);
-	}
-	.transport button#record.waiting:focus-visible
-	{
-		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(button-pressed.svg, 6 6 6 6);
-	}
-	.inspector-section button.section-header:focus-visible
-	{
-		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(disclosure-open.svg, 6 6 6 6);
-	}
-	.inspector-section.collapsed button.section-header:focus-visible
-	{
-		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(disclosure-closed.svg, 6 6 6 6);
-	}
-	.inspector-section button.section-header:hover:focus-visible
-	{
-		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(button-hover.svg, 6 6 6 6);
-	}
-	.inspector-section button.section-header:active:focus-visible
-	{
-		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(button-pressed.svg, 6 6 6 6);
-	}
-	.mixer-channel button.mixer-edit:focus-visible
+	.toolbar:not(.transport) [section=tools] button:not(.toggle):not(.primary):focus-visible, .transport .transport-section[section=transportControls] button:not(.toggle):not(.primary):focus-visible, .toolbar:not(.transport) button.key-tool:not(.toggle):not(.primary):focus-visible, .toolbar:not(.transport) button.list-tool:not(.toggle):not(.primary):focus-visible, .toolbar:not(.transport) button.se-tool:not(.toggle):not(.primary):focus-visible, .toolbar:not(.transport) button.ape-tool:not(.toggle):not(.primary):focus-visible, .toolbar:not(.transport) button[tempo-tool]:not(.toggle):not(.primary):focus-visible
 	{
 		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(button-normal.svg, 6 6 6 6);
 	}
-	.mixer-channel button.mixer-edit:hover:focus-visible
+	.toolbar:not(.transport) [section=tools] button:not(.toggle):not(.primary):hover:focus-visible, .transport .transport-section[section=transportControls] button:not(.toggle):not(.primary):hover:focus-visible, .toolbar:not(.transport) button.key-tool:not(.toggle):not(.primary):hover:focus-visible, .toolbar:not(.transport) button.list-tool:not(.toggle):not(.primary):hover:focus-visible, .toolbar:not(.transport) button.se-tool:not(.toggle):not(.primary):hover:focus-visible, .toolbar:not(.transport) button.ape-tool:not(.toggle):not(.primary):hover:focus-visible, .toolbar:not(.transport) button[tempo-tool]:not(.toggle):not(.primary):hover:focus-visible
 	{
 		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(button-hover.svg, 6 6 6 6);
+	}
+	.toolbar:not(.transport) [section=tools] button:not(.toggle):not(.primary):active:focus-visible, .transport .transport-section[section=transportControls] button:not(.toggle):not(.primary):active:focus-visible, .toolbar:not(.transport) button.key-tool:not(.toggle):not(.primary):active:focus-visible, .toolbar:not(.transport) button.list-tool:not(.toggle):not(.primary):active:focus-visible, .toolbar:not(.transport) button.se-tool:not(.toggle):not(.primary):active:focus-visible, .toolbar:not(.transport) button.ape-tool:not(.toggle):not(.primary):active:focus-visible, .toolbar:not(.transport) button[tempo-tool]:not(.toggle):not(.primary):active:focus-visible
+	{
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(button-pressed.svg, 6 6 6 6);
+	}
+	.toolbar:not(.transport) [section=tools] button.checked:not(.toggle):not(.primary):focus-visible, .transport .transport-section[section=transportControls] button.checked:not(.toggle):not(.primary):focus-visible, .toolbar:not(.transport) button.key-tool.checked:not(.toggle):not(.primary):focus-visible, .toolbar:not(.transport) button.list-tool.checked:not(.toggle):not(.primary):focus-visible, .toolbar:not(.transport) button.se-tool.checked:not(.toggle):not(.primary):focus-visible, .toolbar:not(.transport) button.ape-tool.checked:not(.toggle):not(.primary):focus-visible, .toolbar:not(.transport) button[tempo-tool].checked:not(.toggle):not(.primary):focus-visible
+	{
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(button-checked.svg, 6 6 6 6);
+	}
+	.transport button#start.checked:focus-visible
+	{
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6);
+	}
+	.transport button#record.checked:focus-visible
+	{
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6);
+	}
+	.transport button#record.waiting:focus-visible
+	{
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6);
+	}
+	.inspector-section button.section-header:focus-visible
+	{
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(disclosure-open.svg, 6 6 6 20);
+	}
+	.inspector-section.collapsed button.section-header:focus-visible
+	{
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(disclosure-closed.svg, 6 6 6 20);
+	}
+	.mixer-channel button.mixer-edit:focus-visible
+	{
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(toggle-off.svg, 6 6 6 6);
+	}
+	.mixer-channel button.mixer-edit:hover:focus-visible
+	{
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(toggle-hover.svg, 6 6 6 6);
 	}
 	.mixer-channel button.mixer-edit:active:focus-visible
 	{
 		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(button-pressed.svg, 6 6 6 6);
 	}
 	.transport .transport-section valuefield:focus-visible
+	{
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6);
+	}
+	.transport .transport-section valuefield[field=tempo]:focus-visible
 	{
 		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(display.svg, 6 6 6 6);
 	}

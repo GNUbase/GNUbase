@@ -43,6 +43,9 @@ namespace gnubase::test
 
 		static constexpr const char* g_socket = "gnubase-kwin";
 
+		// Ends it, as a crash does. Nothing else may be called afterwards.
+		void end() { m_process.kill(); }
+
 		// Moves the mouse to a point of the screen.
 		void move(double x, double y);
 		// The left button.

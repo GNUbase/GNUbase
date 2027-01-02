@@ -17,7 +17,7 @@ Layout and Mod+I show and hide ([docking.md](docking.md)). It follows the event 
   .info-empty                 "No Object Selected"
   .info-field[info-field=…]   a label and its control, a section of the set infoLine (section=…)
     span.info-color           the event's color, its own or else its track's, as background-color and in its
-                              attribute color, neither for the default color; only the default theme shows it
+                              attribute color, neither for the default color
                               (#1316, themes.md)
     textdisplay[field=name]   the name of a part, or of an audio event: its own, or its clip's while it has none
     textdisplay[field=start], [field=end], [field=length]   in the ruler's time format
@@ -82,6 +82,9 @@ Layout and Mod+I show and hide ([docking.md](docking.md)). It follows the event 
 - **Arranger events** (p. 405). The arranger events selected on the arranger track's lane show the same way, with the
   class `arranger`: name (labelled Name), start, end and length, edited with `arranger.set`
   ([arranger.md](arranger.md)).
+- **Chord and scale events** (pp. 1331, 1333, #3372). The chord or scale event selected on the chord track's lanes shows
+  the same way, with the class `chords`: its position, a chord event's `chord` and `voicing` and a scale event's
+  `scaleRoot` and `scaleType`, edited with `chord.set` ([chord-track.md](chord-track.md)).
 - **Automation points** (p. 881, [virgin-territory.md](virgin-territory.md)). When the event display's selected
   automation points changed last (`EventDisplay::selectedPoints`), the info line has the class `points` and shows the
   first one in time: its position (`field=start`, labelled Position), its value in the parameter's unit and Terminator,
@@ -130,7 +133,7 @@ no editor is displayed in the lower zone.
 ```
 .inspector                         contextmenu #inspector-setup
   span.inspector-color             the track's color as background-color and in its attribute color, neither for the
-                                   default color; only the default theme shows it (#1316, themes.md)
+                                   default color (#1316, themes.md)
   textdisplay.inspector-name       the track's name: a double click renames it (track.set name)
   .inspector-sections[sections=inspector]
     [section=basics]               mute, solo, read, write (.writing), listen, record, monitor, freeze, timeBase, lock,
@@ -156,8 +159,8 @@ no editor is displayed in the lower zone.
     [section=strip]                audio channels, hidden by default: a .strip-row each for the gate, compressor,
                                    tools, saturation and limiter: their on buttons, their fields
                                    (strip.gate.threshold, strip.deEsser.reduction, strip.saturation.drive etc.) and the
-                                   last three's type lists (select[param="strip.tools.type"], strip.saturation.type,
-                                   strip.limiter.type); [strip-module] controls show with their type only
+                                   type lists of all but the gate (select[param="strip.tools.type"],
+                                   strip.saturation.type etc.); [strip-module] controls show with their type only
     [section=surround]             audio channels with the surround panner, hidden by default: panner.inspector-panner,
                                    the panner's miniature view with its speaker buttons; a double click opens the
                                    panner's window ([surround.md](surround.md), p. 820)
@@ -345,9 +348,9 @@ no editor is displayed in the lower zone.
   parameters are read with `quickControl.list` and `parameter.list` whenever the track shown or the project read
   changes.
 - **Chords** (pp. 1338-1340, [chord-track.md](chord-track.md)): MIDI and instrument tracks' Follow Chord Track
-  (`chord.follow` `mode`), with Single Voice its voice and master, This Track's Voicings and Live Input, and audio
+  (`chord.follow` `mode`), with Single Voice its voice and master, This Track's Voicings, with Voicings its Start Voicing, and Live Input, and audio
   tracks' Follow Chord Track, which is Off or Single Voice with its voice, This Track's Voicings and master, while the
-  project has a chord track.
+  project has a chord track. The first mode chosen for a track opens the Follow Chord Track dialog.
 - **Chord Track** (pp. 1329, 1333-1335): the chord track's Adaptive Voicings, Automatic Scales, Acoustic Feedback,
   voicing library and subset, Octave Offset, the piano's Custom Voicing options and range, and Shift Chords
   (`chord.setTrack`).
@@ -380,27 +383,27 @@ no editor is displayed in the lower zone.
   without an index, which the engine refuses past the last slot), and a loaded slot's effect is replaced as one undo
   step (`plugin.remove` and `plugin.insert` in one `history.transaction`); the selector of a loaded slot offers No
   Effect at its top, which removes the slot's effect (`plugin.remove`). The new effect's own editor opens if it has one,
-  otherwise its control panel (p. 563). A loaded slot's name opens and closes its control panel below it; its edit
-  button opens and closes the plug-in's own editor, or the panel when it has none: a drop-down list for each parameter
-  with options, a value field for the others, sent with `parameter.set` (a drag, wheel turns or a held arrow key on a
-  value are one undo step); a slot holding a third-party effect shows the parameters `parameter.list` reports for it,
-  with the plugin's unit, once its plugin is ready and again after a preset load or A/B switch (p. 563). Bypass and
-  Activate per slot are `plugin.set` `bypass` and `active`; bypassed and deactivated slots are dimmed. A slot's context
-  menu `#inspector-insert-menu` selects an effect for the slot (the same selector, with No Effect when it is loaded) or
-  removes it (`plugin.remove`); on a parameter of the control panel it also adds that parameter to the track's quick
-  controls (p. 1009, [quick-controls.md](quick-controls.md)). A loaded slot's split row (#638,
-  [plugin-slots.md](plugin-slots.md)) has the Split switch and the L and R destination lists: the switch sends
-  `plugin.set` `split` with the two mono tracks the lists show (the first two of the offered ones while the split was
-  off) or `split: null` to turn it off, and a list sends `plugin.set` `split` with its side alone, which keeps the
-  other; the lists are disabled while the split is off and offer the project's mono tracks except the slot's own
-  channel and the ones whose audio comes back to it, which would close a loop. At the top of a loaded slot's control panel, the Preset
-  Management pop-up (`.insert-presets`) lists its plugin presets and saves, loads and removes them through
-  `plugin.presets`, `plugin.loadPreset`, `plugin.savePreset` and `plugin.removePreset`
-  ([plugin-slots.md](plugin-slots.md)), and the A/B settings switch (`.insert-ab`) shows the active bank (A or B) and
-  sends `plugin.compare` to switch, one undo step each (pp. 565–566). Beside them are Load Previous and Load Next
-  Program and Apply Current Settings to A and B; the slot's context menu copies and pastes its settings, and the
-  section header's menu saves, loads and deletes FX chain presets ([plugin-slots.md](plugin-slots.md)). The field
-  above them opens the preset browser.
+  otherwise its control panel (p. 563). A loaded slot's name opens a third-party plug-in's own editor, and its edit
+  button opens and closes that; for a built-in or external effect, and a plug-in without an editor, both open and close
+  the control panel below the name: a drop-down list for each parameter with options, a value field for the others, sent
+  with `parameter.set` (a drag, wheel turns or a held arrow key on a value are one undo step); a slot holding a
+  third-party effect shows the parameters `parameter.list` reports for it, with the plugin's unit, once its plugin is
+  ready and again after a preset load or A/B switch (p. 563). Bypass and Activate per slot are `plugin.set` `bypass` and
+  `active`; bypassed and deactivated slots are dimmed. A slot's context menu `#inspector-insert-menu` selects an effect
+  for the slot (the same selector, with No Effect when it is loaded) or removes it (`plugin.remove`); on a parameter of
+  the control panel it also adds that parameter to the track's quick controls (p. 1009,
+  [quick-controls.md](quick-controls.md)). A loaded slot's split row (#638, [plugin-slots.md](plugin-slots.md)) has the
+  Split switch and the L and R destination lists: the switch sends `plugin.set` `split` with the two mono tracks the
+  lists show (the first two of the offered ones while the split was off) or `split: null` to turn it off, and a list
+  sends `plugin.set` `split` with its side alone, which keeps the other; the lists are disabled while the split is off
+  and offer the project's mono tracks except the slot's own channel and the ones whose audio comes back to it, which
+  would close a loop. At the top of a loaded slot's control panel, the Preset Management pop-up (`.insert-presets`)
+  lists its plugin presets and saves, loads and removes them through `plugin.presets`, `plugin.loadPreset`,
+  `plugin.savePreset` and `plugin.removePreset` ([plugin-slots.md](plugin-slots.md)), and the A/B settings switch
+  (`.insert-ab`) shows the active bank (A or B) and sends `plugin.compare` to switch, one undo step each (pp. 565–566).
+  Beside them are Load Previous and Load Next Program and Apply Current Settings to A and B; the slot's context menu
+  copies and pastes its settings, and the section header's menu saves, loads and deletes FX chain presets
+  ([plugin-slots.md](plugin-slots.md)). The field above them opens the preset browser.
 - **Pre-/post-fader insert slots** (pp. 477, 544, [plugin-slots.md](plugin-slots.md)): the rack divides the channel's
   slots at `preFaderSlots` with a line (.insert-divider.at at the gap it is at). Dragging the divider, or a loaded
   pre-fader slot's context menu Set as Last Pre-Fader Slot (.insert-menu-last-pre, disabled on a post-fader slot), sends

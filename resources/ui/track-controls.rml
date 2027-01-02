@@ -148,19 +148,19 @@
 		local available = {
 			-- Volume and Pan: reference manual p. 192.
 			audio = {"mute", "solo", "record", "monitor", "read", "write", "volume", "pan", "timeBase", "lock",
-				"channelConfiguration"},
+				"channelConfiguration", "showLanes"},
 			-- Edit In-Place, Edit Instrument, Instrument and Programs: reference manual p. 194
 			instrument = {"mute", "solo", "record", "monitor", "read", "write", "volume", "pan", "timeBase", "lock",
-				"editInstrument", "instrument", "program", "editInPlace", "latencyCompensation"},
+				"editInstrument", "instrument", "program", "editInPlace", "latencyCompensation", "showLanes"},
 			-- MIDI Channel: reference manual p. 349; Programs: p. 195; Volume and MIDI Pan: p. 193
 			midi = {"mute", "solo", "record", "monitor", "read", "write", "volume", "pan", "timeBase", "lock",
-				"midiChannel", "output", "program", "editInPlace", "latencyCompensation"},
+				"midiChannel", "output", "program", "editInPlace", "latencyCompensation", "showLanes"},
 			group = {"mute", "solo", "read", "write", "volume", "pan", "timeBase", "lock",
 				"channelConfiguration"},
 			effect = {"mute", "solo", "read", "write", "volume", "pan", "timeBase", "lock",
 				"channelConfiguration"},
 			folder = {"mute", "solo", "read", "write", "volume", "pan", "groupEditing"}, -- reference manual p. 196
-			tempo = {"tempoTrack", "tempoLock", "currentTempo", "tempoType"},
+			tempo = {"tempoTrack", "tempoLock", "currentTempo", "tempoType", "tempoLowerLimit", "tempoUpperLimit"},
 			-- reference manual pp. 422-423
 			marker = {"addPositionMarker", "addCycleMarker", "activateMarkerTrack", "markerLocate", "markerCycle",
 				"markerZoom"},
@@ -181,6 +181,8 @@
 			currentTempo = gnubase.ui.translate{id="trackControls.control.currentTempo"},
 			tempoType = gnubase.ui.translate{id="trackControls.control.tempoType"},
 			tempoLock = gnubase.ui.translate{id="trackControls.control.tempoLock"},
+			tempoLowerLimit = gnubase.ui.translate{id="trackControls.control.tempoLowerLimit"},
+			tempoUpperLimit = gnubase.ui.translate{id="trackControls.control.tempoUpperLimit"},
 			timeFormat = gnubase.ui.translate{id="trackControls.control.timeFormat"},
 			timeOffsetOn = gnubase.ui.translate{id="trackControls.control.timeOffsetOn"},
 			timeOffset = gnubase.ui.translate{id="trackControls.control.timeOffset"},
@@ -199,6 +201,7 @@
 			editInstrument = gnubase.ui.translate{id="trackControls.control.editInstrument"},
 			instrument = gnubase.ui.translate{id="trackControls.control.instrument"},
 			output = gnubase.ui.translate{id="trackControls.control.output"},
+			showLanes = gnubase.ui.translate{id="trackControls.control.showLanes"}, -- reference manual p. 226
 			showThumbnails = gnubase.ui.translate{id="trackControls.control.showThumbnails"},
 			showFrameNumbers = gnubase.ui.translate{id="trackControls.control.showFrameNumbers"},
 			channelConfiguration = gnubase.ui.translate{id="trackControls.control.channelConfiguration"}}

@@ -854,6 +854,12 @@ TEST_CASE("the inspector's generators fill, nudge and generate steps, with undo"
 	f.click(of(".pattern-inspector [section=laneGenerators] .section-header"));
 	CHECK_FALSE(f.has(".pattern-inspector [section=laneGenerators]", "collapsed"));
 
+	// 2nd, 3rd and 4th stand side by side (#3365).
+	const Json every = f.elements(".pattern-inspector .inspector-buttons button");
+	REQUIRE(every.size() >= 3);
+	CHECK(every.at(1).at("box").at("y") == every.at(0).at("box").at("y"));
+	CHECK(every.at(2).at("box").at("y") == every.at(0).at("box").at("y"));
+
 	const auto totalSteps = [&]()
 	{
 		size_t count = 0;
@@ -879,6 +885,7 @@ TEST_CASE("the inspector's generators fill, nudge and generate steps, with undo"
 	REQUIRE(f.app.waitUntil([&] { return f.has(cell(38, 2), "on"); }));
 	f.click(of(".pattern-inspector [pattern-generator=nudge][direction=left]"));
 	REQUIRE(f.app.waitUntil([&] { return f.steps(38) == std::vector<int>{1, 3, 5, 7, 9, 11, 13, 15}; }));
+	f.settle(); // the undo brings back what the editor showed before: without this, the next settle() passes at once
 	f.app.call("history.undo");
 	REQUIRE(f.app.waitUntil([&] { return f.steps(38) == std::vector<int>{0, 2, 4, 6, 8, 10, 12, 14}; }));
 	f.settle();

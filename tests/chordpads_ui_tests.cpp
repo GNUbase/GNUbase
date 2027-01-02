@@ -309,6 +309,29 @@ TEST_CASE("the chord assistant suggests chords after the selected pad's and assi
 	window.click("#chord-pads-cadenceType");
 	CHECK(window.app.waitUntil([&] { return window.elements(".chord-suggestion[chord=\"F\"]").empty(); }));
 	CHECK(window.app.waitUntil([&] { return window.elements(".chord-suggestion[chord=\"G\"]").size() == 1; }));
+
+	// Common Notes asks how many: Am shares two notes with C, F one (#3372).
+	CHECK(!window.visible("#chord-pads-commonNotes"));
+	window.click("#chord-pads-algorithm");
+	window.app.ui().key(std::nullopt, "Down");
+	window.click("#chord-pads-algorithm");
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			return window.visible("#chord-pads-commonNotes") &&
+				window.elements(".chord-suggestion[chord=Am]").size() == 1;
+		}));
+	CHECK(window.elements(".chord-suggestion[chord=F]").empty());
+	window.click("#chord-pads-commonNotes", 2);
+	window.app.ui().key(std::nullopt, "Mod+A");
+	window.app.ui().text(std::nullopt, "1");
+	window.app.ui().key(std::nullopt, "Enter");
+	CHECK(window.app.waitUntil(
+		[&]
+		{
+			return window.elements(".chord-suggestion[chord=F]").size() == 1 &&
+				window.elements(".chord-suggestion[chord=Am]").empty();
+		}));
 }
 
 TEST_CASE("the chord assistant drops an answer for a page that was left before it arrived", "[ui]")
@@ -819,6 +842,11 @@ TEST_CASE("pad modifier buttons play the pad, the keyboard shows the notes, and 
 	CHECK(window.app.waitUntil([&] { return window.hasClass(Window::pad(5), "level-0"); }));
 
 	// Assign from MIDI Input on the selected pad: its red frame until it's off again.
+	// While the chord editor listens for a chord event (#3372), the first click takes the input over.
+	const auto event = window.call("chord.add", {{"position", 0}}).at("event").at("id");
+	window.call("chordPads.listen", {{"chordEvent", event}});
+	REQUIRE(window.app.waitUntil([&] { return window.app.appUi().binding().waiting("chordPads.listen") == 0; }));
+	window.step();
 	window.click("#chord-pads-assignMidi");
 	REQUIRE(window.app.waitUntil([&] { return window.hasClass(Window::pad(0), "listening"); }));
 	CHECK(window.call("chordPads.get").at("listening") == Json{{"assign", 0}});

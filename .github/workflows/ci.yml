@@ -80,8 +80,9 @@ jobs:
     # and built for 46 min, so its tests hit the old 60 min limit twice. A pull request's run saves no cache, so a rerun
     # starts as cold and is cancelled again. In Dec 2026 such builds took 45 to 76 min and the tests 25 to 42, so runs
     # hit a 120 min limit. One slow runner was at build step 1043 of 1550 after 112 min: a rerun helps there, not this
-    # limit.
-    timeout-minutes: 180
+    # limit. In Jan 2027 a build without any cache took 114 min and was cancelled at 180 with 46 of 8507 tests to go:
+    # two pushes' caches don't fit into the 10 GB, so main's Windows cache can be evicted until the next one is saved.
+    timeout-minutes: 240
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
     permissions:
@@ -221,24 +222,21 @@ jobs:
           tools/start-jack.sh
           echo "GNUBASE_REQUIRE_JACK=1" >> "$GITHUB_ENV"
 
-      # The ALSA sequencer for the ALSA MIDI tests: snd-seq-dummy loads it and adds the Midi Through port. The runner's
-      # kernel has them in linux-modules-extra. GNUBASE_REQUIRE_ALSA_SEQ makes the tests fail instead of skipping once
-      # it is loaded; where it can't be, they skip with a warning here. Other jobs skip them.
+      # The ALSA sequencer for the ALSA MIDI tests, with the Midi Through port (tools/load-alsa-seq.sh).
+      # GNUBASE_REQUIRE_ALSA_SEQ makes the tests fail instead of skipping. A new runner kernel that it can't be loaded
+      # into would fail every pull request, so there they skip with a warning, and main's run shows it. Other jobs skip
+      # them.
       - name: Load the ALSA sequencer (Linux)
         if: matrix.name == 'linux-x64-gcc'
         timeout-minutes: 5
         run: |
-          if sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-              "linux-modules-extra-$(uname -r)" && sudo modprobe snd-seq-dummy; then
-            for _ in $(seq 50); do [ -e /dev/snd/seq ] && break; sleep 0.1; done
-            if [ -e /dev/snd/seq ]; then
-              sudo chmod a+rw /dev/snd/seq
-              echo "GNUBASE_REQUIRE_ALSA_SEQ=1" >> "$GITHUB_ENV"
-            else
-              echo "::warning::/dev/snd/seq didn't appear after loading snd-seq-dummy: the ALSA MIDI tests are skipped"
-            fi
-          else
+          if timeout 240 tools/load-alsa-seq.sh; then
+            echo "GNUBASE_REQUIRE_ALSA_SEQ=1" >> "$GITHUB_ENV"
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             echo "::warning::The ALSA sequencer can't be loaded on this runner: the ALSA MIDI tests are skipped"
+          else
+            echo "::error::The ALSA sequencer can't be loaded on this runner: the ALSA MIDI tests fail"
+            echo "GNUBASE_REQUIRE_ALSA_SEQ=1" >> "$GITHUB_ENV"
           fi
 
       - name: Test
@@ -414,7 +412,8 @@ jobs:
         # with 259 and 300 of their 1936 tests left, and one of asan-ubsan's took 145 (03ea4dc9, 28 Dec 2026), so main
         # has six. Pull requests leave out the [ui] tests, most of the test time, and keep to two jobs. A sanitizer's
         # shards share one compiler cache, which the first saves; the sanitizer-checks job below gives the checks that
-        # main requires, and counts these shards.
+        # main requires, and counts these shards. asan-ubsan checks the RmlUi fork too (CMakeLists.txt), which makes the
+        # [ui] tests about 8 % slower (Dec 2026).
         key: [asan-ubsan, tsan]
         shards: ["${{ github.event_name == 'pull_request' && 2 || 6 }}"]
         shard: ${{ fromJSON(github.event_name == 'pull_request' && '[1, 2]' || '[1, 2, 3, 4, 5, 6]') }}

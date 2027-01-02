@@ -293,7 +293,8 @@ Of the control room (#191): inserts of its channels and the presets that save th
 external input or the talkback as a track's input (p. 522). The panel leaves to the Control Room window the downmix
 presets' Add and Remove with the preset's output configuration and levels, the cue mix context menu, Auto Disable
 Talkback (pp. 522, 528), the Input Gain and Phase of the monitors and the phones (pp. 521, 529–530), and the Talk
-button's momentary mode, which a held click gives in the window. A cue send's On, pre/post switch and pan have no lanes: the reference automates the cue send's level (p. 888).
+button's momentary mode, which a held click gives in the window. A cue send's On, pre/post switch and pan have no
+lanes: the reference automates the cue send's level (p. 888).
 A modulator cannot move a cue send's level: `modulator.set` takes the fader's, pan's, sends', channel strip's,
 instrument's and plugins' parameters, and a cue send's level lane is none of them.
 

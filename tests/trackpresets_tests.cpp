@@ -396,6 +396,7 @@ TEST_CASE("track.addFromPreset adds the preset's tracks below a track, with thei
 	run(client, "channel.set",
 		{{"channel", snare.channel}, {"volume", -3.0},
 			{"sends", {{{"send", 2}, {"destination", reverb.channel}, {"on", true}}}}});
+	run(client, "track.set", {{"track", snare.track}, {"soloLanes", {1}}});
 	run(client, "track.savePreset", {{"tracks", {drums.track, snare.track}}, {"name", "Drums"}});
 
 	run(client, "project.new");
@@ -410,6 +411,7 @@ TEST_CASE("track.addFromPreset adds the preset's tracks below a track, with thei
 	CHECK(channelOf(project, "Snare").at("output") == project.at("busses")[1].at("id"));
 	// Presets keep no routing to other tracks: the send has no destination.
 	CHECK(channelOf(project, "Snare").at("sends")[1].at("destination") == 0);
+	CHECK(trackNamed(project, "Snare").at("soloLanes").empty()); // off, as Solo (#3371)
 
 	// Without track, the tracks go to the bottom.
 	run(client, "track.addFromPreset", {{"name", "Drums"}});
@@ -640,6 +642,7 @@ TEST_CASE("track.import takes tracks from a project file", "[integration]")
 	add(client, {{"type", "marker"}, {"name", "Cues"}});
 	const Added bass = add(client, {{"type", "instrument"}, {"name", "Bass"}, {"color", "#123456"}});
 	run(client, "midiPart.add", {{"track", bass.track}, {"position", 0}, {"length", 1920}});
+	run(client, "track.set", {{"track", bass.track}, {"soloLanes", {1}}});
 	run(client, "project.save", {{"path", song.u8string()}});
 
 	run(client, "project.new");
@@ -651,6 +654,7 @@ TEST_CASE("track.import takes tracks from a project file", "[integration]")
 	const Json project = run(client, "project.get");
 	CHECK(outline(project) == std::vector<std::string>{"First:audio", "Bass:instrument", "Last:audio"});
 	CHECK(trackNamed(project, "Bass").at("color") == "#123456");
+	CHECK(trackNamed(project, "Bass").at("soloLanes").empty()); // off, as Solo (#3371)
 	CHECK(project.at("midiParts").size() == 1);
 	CHECK(run(client, "project.get").at("tracks").size() == 3);
 	// Marker tracks stay at the top level.
@@ -2504,6 +2508,27 @@ TEST_CASE("track presets keep a MIDI send's effect but not its output to another
 	const Json slot = channelOf(run(client, "project.get"), "Other").at("midiSends").at("slots")[0];
 	CHECK(slot.at("effect") == "chordGenerator");
 	CHECK(slot.at("output") == 0);
+}
+
+TEST_CASE("a track preset with another instrument keeps the strip's side-chain sources", "[unit]")
+{
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	const Added source = add(client, {{"type", "audio"}, {"name", "Kick"}});
+	const Added keys = add(client, {{"type", "instrument"}, {"name", "Keys"}});
+	const Added other = add(client, {{"type", "instrument"}, {"name", "Other"}});
+	run(client, "channel.set", {{"channel", keys.channel}, {"instrument", "sampler"}});
+	run(client, "track.savePreset", {{"tracks", {keys.track}}, {"name", "Sampler"}});
+	run(client, "channel.setSideChain",
+		{{"channel", other.channel}, {"sideChain", {{{"input", 1}, {"channel", source.channel}, {"level", -3.0}}}}});
+	const Json before = channelJson(client, other.channel);
+	REQUIRE(before.at("stripSideChain").size() == 1);
+	REQUIRE(before.at("instrument") != "sampler");
+	run(client, "track.loadPreset", {{"tracks", {other.track}}, {"name", "Sampler"}});
+	const Json loaded = channelJson(client, other.channel);
+	CHECK(loaded.at("instrument") == "sampler");
+	CHECK(loaded.value("stripSideChain", Json::array()) == before.at("stripSideChain"));
 }
 
 TEST_CASE("a track preset that changes a MIDI slot's effect takes the slot's automation lanes along", "[unit]")

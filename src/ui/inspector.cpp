@@ -3,6 +3,7 @@
 
 #include "engine/document/document.h"
 #include "engine/document/serialize.h"
+#include "engine/midi/harmony.h"
 #include "engine/midi/modifiers.h"
 #include "engine/time/tempomap.h"
 #include "platform/log.h"
@@ -165,6 +166,9 @@ namespace gnubase::ui
 			R"(<select control="followVoice" data-i18n-title="inspector.singleVoice"/></div>)"
 			R"(<div class="inspector-row" row="followVoicings"><span class="inspector-label" data-i18n="chordTrack.voicings"/>)"
 			R"(<select control="followVoicings" data-i18n-title="inspector.thisTrackVoicings"/></div>)"
+			R"(<div class="inspector-row" row="followStartVoicing"><span class="inspector-label" data-i18n="inspector.start"/>)"
+			R"(<valuefield control="followStartVoicing" min="-12" max="12" default="0" step="1" decimals="0")"
+			R"( data-i18n-title="inspector.startVoicing"/></div>)"
 			R"(<div class="inspector-row" row="followMaster"><span class="inspector-label" data-i18n="inspector.master"/>)"
 			R"(<select control="followMaster" data-i18n-title="inspector.voicingMasterTrack"/></div>)"
 			R"(<div class="inspector-row" row="liveInput"><span class="inspector-label" data-i18n="inspector.liveInput"/>)"
@@ -932,21 +936,28 @@ namespace gnubase::ui
 			const auto modules = [&text](const char* slot)
 			{
 				return channelstrip::moduleControls(
-					slot,
+					slot, true,
 					[&text](
 						const std::string& param, const char* title, channelstrip::Range range, const std::string& unit)
 					{
 						if (unit == "Hz")
 							return stripValueField(param, text(title), range, 10.0, 0, text("mixer.unitHz"));
+						if (unit == "ms" && range.minimum < 1.0)
+							return stripValueField(param, text(title), range, 0.1, 1, text("preferences.unitMs"));
 						if (unit == "ms")
 							return stripValueField(param, text(title), range, 1.0, 0, text("preferences.unitMs"));
+						if (unit.empty())
+							return stripValueField(param, text(title), range, 0.1, 2);
 						return unit == "dB"
 							? stripValueField(param, text(title), range, 0.5, 1, text("preferences.unitDb"))
 							: stripValueField(param, text(title), range, 1.0, 0, unit);
 					},
 					[&text](const std::string& param, const char* title, const char* label)
-					{ return stripToggle(param, text(title), text(label), true); });
+					{ return stripToggle(param, text(title), text(label), true); },
+					[&text](const std::string& param, const char* title) { return stripSelect(param, text(title)); });
 			};
+			const auto standard = [](const std::string& rml)
+			{ return channelstrip::shownWith(rml, "compressor.standard"); };
 			if (section == "strip")
 				return R"(<button class="section-header" data-i18n="inspector.section.strip"/><div class="section-body">)" +
 					stripRow(stripToggle("strip.gate.on", text("mixer.noiseGate"), text("mixer.noiseGateShort"), true) +
@@ -957,19 +968,22 @@ namespace gnubase::ui
 						stripValueField("strip.gate.attack", text("inspector.gateAttack"), channelstrip::g_gateAttack,
 							0.01, 2, text("preferences.unitMs")) +
 						stripValueField("strip.gate.release", text("inspector.gateRelease"),
-							channelstrip::g_gateRelease, 1.0, 0, text("preferences.unitMs"))) +
+							channelstrip::g_gateRelease, 1.0, 0, text("preferences.unitMs")) +
+						modules("gate")) +
 					stripRow(stripToggle(
 								 "strip.compressor.on", text("mixer.compressor"), text("mixer.compressorShort"), true) +
-						stripValueField("strip.compressor.threshold", text("inspector.compressorThreshold"),
-							channelstrip::g_compressorThreshold, 0.5, 1, text("preferences.unitDb")) +
-						stripValueField("strip.compressor.ratio", text("inspector.compressorRatio"),
-							channelstrip::g_compressorRatio, 0.1, 1) +
-						stripValueField("strip.compressor.attack", text("inspector.compressorAttack"),
-							channelstrip::g_compressorAttack, 0.1, 1, text("preferences.unitMs")) +
-						stripValueField("strip.compressor.release", text("inspector.compressorRelease"),
-							channelstrip::g_compressorRelease, 1.0, 0, text("preferences.unitMs")) +
-						stripValueField("strip.compressor.makeup", text("inspector.compressorMakeup"),
+						stripSelect("strip.compressor.type", text("channelStrip.compressorType")) +
+						standard(stripValueField("strip.compressor.threshold", text("inspector.compressorThreshold"),
+							channelstrip::g_compressorThreshold, 0.5, 1, text("preferences.unitDb"))) +
+						standard(stripValueField("strip.compressor.ratio", text("inspector.compressorRatio"),
+							channelstrip::g_compressorRatio, 0.1, 1)) +
+						standard(stripValueField("strip.compressor.attack", text("inspector.compressorAttack"),
+							channelstrip::g_compressorAttack, 0.1, 1, text("preferences.unitMs"))) +
+						standard(stripValueField("strip.compressor.release", text("inspector.compressorRelease"),
+							channelstrip::g_compressorRelease, 1.0, 0, text("preferences.unitMs"))) +
+						standard(stripValueField("strip.compressor.makeup", text("inspector.compressorMakeup"),
 							channelstrip::g_compressorMakeup, 0.1, 1, text("preferences.unitDb"))) +
+						modules("compressor")) +
 					stripRow(stripToggle(
 								 "strip.tools.on", text("channelStrip.tools"), text("channelStrip.toolsShort"), true) +
 						stripSelect("strip.tools.type", text("channelStrip.toolsType")) + modules("tools")) +
@@ -1007,6 +1021,8 @@ namespace gnubase::ui
 			  [this](const engine::Event&)
 			  {
 				  dropEdits();
+				  if (auto* dialog = dynamic_cast<Rml::ElementDocument*>(m_followDialog.get()))
+					  closeDialog(*dialog, "cancel"); // the track it asks about went
 				  // The in-place editors closed without an editor.changed, and the new project's ids start again.
 				  m_inPlace.clear();
 				  m_sendChannel = 0;
@@ -1641,6 +1657,11 @@ namespace gnubase::ui
 			dialog->RemoveEventListener(g_dialogCloseEvent, this);
 			closeDialog(*dialog, "cancel");
 		}
+		if (auto* dialog = dynamic_cast<Rml::ElementDocument*>(m_followDialog.get()))
+		{
+			dialog->RemoveEventListener(g_dialogCloseEvent, this);
+			closeDialog(*dialog, "cancel");
+		}
 		// MIDI Learn stops listening with the inspector. Sending may throw, which a destructor must not pass on.
 		try
 		{
@@ -2262,6 +2283,8 @@ namespace gnubase::ui
 				if (each.at("track") == m_track)
 					follow = each;
 			const std::string mode = follow.at("mode").get<std::string>();
+			m_followSynced = !follow.value("source", Json::array()).empty();
+			m_noteTrack = noteTrack;
 			const auto fill = [&element](const char* control, const Options& options, const std::string& value)
 			{
 				if (Rml::Element* select = element("select[control=" + std::string(control) + "]"))
@@ -2306,6 +2329,9 @@ namespace gnubase::ui
 			available("[row=followMaster]", mode == "singleVoice");
 			available("[row=liveInput]", noteTrack);
 			available("[row=followVoicings]", mode == "voicings" || mode == "singleVoice");
+			available("[row=followStartVoicing]", mode == "voicings");
+			if (Rml::Element* field = element("valuefield[control=followStartVoicing]"))
+				field->SetAttribute("value", std::to_string(follow.value("startVoicing", 0)));
 		}
 		// The chord track's settings.
 		available("[section=chordTrack]", type == "chord");
@@ -3357,6 +3383,59 @@ namespace gnubase::ui
 			m_binding.send("quickControl.savePreset", {{"track", m_track}, {"name", name}}, whenRefused());
 	}
 
+	void Inspector::openFollowDialog(const std::string& mode)
+	{
+		if (m_followDialog || !m_root || m_root->GetContext() == nullptr)
+			return;
+		const std::string path = std::filesystem::u8path(m_root->GetOwnerDocument()->GetSourceURL())
+									 .replace_filename("follow-chord-track.rml")
+									 .generic_u8string();
+		Rml::ElementDocument* dialog = m_root->GetContext()->LoadDocument(path);
+		if (dialog == nullptr)
+		{
+			logging::warning("The inspector can't open the dialog {}", path);
+			return;
+		}
+		// Analyze Chords is only for MIDI notes (p. 1341).
+		Rml::Element* analyze = dialog->GetElementById("follow-chord-analyze-row");
+		if (analyze != nullptr && !m_noteTrack)
+			analyze->GetParentNode()->RemoveChild(analyze);
+		m_followTrack = m_track;
+		m_followMode = mode;
+		m_followDialog = dialog->GetObserverPtr();
+		dialog->AddEventListener(g_dialogCloseEvent, this);
+		dialog->Show(Rml::ModalFlag::Modal);
+	}
+
+	void Inspector::closedFollowDialog(Rml::Event& event)
+	{
+		if (event.GetType() != g_dialogCloseEvent)
+			return;
+		Rml::Element* dialog = m_followDialog.get();
+		dialog->RemoveEventListener(g_dialogCloseEvent, this);
+		m_followDialog.reset();
+		m_stale = true; // the list shows the track's mode again, until the engine has the one chosen
+		if (event.GetParameter<Rml::String>("result", "") != "ok")
+			return;
+		Json parameters = {{"track", m_followTrack}, {"mode", m_followMode}, {"sync", "direct"}};
+		for (const char* sync : {"analyze", "known"})
+			if (const Rml::Element* choice = dialog->GetElementById(std::string("follow-chord-") + sync);
+				choice != nullptr && choice->HasAttribute("checked"))
+				parameters["sync"] = sync;
+		if (parameters.at("sync") == "known")
+		{
+			engine::midi::ChordSymbol chord;
+			if (const auto* root =
+					dynamic_cast<const Rml::ElementFormControl*>(dialog->GetElementById("follow-chord-root")))
+				chord.root = static_cast<int>(std::strtol(root->GetValue().c_str(), nullptr, 10));
+			if (const auto* type =
+					dynamic_cast<const Rml::ElementFormControl*>(dialog->GetElementById("follow-chord-type")))
+				chord.type = type->GetValue();
+			parameters["chord"] = engine::midi::chordName(chord);
+		}
+		m_binding.send("chord.follow", std::move(parameters), whenRefused());
+	}
+
 	void Inspector::changeQuickControl(const std::string& name, Rml::Element& control, const Rml::Event& event)
 	{
 		// "quickControl-N" assigns a parameter to the slot, "quickControl-N-value" changes its value.
@@ -3881,6 +3960,11 @@ namespace gnubase::ui
 		if (m_quickPresetDialog && event.GetCurrentElement() == m_quickPresetDialog.get())
 		{
 			closedQuickPresetDialog(event);
+			return;
+		}
+		if (m_followDialog && event.GetCurrentElement() == m_followDialog.get())
+		{
+			closedFollowDialog(event);
 			return;
 		}
 		// The capture phase of a click: only a Ctrl+click on a quick control slot's assignment list, which opens the
@@ -4534,6 +4618,12 @@ namespace gnubase::ui
 			name == "liveInput")
 		{
 			const auto value = event.GetParameter<Rml::String>("value", "");
+			// The first time a mode is chosen, the Follow Chord Track dialog asks what the notes were played over.
+			if (name == "followChords" && value != "off" && !m_followSynced)
+			{
+				openFollowDialog(value);
+				return;
+			}
 			Json parameters = {{"track", m_track}};
 			if (name == "followMaster")
 				parameters["master"] = std::strtoull(value.c_str(), nullptr, 10);
@@ -4544,6 +4634,14 @@ namespace gnubase::ui
 			else
 				parameters[name == "followVoice" ? "voice" : "voicings"] = value;
 			m_binding.send("chord.follow", parameters, whenRefused());
+			return;
+		}
+		if (name == "followStartVoicing")
+		{
+			m_binding.send("chord.follow",
+				{{"track", m_track},
+					{"startVoicing", static_cast<int>(std::lround(event.GetParameter<float>("value", 0.0F)))}},
+				whenRefused());
 			return;
 		}
 		// The chord track's settings (chord.setTrack).

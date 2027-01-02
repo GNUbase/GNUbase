@@ -422,3 +422,33 @@ TEST_CASE("track.remove announces the track layout when a removed track has a he
 	REQUIRE(announced().size() == 1);
 	CHECK(announced()[0] == Json{{"heights", Json::array()}, {"folded", Json::array()}});
 }
+
+TEST_CASE("lanes have heights of their own, kept like the tracks' (#3371)", "[unit]")
+{
+	Fixture f;
+	const uint64_t midi = f.track("midi");
+	const auto lane = [midi](int number, double dp) { return Json{{"track", midi}, {"lane", number}, {"height", dp}}; };
+	const auto set = [&f](const Json& heights) { return f.call("trackLayout.set", {{"laneHeights", heights}}); };
+	CHECK(!f.layout().contains("laneHeights"));
+	const size_t steps = f.call("history.get").at("steps").size();
+	CHECK(set(Json::array({lane(2, 60.0), lane(0, 30.0)})).at("laneHeights") == Json{lane(0, 30.0), lane(2, 60.0)});
+	CHECK(set(Json::array({lane(2, 70.0)})).at("laneHeights") == Json{lane(0, 30.0), lane(2, 70.0)});
+	CHECK(f.call("history.get").at("steps").size() == steps);
+	CHECK(f.call("project.get").at("trackLayout") == f.layout());
+
+	// A removed track's stay for undo.
+	f.call("track.remove", {{"track", midi}});
+	CHECK(!f.layout().contains("laneHeights"));
+	f.call("history.undo");
+	CHECK(f.layout().at("laneHeights") == Json{lane(0, 30.0), lane(2, 70.0)});
+
+	CHECK_THAT(
+		f.fails("trackLayout.set", {{"laneHeights", Json::array({lane(0, 19.0)})}}), ContainsSubstring("height"));
+	CHECK_THAT(
+		f.fails("trackLayout.set", {{"laneHeights", {{{"track", f.track("group")}, {"lane", 0}, {"height", 40.0}}}}}),
+		ContainsSubstring("no lanes"));
+	// A file's are checked as the tracks' are.
+	const engine::TrackLayout read = engine::trackLayoutFromJson(
+		{{"laneHeights", {lane(1, 1000.0), lane(-1, 50.0), lane(1001, 50.0), {{"track", midi}, {"lane", 0}}, 5}}});
+	CHECK(read.laneHeights == std::map<engine::ObjectId, std::map<int, double>>{{midi, {{1, 400.0}}}});
+}

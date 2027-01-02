@@ -28,7 +28,6 @@ namespace
 {
 	// The levels of the reference's downmix tables.
 	const double g_minus3 = std::pow(10.0, -3.0103 / 20.0);
-	const double g_minus6 = std::pow(10.0, -6.0206 / 20.0);
 
 	Json run(Client& client, const std::string& command, Json parameters = Json::object())
 	{

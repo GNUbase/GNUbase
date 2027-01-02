@@ -35,14 +35,15 @@ zones, the status line and the transport bar, which come in that order in the re
 (p. 73) has the panel Channel, empty until the channel strip fills it with the selected track's channel (#107). The
 lower zone has its tabs at its bottom, with a Close Lower Zone button to their left that hides it (p. 83); the other
 zones have theirs at the top. The active tab of tabs at the bottom has its marker on its top edge, next to the panels
-(`[tabbar=bottom]`, #521): the flat default theme moves its accent line from the tab's bottom to its top, and the other
-themes use their own skin `tab-active-bottom`. The project window's toolbar has Show/Hide Channel, Show/Hide Left, Lower
-and Right Zone and the Set up Window Layout menu, which shows or hides the menu bar (the reference's Show Menu Bar, p.
-55), the zones and the info line, overview line, status line and transport bar (p. 65). The overview line is part of the
-event display: while a strip is hidden, the body has the class `no-<strip>`, which the style sheet uses to hide it. A line
-in the theme's border color sets each strip and the toolbar apart from the zones, on the side that faces them (#3163).
-The transport bar, shown by default (#3161), has the [transport controls](transport-bar.md). The [status line](status-line.md) shows the record format
-and a lost audio device. The [info line](inspector.md) shows the selected event or part.
+(`[tabbar=bottom]`, #521), the skin `tab-active-bottom`. The project window's toolbar has Show/Hide Channel, Show/Hide
+Left, Lower and Right Zone and the Set up Window Layout menu, which shows or hides the menu bar (the reference's Show
+Menu Bar, p. 55), the zones and the info line, overview line, status line and transport bar (p. 65). The overview line
+is part of the event display: while a strip is hidden, the body has the class `no-<strip>`, which the style sheet uses
+to hide it. The zones are panels with an edge of their own, 4 dp off the window's sides and off the strips below them,
+on the window's background, where the strips and the toolbar lie, which sets them apart (#3163, #3365). Tabs that a
+narrow zone has no room for go onto another line. The transport bar, shown by default (#3161), has the [transport
+controls](transport-bar.md). The [status line](status-line.md) shows the record format and a lost audio device. The
+[info line](inspector.md) shows the selected event or part.
 
 States are classes for the themes: zones, their splitters and strips get `.hidden`, and the zone with the keyboard
 focus gets `.focused`, whose `.zone-frame` (an element the docking system adds over each zone) the theme draws as a
@@ -62,7 +63,8 @@ fill them (the Meter panel is the meter display, [metering.md](metering.md); the
 editor's, [midi-editors.md](midi-editors.md), the Visibility panel has the track visibility and the lower zone editor's,
 [track-visibility.md](track-visibility.md)), the Pool in the lower zone
 ([pool.md](pool.md), `window.pool`, Mod+P), the chord pads in the lower zone
-([chord-pads.md](chord-pads.md), `window.chordPads`), the sampler panel in the lower zone
+([chord-pads.md](chord-pads.md), `window.chordPads`), the chord editor there
+([chord-track.md](chord-track.md), `window.chordEditor`, its tab hidden at first), the sampler panel in the lower zone
 ([sampler-track.md](sampler-track.md), `window.sampler`), the drum machine in the lower zone
 ([drum-track.md](drum-track.md), `window.drumMachine`), the edit history on the right
 ([edit-history.md](edit-history.md)), the automation panel on the right

@@ -23,6 +23,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -214,6 +215,74 @@ TEST_CASE(
 	run("project.set", {{"recordBitDepth", "float64"}});
 	time = run("recording.remainingTime");
 	CHECK(time.at("seconds").get<double>() == Catch::Approx(time.at("availableBytes").get<double>() / (48000.0 * 24)));
+
+	// A track's own record folder, on the same disk: both fill it.
+	const Json project = run("project.get");
+	run("track.set", {{"track", project.at("tracks").at(0).at("id")}, {"recordFolder", "Audio/Speech"}});
+	do
+	{
+		time = run("recording.remainingTime");
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	} while (time.at("seconds").is_null() && std::chrono::steady_clock::now() < deadline);
+	REQUIRE(time.at("seconds").is_number());
+	CHECK(time.at("channels") == 3);
+	CHECK(time.at("seconds").get<double>() == Catch::Approx(time.at("availableBytes").get<double>() / (48000.0 * 24)));
+}
+
+TEST_CASE("the remaining record time is that of the disk that is full first", "[unit]")
+{
+	// Reference manual p. 356 (#3373): folders on one disk fill it together.
+	using Use = engine::DiskUse;
+	const engine::DiskSpace::Disk big{1000, 1};
+	const engine::DiskSpace::Disk small{600, 2};
+	CHECK(engine::firstFull({Use{"a", big, 2}, Use{"b", small, 1}}).folder == "a");
+	CHECK(engine::firstFull({Use{"a", big, 1}, Use{"b", small, 1}}).folder == "b");
+	const Use shared = engine::firstFull({Use{"a", big, 1}, Use{"b", small, 1}, Use{"c", big, 1}});
+	CHECK(shared.folder == "a");
+	CHECK(shared.channels == 2);
+	CHECK(engine::firstFull({Use{"a", big, 0}}).disk == big);
+
+	const test::TempDir dir;
+	const engine::DiskSpace::Disk disk = engine::DiskSpace::diskOf(dir.path());
+	CHECK(disk.available > 0);
+	CHECK(disk.id != 0);
+	CHECK(engine::DiskSpace::diskOf(dir.path() / "not" / "there").id == disk.id);
+}
+
+TEST_CASE("tracks whose record folder's disk can't be read count to the project's folder", "[unit]")
+{
+	// They record there (#3373).
+	using Disk = engine::DiskSpace::Disk;
+	std::map<std::filesystem::path, std::optional<Disk>> disks = {
+		{"project", Disk{1000, 1}}, {"takes", Disk{600, 2}}, {"gone", Disk{}}, {"slow", std::nullopt}};
+	const auto first = [&disks](const std::map<std::filesystem::path, int>& folders)
+	{
+		return engine::firstFull(
+			folders, "project", [&disks](const std::filesystem::path& folder) { return disks.at(folder); });
+	};
+	const auto check = [](const std::optional<engine::DiskUse>& use, const char* folder, int channels)
+	{
+		REQUIRE(use.has_value());
+		CHECK(use->folder == folder);
+		CHECK(use->channels == channels);
+	};
+	check(first({{"gone", 2}}), "project", 2);
+	check(first({{"gone", 2}, {"takes", 1}}), "project", 2);
+	check(first({{"gone", 1}, {"project", 1}, {"takes", 1}}), "project", 2);
+	check(first({{"takes", 1}}), "takes", 1);
+	check(first({}), "project", 0);
+	CHECK_FALSE(first({{"slow", 1}, {"takes", 1}}).has_value());
+	disks["project"] = std::nullopt;
+	check(first({{"takes", 1}}), "takes", 1);
+	CHECK_FALSE(first({{"gone", 1}, {"takes", 1}}).has_value());
+
+	// A drive that isn't connected.
+	for (char letter = 'Z'; letter > 'C'; --letter)
+		if (const std::filesystem::path root = std::string(1, letter) + ":/"; !std::filesystem::exists(root))
+		{
+			CHECK(engine::DiskSpace::diskOf(root / "Takes") == Disk{});
+			break;
+		}
 }
 
 TEST_CASE(
@@ -236,7 +305,7 @@ TEST_CASE(
 			++disk->measured;
 			disk->changed.notify_all();
 			disk->changed.wait(lock, [&disk] { return !disk->hangs; });
-			return static_cast<uintmax_t>(folder == "a" ? 1000 : 2000);
+			return engine::DiskSpace::Disk{folder == "a" ? uintmax_t{1000} : uintmax_t{2000}, 1};
 		});
 	const auto start = std::chrono::steady_clock::now();
 	CHECK(!space.measure("a", 20ms).has_value()); // none yet
@@ -251,21 +320,21 @@ TEST_CASE(
 	}
 	disk->changed.notify_all();
 	// The hanging one ends; meanwhile a question doesn't wait.
-	std::optional<uintmax_t> available;
+	std::optional<engine::DiskSpace::Disk> available;
 	const auto until = std::chrono::steady_clock::now() + 10s;
 	while (!available && std::chrono::steady_clock::now() < until)
 	{
 		available = space.measure("a", 100ms);
 		std::this_thread::sleep_for(10ms);
 	}
-	CHECK(available == uintmax_t{1000});
+	CHECK(available == engine::DiskSpace::Disk{1000, 1});
 	// Once the folder has a measurement, a slow next one doesn't make the question wait: it answers with the last one.
 	{
 		const std::scoped_lock lock(disk->mutex);
 		disk->hangs = true;
 	}
 	const auto slow = std::chrono::steady_clock::now();
-	CHECK(space.measure("a", 5s) == uintmax_t{1000});
+	CHECK(space.measure("a", 5s) == engine::DiskSpace::Disk{1000, 1});
 	CHECK(std::chrono::steady_clock::now() - slow < 2s);
 	{
 		const std::scoped_lock lock(disk->mutex);
@@ -280,7 +349,7 @@ TEST_CASE(
 		available = space.measure("b", 5s);
 		std::this_thread::sleep_for(10ms);
 	}
-	CHECK(available == uintmax_t{2000});
+	CHECK(available == engine::DiskSpace::Disk{2000, 1});
 }
 
 TEST_CASE("the status line shows the remaining record time of the record-enabled tracks", "[ui]")

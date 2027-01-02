@@ -46,6 +46,16 @@
 	flex-shrink: 0;
 }
 
+#instrument-panel .external-only, #instrument-panel.external .plugin-only
+{
+	display: none;
+}
+
+#instrument-panel.external .external-only
+{
+	display: block;
+}
+
 #instrument-panel .hidden
 {
 	display: none;

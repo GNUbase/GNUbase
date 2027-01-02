@@ -37,7 +37,6 @@ namespace gnubase::engine
 	{
 		using Run = std::function<Json(const char* command, const Json& parameters)>;
 
-		constexpr int g_lastLane = 1000;        // event.set's: the takes beyond it share it
 		constexpr int g_resetControllers = 121; // the control change Reset All Controllers
 
 		void require(bool condition, const std::string& message)
@@ -165,7 +164,8 @@ namespace gnubase::engine
 			for (const Json& note : notes)
 				channels.insert(note.value("channel", 0));
 			for (const Json& controller : controllers)
-				if (controller.value("type", std::string("controller")) != "articulation")
+				if (const std::string type = controller.value("type", std::string("controller"));
+					type != "articulation" && type != "sysEx")
 					channels.insert(controller.value("channel", 0));
 			for (const auto& entry : part.controllers)
 				if (entry.second.type == ControllerType::Control && entry.second.number == g_resetControllers &&

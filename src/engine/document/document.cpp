@@ -878,9 +878,10 @@ namespace gnubase::engine
 						add(m_playsInto[channel.input], id);
 					// A side-chain source's channel feeds the channel it is a source of (#74), so the source is
 					// upstream of it, and an instrument feeds the returns that play its further outputs (#73).
-					for (const SideChainSource& source : channel.instrumentSideChain)
-						if (source.channel != 0)
-							add(m_playsInto[source.channel], id);
+					for (const auto* sources : {&channel.instrumentSideChain, &channel.stripSideChain})
+						for (const SideChainSource& source : *sources)
+							if (source.channel != 0)
+								add(m_playsInto[source.channel], id);
 					if (channel.instrumentOutput.channel != 0)
 						add(m_playsInto[channel.instrumentOutput.channel], id);
 					// The instruments that its events reach: the outputs of its MIDI sends and of the drum sounds of

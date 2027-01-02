@@ -12,8 +12,8 @@ set(GNUBASE_TEST_PLUGINS_DIR "${CMAKE_BINARY_DIR}/plugins/$<CONFIG>" PARENT_SCOP
 # The format-independent part and each format's wrapper, compiled once and linked into every plugin. Object libraries,
 # because nothing in a plugin's own code refers to the wrapper's entry points, so a static library would drop them.
 add_library(gnubase-testplugin-clap OBJECT common/testplugin.cpp common/testplugin.h clap/wrapper.cpp)
-target_link_libraries(gnubase-testplugin-clap PUBLIC clap-sdk PRIVATE ara-sdk)
-target_include_directories(gnubase-testplugin-clap PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(gnubase-testplugin-clap PUBLIC clap-sdk $<$<PLATFORM_ID:Darwin>:objc> PRIVATE ara-sdk)
+target_include_directories(gnubase-testplugin-clap PRIVATE ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/tests)
 add_library(gnubase-testplugin-vst3 OBJECT common/testplugin.cpp common/testplugin.h vst3/wrapper.cpp)
 target_link_libraries(gnubase-testplugin-vst3 PUBLIC vst3-sdk PRIVATE ara-sdk)
 target_include_directories(gnubase-testplugin-vst3 PRIVATE ${PROJECT_SOURCE_DIR}/src)

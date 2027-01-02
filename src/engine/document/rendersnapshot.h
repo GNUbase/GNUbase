@@ -412,6 +412,7 @@ namespace gnubase::engine
 		// Instrument tracks whose instrument is a plugin (#73): the slot the engine hosts it in, keyed by the channel's
 		// id; none for a built-in instrument.
 		std::optional<RenderSlot> instrumentSlot;
+		std::vector<RenderSideChainSource> stripSideChain; // of the strip's dynamics, input StripSideChain's
 		// A rack return that plays a further output of another channel's plugin instrument: that channel's index in
 		// RenderSnapshot::channels, or -1, and the plugin's output port.
 		int outputOf = -1;
@@ -668,10 +669,6 @@ namespace gnubase::engine
 		// What arranger mode plays (#167); shared with the cue thread.
 		std::shared_ptr<const ArrangerPlan> arranger = std::make_shared<const ArrangerPlan>();
 		ChordPadKeys chordPadKeys;
-		// The project's, which the channels here follow already: for exports that compile a project of their own
-		// (#3073). Not read on the audio thread.
-		std::vector<std::pair<ObjectId, ObjectId>> soloNotes;
-		std::optional<std::vector<ObjectId>> soloParts;
 	};
 
 	// Moves audio events later by so many samples, or earlier if it is negative.

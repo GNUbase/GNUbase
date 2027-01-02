@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/document/extensions.h"
 
+#include "engine/document/editorsettings.h"
 #include "engine/document/offlineprocessing.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
@@ -569,7 +570,15 @@ namespace gnubase::engine
 		}
 		session->closing = false;
 		updateInstances();
-		return m_instances->openEditor(clip.id, false, scale, area);
+		return m_instances->openEditor(clip.id, false, scale * editorScaleFactor(m_engine, session->plugin), area,
+			allowsWindowResize(m_engine, session->plugin));
+	}
+
+	void ExtensionEditors::setScale(const std::string& plugin, double scale)
+	{
+		for (const auto& [clip, session] : m_sessions)
+			if (session->plugin == plugin)
+				m_instances->setEditorScale(session->slot.plugin, scale);
 	}
 
 	void ExtensionEditors::place(ObjectId clip, const std::optional<plugin::EditorArea>& area)
@@ -704,6 +713,8 @@ namespace gnubase::engine
 	{
 		for (const plugins::SlotInstances::EditorEvent& event : m_instances->takeEditorEvents())
 		{
+			if (event.kind == plugins::SlotInstances::EditorEvent::Kind::Pressed)
+				context.emit("extension.editorPressed", {{"clip", event.slot}});
 			if (event.kind != plugins::SlotInstances::EditorEvent::Kind::Closed)
 				continue;
 			context.emit("extension.editorClosed", {{"clip", event.slot}});
@@ -845,7 +856,9 @@ namespace gnubase::engine
 				"job. "
 				"Give the clip or an audio event that plays it; with an event, its place in the project positions the "
 				"musical context that the plug-in sees, else the first event that plays the clip does. scale is the UI "
-				"scale (1 by default). What the user "
+				"scale (the user setting ui.scale by default), on top of the scale of the monitor and the plug-in's "
+				"own "
+				"(plugin.setEditorScale). What the user "
 				"edits there is saved with the project and rendered into a new file that the clip plays, each time as "
 				"a "
 				"job extension.edit and an undo step; undo and redo give the plugin the edits back that the project "
@@ -858,7 +871,8 @@ namespace gnubase::engine
 				"pixels (on macOS in points from the primary monitor's upper left corner), a new editor has no window "
 				"of its own but covers it, as in the project window's lower zone, "
 				"and "
-				"docked says whether it does: only on Windows and macOS so far (extension.placeEditor).",
+				"docked says whether it does: only on Windows and macOS so far (extension.placeEditor). "
+				"extension.editorPressed follows each time a mouse button goes down in the editor.",
 				objectSchema({{"clip", integer}, {"event", integer},
 					{"scale", {{"type", "number"}, {"exclusiveMinimum", 0}}}, {"area", areaSchema}}),
 				jobResult, false},
@@ -866,7 +880,7 @@ namespace gnubase::engine
 			{
 				const Clip& clip = clipOf(model.project(), context.parameters());
 				require(extensionOf(clip) != nullptr, "the clip has no extension");
-				const double scale = context.parameters().value("scale", 1.0);
+				const double scale = context.parameters().value("scale", engine.setting("ui.scale").get<double>());
 				require(std::isfinite(scale), "scale must be positive");
 				// First what happened to the last editor, such as a crash just now.
 				model.extensionEditors().announceClosed(context);

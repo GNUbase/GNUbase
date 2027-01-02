@@ -13,15 +13,17 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
-// The channel strip's de-esser, envelope shaper, saturation and maximizer, and its presets (#3370,
-// docs/features/channel-strip.md).
+// The channel strip's dynamics with their side-chains, de-esser, envelope shaper, saturation and limiters, and its
+// presets (#3370, docs/features/channel-strip.md).
 using namespace gnubase::engine;
 using Catch::Matchers::ContainsSubstring;
 using Catch::Matchers::WithinAbs;
@@ -56,9 +58,10 @@ namespace
 		// Changes channel.set's strip from the next block on.
 		void set(const Json& strip) { m_settings = sectionsFromJson({{"strip", strip}}, m_settings); }
 
-		Samples play(Samples audio)
+		// sideChain: what every module's side-chain input gets, as long as the audio, or nothing.
+		Samples play(Samples audio, Samples sideChain = {}, uint32_t block = g_block)
 		{
-			for (size_t at = 0; at < audio.size(); at += g_block)
+			for (size_t at = 0; at < audio.size(); at += block)
 			{
 				graph::EventBuffer events(256);
 				for (const processors::ParameterInfo& info : stripParameters())
@@ -70,8 +73,12 @@ namespace
 					events.add(event);
 				}
 				float* const channels[1] = {audio.data() + at};
-				const auto frames = static_cast<uint32_t>(std::min<size_t>(g_block, audio.size() - at));
-				m_sections.processPost(events, m_settings.limiter.on || m_switchLane, channels, 1, frames);
+				const auto frames = static_cast<uint32_t>(std::min<size_t>(block, audio.size() - at));
+				float* const sources[1] = {sideChain.empty() ? nullptr : sideChain.data() + at};
+				const graph::AudioBus input = {sources, sideChain.empty() ? 0 : 1};
+				const std::array<graph::AudioBus, g_stripSideChains.size()> inputs = {input, input, input};
+				m_sections.processPost(events, m_settings.limiter.on || m_switchLane, channels, 1, frames, nullptr,
+					inputs.data(), static_cast<int>(inputs.size()));
 			}
 			return audio;
 		}
@@ -84,11 +91,11 @@ namespace
 		bool m_switchLane;
 	};
 
-	Samples play(const Json& strip, const Samples& audio)
+	Samples play(const Json& strip, const Samples& audio, const Samples& sideChain = {}, uint32_t block = g_block)
 	{
 		Modules modules;
 		modules.set(strip);
-		return modules.play(audio);
+		return modules.play(audio, sideChain, block);
 	}
 
 	double peak(const Samples& samples, size_t from, size_t to)
@@ -130,6 +137,28 @@ namespace
 		return {{"saturation", std::move(settings)}};
 	}
 
+	Json gate(Json settings)
+	{
+		settings["on"] = true;
+		return {{"gate", std::move(settings)}};
+	}
+
+	// A compressor of a type with its settings, which for the standard one are in compressor itself.
+	Json compressor(const std::string& type, Json settings)
+	{
+		if (type == "standard")
+		{
+			settings["on"] = true;
+			return {{"compressor", std::move(settings)}};
+		}
+		return {{"compressor", {{"on", true}, {"type", type}}}, {type + "Compressor", std::move(settings)}};
+	}
+
+	Json standardLimiter(Json settings)
+	{
+		return {{"limiter", {{"on", true}, {"type", "standard"}}}, {"standardLimiter", std::move(settings)}};
+	}
+
 	Json maximizer(Json settings)
 	{
 		return {{"limiter", {{"on", true}, {"type", "maximizer"}}}, {"maximizer", std::move(settings)}};
@@ -143,13 +172,34 @@ namespace
 		return result.value;
 	}
 
+	// A noise burst, a chord and a quiet tail, a quarter of a second.
+	Samples phrase()
+	{
+		Samples samples(12000);
+		dsp::Random random(3370);
+		for (size_t i = 0; i < samples.size(); ++i)
+		{
+			const double time = static_cast<double>(i) / g_rate;
+			const double noise = time < 0.04 ? 0.4 * ((2.0 * random.uniform()) - 1.0) : 0.0;
+			const double chord = std::sin(2.0 * dsp::g_pi * 220.0 * time) + std::sin(2.0 * dsp::g_pi * 554.0 * time);
+			samples[i] = static_cast<float>(noise + (0.35 * chord * std::exp(-time * 12.0)));
+		}
+		return samples;
+	}
+
 	// The settings of a strip with something changed in each of its modules.
 	Json changedStrip()
 	{
-		return {{"gate", {{"on", true}, {"threshold", -33.0}}}, {"tools", {{"on", true}, {"type", "envelopeShaper"}}},
+		return {{"gate", {{"on", true}, {"threshold", -33.0}, {"filter", true}, {"filterFrequency", 900.0}}},
+			{"compressor", {{"type", "vintage"}, {"autoMakeup", true}, {"sideChain", true}}},
+			{"tubeCompressor", {{"drive", 4.0}, {"filterType", "highPass"}, {"ratio", "high"}}},
+			{"vintageCompressor", {{"input", 12.0}, {"ratio", "8:1"}, {"punch", true}}},
+			{"standardLimiter", {{"input", -3.0}, {"autoRelease", true}}},
+			{"tools", {{"on", true}, {"type", "envelopeShaper"}}},
 			{"deEsser", {{"autoThreshold", true}, {"lowFrequency", 4000.0}}}, {"envelopeShaper", {{"attack", 7.0}}},
 			{"saturation", {{"on", true}, {"type", "tube"}, {"drive", 11.0}, {"autoGain", false}}},
-			{"limiter", {{"type", "maximizer"}}}, {"maximizer", {{"optimize", 5.0}, {"softClip", true}}}};
+			{"limiter", {{"type", "maximizer"}}},
+			{"maximizer", {{"optimize", 5.0}, {"softClip", true}, {"mode", "modern"}}}};
 	}
 }
 
@@ -327,6 +377,249 @@ TEST_CASE("a change of the maximizer's Optimize leaves the input's share alone",
 	CHECK((played == expected)); // bit for bit; in brackets, so that a failure does not list every sample
 }
 
+TEST_CASE("the strip's tube and vintage compressors are driven by their input gain", "[unit]")
+{
+	const auto type = GENERATE(as<std::string>{}, "tube", "vintage");
+	CAPTURE(type);
+	// The steady level of a sine at -40 dB, which with an input gain of 40 dB is 20 dB over the threshold of -20 dB.
+	const Samples tone = sine(1000.0, -40.0);
+	const auto level = [&](Json settings)
+	{
+		settings.merge_patch({{"release", 1000.0}, {"mix", settings.value("mix", 100.0)}});
+		if (type == "tube")
+			settings["drive"] = settings.value("drive", 0.0);
+		return levelAt(play(compressor(type, settings), tone), 1000.0);
+	};
+	CHECK_THAT(level({{"input", 0.0}}), WithinAbs(-40.0, 0.01)); // not over it
+	const std::vector<std::pair<const char*, double>> ratios = type == "tube"
+		? std::vector<std::pair<const char*, double>>{{"low", 3.0}, {"high", 10.0}}
+		: std::vector<std::pair<const char*, double>>{{"2:1", 2.0}, {"4:1", 4.0}, {"8:1", 8.0}, {"20:1", 20.0}};
+	for (const auto& [name, ratio] : ratios)
+	{
+		CAPTURE(name);
+		CHECK_THAT(level({{"input", 40.0}, {"ratio", name}}), WithinAbs(-20.0 + (20.0 / ratio), 0.5));
+	}
+	CHECK_THAT(level({{"input", 0.0}, {"output", -12.0}}), WithinAbs(-52.0, 0.01));
+	CHECK_THAT(level({{"input", 40.0}, {"mix", 0.0}}), WithinAbs(-40.0, 0.01));
+
+	Modules modules;
+	modules.set(compressor(type, {{"input", 40.0}, {"release", 1000.0}}));
+	modules.play(tone);
+	CHECK_THAT(modules.reduction(CompressorModule), WithinAbs(type == "tube" ? 13.3 : 10.0, 0.6));
+
+	// The threshold stays at -20 dB behind an input gain that lowers: a full level at -24 dB loses what -24 dB does.
+	const auto lowered = [&type](double tone, double input)
+	{
+		Json settings = {
+			{"input", input}, {"ratio", type == "tube" ? "high" : "20:1"}, {"release", 1000.0}, {"mix", 100.0}};
+		if (type == "tube")
+			settings["drive"] = 0.0;
+		return levelAt(play(compressor(type, settings), sine(1000.0, tone)), 1000.0);
+	};
+	CHECK_THAT(lowered(0.0, -24.0), WithinAbs(lowered(-24.0, 0.0), 0.01));
+}
+
+TEST_CASE("the strip's tube compressor makes a tube's overtones, which Character moves to the highs", "[unit]")
+{
+	const auto overtone = [](double frequency, Json settings)
+	{
+		settings.merge_patch({{"mix", 100.0}, {"release", 1000.0}});
+		const Samples played = play(compressor("tube", settings), sine(frequency, -20.0));
+		return levelAt(played, 2.0 * frequency) - levelAt(played, frequency);
+	};
+	CHECK(overtone(1000.0, {{"drive", 0.0}}) < -90.0);
+	CHECK(overtone(1000.0, {{"drive", 12.0}}) > -40.0);
+	CHECK(overtone(1000.0, {{"drive", 20.0}}) > overtone(1000.0, {{"drive", 12.0}}) + 6.0);
+	CHECK(overtone(50.0, {{"drive", 12.0}, {"character", 100.0}}) < overtone(50.0, {{"drive", 12.0}}) - 6.0);
+	CHECK(overtone(6000.0, {{"drive", 12.0}, {"character", 100.0}}) > overtone(6000.0, {{"drive", 12.0}}) + 2.0);
+}
+
+TEST_CASE("the strip's vintage compressor lets the start of a sound through with Punch", "[unit]")
+{
+	const auto played = [](bool punch)
+	{
+		return play(compressor("vintage", {{"input", 20.0}, {"ratio", "20:1"}, {"attack", 0.1}, {"punch", punch}}),
+			sine(1000.0, -20.0));
+	};
+	const Samples plain = played(false);
+	const Samples punchy = played(true);
+	CHECK(peak(punchy, 0, 240) > peak(plain, 48, 240) + 6.0);
+	CHECK_THAT(peak(punchy, 12000, 24000), WithinAbs(peak(plain, 12000, 24000), 0.1));
+}
+
+TEST_CASE("the strip's automatic release is short after a hit and long after a held sound", "[unit]")
+{
+	// A loud sound of some length, then a quiet one that the compressor or limiter doesn't touch: how much of it is
+	// missing 50 ms on. The gate lets the loud one in only: how much of the quiet one is still heard then.
+	const auto after = [](const Json& strip, size_t length)
+	{
+		Samples samples = sine(1000.0, 0.0, 28800);
+		for (size_t i = 0; i < samples.size(); ++i)
+			samples[i] *= i < length ? 1.0F : 0.01F;
+		const Samples played = play(strip, samples);
+		return peak(played, length + 2400, length + 2640) + 40.0;
+	};
+	const auto automatic = [](Json strip, const char* module)
+	{
+		strip[module]["autoRelease"] = true;
+		return strip;
+	};
+	constexpr size_t hit = 480;
+	constexpr size_t held = 24000;
+	for (const auto& [name, strip, module] :
+		{std::tuple{"standard", compressor("standard", {{"threshold", -30.0}, {"attack", 0.1}, {"release", 2000.0}}),
+			 "compressor"},
+			std::tuple{"tube", compressor("tube", {{"input", 20.0}, {"mix", 100.0}, {"attack", 0.1}, {"drive", 0.0}}),
+				"tubeCompressor"},
+			std::tuple{"vintage", compressor("vintage", {{"input", 20.0}, {"ratio", "8:1"}, {"attack", 0.1}}),
+				"vintageCompressor"},
+			std::tuple{
+				"brickwall", Json{{"limiter", {{"on", true}, {"threshold", -20.0}, {"release", 1000.0}}}}, "limiter"},
+			std::tuple{
+				"standard limiter", standardLimiter({{"output", -20.0}, {"release", 1000.0}}), "standardLimiter"}})
+	{
+		CAPTURE(name);
+		const Json released = automatic(strip, module);
+		CHECK(after(released, hit) > after(released, held) + 3.0);
+		CHECK(after(released, hit) > after(strip, hit) + 1.0);
+	}
+	const Json closing = automatic(gate({{"threshold", -20.0}, {"release", 4000.0}}), "gate");
+	CHECK(after(closing, hit) < after(closing, held) - 3.0);
+}
+
+TEST_CASE("the strip's automatic makeup gives back half of what a full level loses", "[unit]")
+{
+	Json settings = {{"threshold", -20.0}, {"ratio", 4.0}, {"makeup", 20.0}, {"autoMakeup", true}};
+	const Samples quiet = sine(1000.0, -60.0);
+	CHECK_THAT(levelAt(play(compressor("standard", settings), quiet), 1000.0), WithinAbs(-52.5, 0.01));
+	settings["autoMakeup"] = false;
+	CHECK_THAT(levelAt(play(compressor("standard", settings), quiet), 1000.0), WithinAbs(-40.0, 0.01));
+}
+
+TEST_CASE("the strip's gate and tube compressor detect what their filter lets through, and Listen plays it", "[unit]")
+{
+	const auto played = [](const Json& strip, double frequency)
+	{ return levelAt(play(strip, sine(frequency, -10.0)), frequency); };
+	const Json filter = {{"filter", true}, {"filterFrequency", 4000.0}, {"filterQ", 4.0}};
+	Json gated = gate({{"threshold", -20.0}, {"range", -60.0}});
+	CHECK_THAT(played(gated, 100.0), WithinAbs(-10.0, 0.1));
+	gated["gate"].update(filter);
+	CHECK_THAT(played(gated, 100.0), WithinAbs(-70.0, 0.5));
+	CHECK_THAT(played(gated, 4000.0), WithinAbs(-10.0, 0.1));
+	gated["gate"]["listen"] = true;
+	CHECK(played(gated, 100.0) < -40.0);
+	CHECK(played(gated, 100.0) > -60.0); // not the gate's output
+	CHECK_THAT(played(gated, 4000.0), WithinAbs(-10.0, 0.1));
+
+	// The low-pass filter keeps the highs from compressing, the high-pass filter the lows.
+	Json tube = compressor("tube", {{"input", 20.0}, {"mix", 100.0}, {"drive", 0.0}, {"ratio", "high"}});
+	const double compressed = played(tube, 200.0);
+	tube["tubeCompressor"].update({{"filter", true}, {"filterFrequency", 1000.0}, {"filterType", "lowPass"}});
+	CHECK_THAT(played(tube, 200.0), WithinAbs(compressed, 0.5));
+	CHECK_THAT(played(tube, 12000.0), WithinAbs(10.0, 0.5));
+	tube["tubeCompressor"]["filterType"] = "highPass";
+	CHECK_THAT(played(tube, 100.0), WithinAbs(10.0, 0.5));
+	CHECK_THAT(played(tube, 12000.0), WithinAbs(compressed, 0.5));
+}
+
+TEST_CASE("the strip's dynamics go by their side-chain input while that is on and has a source", "[unit]")
+{
+	const Samples quiet = sine(7750.0, -50.0);
+	const Samples loud = sine(7750.0, -6.0);
+	// Each module leaves the quiet signal as it is, or shut out, unless the loud one drives it.
+	for (const auto& [name, strip, module, change] :
+		{std::tuple{"gate", gate({{"threshold", -20.0}, {"range", -40.0}}), "gate", 40.0},
+			std::tuple{"compressor",
+				compressor("standard", {{"threshold", -26.0}, {"ratio", 20.0}, {"release", 1000.0}}), "compressor",
+				-19.0},
+			std::tuple{
+				"tube", compressor("tube", {{"mix", 100.0}, {"drive", 0.0}, {"ratio", "high"}}), "compressor", -12.6},
+			std::tuple{"vintage", compressor("vintage", {{"ratio", "20:1"}}), "compressor", -13.3},
+			std::tuple{"de-esser", deEsser({{"threshold", -26.0}, {"reduction", 50.0}}), "tools", -10.0}})
+	{
+		CAPTURE(name);
+		const double alone = levelAt(play(strip, quiet), 7750.0);
+		CHECK(play(strip, quiet, loud) == play(strip, quiet)); // off
+		Json on = strip;
+		on[module]["sideChain"] = true;
+		CHECK(play(on, quiet) == play(strip, quiet)); // without a source
+		CHECK_THAT(levelAt(play(on, quiet, loud), 7750.0) - alone, WithinAbs(change, 1.0));
+	}
+	// The envelope shaper raises what plays while the side-chain's sound starts.
+	Samples start(24000, 0.0F);
+	std::copy(loud.begin(), loud.begin() + 12000, start.begin() + 12000);
+	Json shaped = shaper({{"attack", 20.0}});
+	shaped["tools"]["sideChain"] = true;
+	const Samples played = play(shaped, quiet, start);
+	CHECK(peak(played, 12000, 12240) > peak(quiet, 12000, 12240) + 6.0);
+	CHECK_THAT(peak(played, 9600, 11900), WithinAbs(-50.0, 0.1));
+	// The gate's filter is on the side-chain input too.
+	Json filtered = gate({{"threshold", -20.0}, {"range", -40.0}, {"sideChain", true}, {"filter", true},
+		{"filterFrequency", 200.0}, {"filterQ", 2.0}});
+	CHECK_THAT(levelAt(play(filtered, quiet, loud), 7750.0), WithinAbs(-90.0, 1.0));
+	filtered["gate"]["filterFrequency"] = 7750.0;
+	CHECK_THAT(levelAt(play(filtered, quiet, loud), 7750.0), WithinAbs(-50.0, 0.1));
+}
+
+TEST_CASE("the strip's standard limiter raises by its input gain and holds its output", "[unit]")
+{
+	const Samples tone = sine(1000.0, -12.0);
+	const auto level = [](const Samples& samples) { return peak(samples, samples.size() / 2, samples.size()); };
+	CHECK_THAT(level(play(standardLimiter({{"input", 6.0}}), tone)), WithinAbs(-6.0, 0.01));
+	CHECK_THAT(level(play(standardLimiter({{"input", -6.0}}), tone)), WithinAbs(-18.0, 0.01));
+	const Samples loud = play(standardLimiter({{"input", 24.0}, {"output", -3.0}, {"autoRelease", true}}), tone);
+	CHECK_THAT(level(loud), WithinAbs(-3.0, 0.05));
+	CHECK(peak(loud, 0, loud.size()) <= -3.0 + 1e-4);
+}
+
+TEST_CASE("the strip's maximizer recovers faster in its modern mode", "[unit]")
+{
+	// A loud start, then a level that needs no limiting.
+	Samples burst = sine(1000.0, 0.0, 9600);
+	for (size_t i = 2400; i < burst.size(); ++i)
+		burst[i] *= 0.1F;
+	const auto played = [&burst](const char* mode, double release, double recover)
+	{
+		return play(maximizer({{"optimize", 12.0}, {"mode", mode}, {"release", release}, {"recover", recover}}), burst);
+	};
+	const auto behind = [](const Samples& samples) { return peak(samples, 3360, 3600); };
+	const Samples classic = played("classic", 500.0, 100.0); // which has neither setting
+	CHECK((classic == played("modern", 50.0, 0.0)));
+	CHECK(behind(played("modern", 500.0, 0.0)) < behind(classic) - 2.0);
+	const Samples recovered = played("modern", 500.0, 80.0);
+	CHECK(behind(recovered) > behind(played("modern", 500.0, 0.0)) + 3.0);
+	CHECK(peak(recovered, 0, recovered.size()) <= 1e-4);
+}
+
+TEST_CASE("the strip's dynamics play the same in blocks of any size, and as in their golden file", "[unit]")
+{
+	const Samples source = phrase();
+	const Samples sideChain(source.rbegin(), source.rend());
+	Samples all;
+	Json gated = gate({{"threshold", -18.0}, {"autoRelease", true}, {"filter", true}, {"filterFrequency", 300.0}});
+	gated["gate"]["sideChain"] = true;
+	for (const Json& strip :
+		{gated, compressor("standard", {{"threshold", -24.0}, {"autoRelease", true}, {"autoMakeup", true}}),
+			compressor("tube",
+				{{"input", 12.0}, {"drive", 9.0}, {"character", 60.0}, {"mix", 80.0}, {"filter", true},
+					{"filterType", "highPass"}, {"output", -6.0}}),
+			compressor("vintage",
+				{{"input", 15.0}, {"output", -6.0}, {"ratio", "8:1"}, {"attack", 0.5}, {"punch", true},
+					{"autoRelease", true}}),
+			standardLimiter({{"input", 12.0}, {"output", -2.0}, {"autoRelease", true}}),
+			maximizer({{"optimize", 12.0}, {"output", -1.0}, {"mode", "modern"}, {"release", 200.0}})})
+	{
+		INFO(strip.dump());
+		const Samples played = play(strip, source, sideChain);
+		CHECK((play(strip, source, sideChain, 100) == played));
+		all.insert(all.end(), played.begin(), played.end());
+	}
+	const gnubase::test::AudioDiff diff =
+		gnubase::test::compareWithGolden("strip-dynamics", {all, 1, static_cast<int>(g_rate)}, 1e-5F);
+	INFO(diff.report);
+	CHECK(diff.equal);
+}
+
 TEST_CASE("the strip's modules fade in and out, and a tool gives way to the other", "[unit]")
 {
 	const Samples tone = sine(7750.0, -10.0, 9600);
@@ -346,9 +639,14 @@ TEST_CASE("the strip's modules fade in and out, and a tool gives way to the othe
 	Json tools = deEsser({{"reduction", 100.0}});
 	tools["saturation"] = {{"on", true}, {"drive", 0.0}};
 	tools["envelopeShaper"] = {{"output", -12.0}};
+	tools.update(compressor("standard", {{"threshold", -30.0}}));
 	Json other = tools;
 	other["tools"]["type"] = "envelopeShaper";
-	for (const Json& settings : {tools, other, Json{{"tools", {{"on", false}}}, {"saturation", {{"on", false}}}}})
+	other.update(compressor("tube", {{"output", -6.0}}));
+	Json third = other;
+	third.update(compressor("vintage", {{"output", -12.0}}));
+	const Json none = {{"tools", {{"on", false}}}, {"saturation", {{"on", false}}}, {"compressor", {{"on", false}}}};
+	for (const Json& settings : {tools, other, third, none})
 	{
 		INFO(settings.dump());
 		modules.set(settings);
@@ -361,16 +659,6 @@ TEST_CASE("the strip's modules fade in and out, and a tool gives way to the othe
 
 TEST_CASE("the strip's modules sound as in their golden file", "[unit]")
 {
-	// A noise burst, a chord and a quiet tail, a quarter of a second, through each module.
-	Samples phrase(12000);
-	dsp::Random random(3370);
-	for (size_t i = 0; i < phrase.size(); ++i)
-	{
-		const double time = static_cast<double>(i) / g_rate;
-		const double noise = time < 0.04 ? 0.4 * ((2.0 * random.uniform()) - 1.0) : 0.0;
-		const double chord = std::sin(2.0 * dsp::g_pi * 220.0 * time) + std::sin(2.0 * dsp::g_pi * 554.0 * time);
-		phrase[i] = static_cast<float>(noise + (0.35 * chord * std::exp(-time * 12.0)));
-	}
 	Samples all;
 	for (const Json& strip : {deEsser({{"threshold", -36.0}, {"reduction", 80.0}}), deEsser({{"autoThreshold", true}}),
 			 shaper({{"attack", 9.0}, {"release", -6.0}, {"output", -3.0}}),
@@ -379,7 +667,7 @@ TEST_CASE("the strip's modules sound as in their golden file", "[unit]")
 			 maximizer({{"optimize", 9.0}, {"output", -1.0}}),
 			 maximizer({{"optimize", 9.0}, {"output", -1.0}, {"softClip", true}, {"mix", 70.0}})})
 	{
-		const Samples played = play(strip, phrase);
+		const Samples played = play(strip, phrase());
 		all.insert(all.end(), played.begin(), played.end());
 	}
 	const gnubase::test::AudioDiff diff =
@@ -399,7 +687,8 @@ TEST_CASE("channel.set and bus.set change, check, undo and save the strip's modu
 	const char* const key = onBus ? "bus" : "channel";
 	const Json& initial = onBus ? bus : channel;
 	const Json strip = initial.at("strip");
-	CHECK(strip.at("tools") == Json{{"on", false}, {"type", "deEsser"}});
+	CHECK(strip.at("tools") == Json{{"on", false}, {"type", "deEsser"}, {"sideChain", false}});
+	CHECK(strip.at("compressor").at("type") == "standard");
 	CHECK(strip.at("saturation").at("type") == "tape");
 	CHECK(strip.at("limiter").at("type") == "brickwall");
 
@@ -416,7 +705,8 @@ TEST_CASE("channel.set and bus.set change, check, undo and save the strip's modu
 		ContainsSubstring("strip.deEsser.reduction must be at most 100"));
 	CHECK_THAT(call({{"envelopeShaper", {{"attackLength", 1.0}}}}).error, ContainsSubstring("must be at least 5"));
 	CHECK_THAT(call({{"saturation", {{"dual", 1}}}}).error, ContainsSubstring("strip.saturation.dual must be boolean"));
-	CHECK(!call({{"maximizer", {{"release", 1.0}}}}).ok());
+	CHECK(!call({{"maximizer", {{"ratio", 1.0}}}}).ok());
+	CHECK_THAT(call({{"compressor", {{"type", "opto"}}}}).error, ContainsSubstring("strip.compressor.type"));
 	CHECK(run(client, "project.get") == project);
 	run(client, "history.undo");
 	CHECK(run(client, "project.get").at(onBus ? "busses" : "channels").at(0).at("strip") == strip);
@@ -430,9 +720,13 @@ TEST_CASE("channel.set and bus.set change, check, undo and save the strip's modu
 	CHECK(run(client, "project.get").at(onBus ? "busses" : "channels").at(0).at("strip") == changed);
 	// A project from before them has them off.
 	Json legacy = {{"strip", changed}};
-	for (const char* module : {"tools", "deEsser", "envelopeShaper", "saturation", "maximizer"})
+	for (const char* module : {"tools", "deEsser", "envelopeShaper", "saturation", "maximizer", "tubeCompressor",
+			 "vintageCompressor", "standardLimiter"})
 		legacy["strip"].erase(module);
-	legacy["strip"]["limiter"].erase("type");
+	for (const char* setting :
+		{"type", "autoRelease", "autoMakeup", "filter", "filterFrequency", "filterQ", "listen", "sideChain"})
+		for (const char* module : {"gate", "compressor", "limiter"})
+			legacy["strip"][module].erase(setting);
 	CHECK(sectionsFromJson(legacy).modules == StripModules{});
 }
 
@@ -522,6 +816,109 @@ TEST_CASE("a lane of a strip module's switch switches it at its points", "[integ
 	const auto captured = run(client, "audio.analyze", {{"channels", {0}}}).at("frames").get<int64_t>();
 	CHECK_THAT(level(captured - 36000), WithinAbs(0.5, 0.001));
 	CHECK_THAT(level(captured - 12000), WithinAbs(0.5 * dsp::dbToGain(-12.0), 0.001));
+}
+
+TEST_CASE("channel.setSideChain gives a strip's dynamics sources, which play, save and go with their channel",
+	"[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const auto addTrack = [&client](const char* type = "audio")
+	{ return run(client, "track.add", {{"type", type}}).at("channel").at("id"); };
+	const Json source = addTrack();
+	const Json channel = addTrack();
+	const Json midi = addTrack("midi");
+	const Json bus = run(client, "project.get").at("busses").at(0).at("id");
+	const auto sources = [](const Json& from, uint32_t input = 1, bool preFader = false)
+	{ return Json::array({{{"input", input}, {"channel", from}, {"level", 0.0}, {"preFader", preFader}}}); };
+	const auto set = [&](const Json& sideChain, const Json& to)
+	{ return client.call("channel.setSideChain", {{"channel", to}, {"sideChain", sideChain}}); };
+	const auto stored = [&client](const Json& id)
+	{
+		const Json project = run(client, "project.get");
+		for (const Json& each : project.at("channels"))
+			if (each.at("id") == id)
+				return each.value("stripSideChain", Json::array());
+		return Json();
+	};
+
+	// Both tracks play the input's sine, the second one 24 dB lower and compressed by the first one, which is silent.
+	run(client, "channel.set", {{"channel", source}, {"monitor", true}, {"output", 0}});
+	run(client, "channel.set",
+		{{"channel", channel}, {"monitor", true}, {"pre", {{"gain", -24.0}}},
+			{"strip",
+				{{"compressor",
+					{{"on", true}, {"threshold", -20.0}, {"ratio", 20.0}, {"attack", 1.0}, {"release", 100.0},
+						{"sideChain", true}}}}}});
+	run(client, "audio.setDevice",
+		{{"sampleRate", g_rate}, {"blockSize", g_block}, {"captureSeconds", 20},
+			{"input", {{"processor", "sine"}, {"parameters", {{"Frequency", 1000.0}, {"Level", 0.5}}}}}});
+	const auto level = [&client]
+	{
+		run(client, "audio.render", {{"frames", 48000}});
+		const auto captured = run(client, "audio.analyze", {{"channels", {0}}}).at("frames").get<int64_t>();
+		return db(run(client, "audio.analyze", {{"channels", {0}}, {"start", captured - 9600}, {"frames", 9600}})
+				.at("channels")
+				.at(0)
+				.at("peak")
+				.get<double>());
+	};
+	const double alone = level();
+	CHECK_THAT(alone, WithinAbs(db(0.5) - 24.0, 0.1));
+	const double reduction = (20.0 + db(0.5)) * 0.95;
+	REQUIRE(set(sources(source), channel).ok());
+	CHECK_THAT(level(), WithinAbs(alone - reduction, 0.5));
+	// A source before its channel's fader doesn't follow that.
+	run(client, "channel.set", {{"channel", source}, {"volume", -100.0}});
+	CHECK_THAT(level(), WithinAbs(alone, 0.1));
+	REQUIRE(set(sources(source, 1, true), channel).ok());
+	CHECK_THAT(level(), WithinAbs(alone - reduction, 0.5));
+	// Another module's source isn't the compressor's.
+	REQUIRE(set(sources(source, 0, true), channel).ok());
+	CHECK_THAT(level(), WithinAbs(alone, 0.1));
+	run(client, "history.undo");
+
+	const Json routing = run(client, "channel.sideChainRouting", {{"channel", channel}});
+	REQUIRE(routing.at("inputs").size() == 3);
+	CHECK(routing.at("inputs").at(1) == Json{{"input", 1}, {"name", "compressor"}, {"enabled", true}});
+	CHECK(routing.at("inputs").at(2).at("enabled") == false);
+	REQUIRE(routing.at("routes").size() == 1);
+	CHECK(routing.at("routes").at(0).at("channel") == source);
+
+	const Json before = run(client, "project.get");
+	const auto refused = [&](const Json& sideChain, const Json& to, const char* reason)
+	{ CHECK_THAT(set(sideChain, to).error, ContainsSubstring(reason)); };
+	refused(sources(source, 3), channel, "inputs 0 to 2");
+	refused(sources(channel), source, "would make a loop");
+	refused(sources(channel), channel, "would make a loop");
+	refused(sources(midi), channel, "MIDI channel");
+	refused(sources(source), midi, "has no audio");
+	refused(sources(source), bus, "no channel");
+	CHECK(!client.call("channel.set", {{"channel", channel}, {"output", source}}).ok());
+	CHECK(run(client, "project.get") == before);
+
+	// The copy of a track has none; a saved project has them, and they go with their channel.
+	const Json kept = stored(channel);
+	REQUIRE(kept.size() == 1);
+	const auto trackOf = [&before](const Json& id)
+	{
+		for (const Json& each : before.at("channels"))
+			if (each.at("id") == id)
+				return each.at("track");
+		return Json();
+	};
+	const Json copied = run(client, "track.duplicate", {{"track", trackOf(channel)}}).at("track").at("channel");
+	CHECK(stored(copied).empty());
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "sidechain.dawproject").u8string();
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.new");
+	run(client, "project.load", {{"path", file}});
+	CHECK(stored(channel) == kept);
+	run(client, "track.remove", {{"track", trackOf(source)}});
+	CHECK(stored(channel).empty());
+	run(client, "history.undo");
+	CHECK(stored(channel) == kept);
 }
 
 TEST_CASE("strip presets keep a channel's strip and give it to others", "[integration]")
