@@ -2,6 +2,7 @@
 #include "ui/inspector.h"
 
 #include "engine/document/document.h"
+#include "engine/document/modulators.h"
 #include "engine/document/serialize.h"
 #include "engine/midi/harmony.h"
 #include "engine/midi/modifiers.h"
@@ -1165,8 +1166,9 @@ namespace gnubase::ui
 				R"(<button class="section-header" data-i18n="inspector.section.surround"/><div class="section-body">)"
 				R"(<panner class="inspector-panner"/></div>)");
 		if (Rml::Element* section = root.QuerySelector("[section=modulators]"))
-			// The Modulators section (reference manual p. 1068): the Modulators tab's view of a track's modulators,
-			// made into its body once a track with an audio channel shows.
+			// The Modulators section (reference manual pp. 475-476, 1068): the track's modulator slots, which a track
+			// with an audio channel shows, each free one adding a modulator of a type and each used one opening its
+			// control panel. The slots are built as the project changes, in modulatorSlotsRml.
 			section->SetInnerRML(
 				R"(<button class="section-header" data-i18n="inspector.section.modulators"/><div class="section-body"/>)");
 		if (Rml::Element* section = root.QuerySelector("[section=sends]"))
@@ -1779,6 +1781,7 @@ namespace gnubase::ui
 		{
 			learn(false);
 			m_insertRack->closePanels(); // another channel's slots have other ids
+			m_modulatorSlot = -1;       // a free slot whose types are listed belongs to that track
 		}
 		m_track = track;
 		m_selected = tracks;
@@ -2251,8 +2254,8 @@ namespace gnubase::ui
 		available("[section=inserts]", audio);
 		available("[section=sends]", audio);
 		available("[section=modulators]", hasAudio());
-		// The Modulators section (p. 1068): the track's modulators as slots, whose rows show the type of each and
-		// its bypass, and whose name opens its control panel. The Modulators tab adds and edits them (p. 1070).
+		// The Modulators section (pp. 475-476, 1068): the track's slots, whose used ones show a modulator's name, which
+		// opens its control panel, and its bypass, and whose free ones list the types that add a modulator there.
 		if (Rml::Element* body = element("[section=modulators] .section-body"); body != nullptr && hasAudio())
 		{
 			if (m_modulatorTypes.empty() && !m_modulatorTypesAsked)
@@ -2264,12 +2267,26 @@ namespace gnubase::ui
 						if (alive.expired() || !result.ok())
 							return;
 						m_modulatorTypes = result.value.at("types");
-						m_stale = true; // the rows show the types' names now
+						m_stale = true; // the free slots list the types now
 					});
 			}
-			const std::string rows = modulatorSlotsRml();
-			if (body->GetInnerRML() != rows)
+			// The rows are built again only when what they show changes, which is what was built last: RmlUi's own RML
+			// writes the attributes in another order, so it differs every time, and a project change would then build
+			// them again and lose a click under way, with the focus that it gave a button.
+			if (const std::string rows = modulatorSlotsRml(); m_modulatorRows != rows)
+			{
 				body->SetInnerRML(rows);
+				m_modulatorRows = rows;
+			}
+			// A modulator's bypass, from the project, in the button that is there: a click sets the class first and
+			// sends the change, and what the button shows is what a click that follows it takes, also before the
+			// engine has answered.
+			if (m_binding.waiting("modulator.set") == 0)
+				for (const Json& modulator : m_project->value("modulators", Json::array()))
+					if (modulator.at("track") == m_track)
+						if (Rml::Element* button = body->QuerySelector(".inspector-modulator[modulator=\"" +
+								modulator.at("id").dump() + "\"] .modulator-bypass"))
+							setClass(*button, "checked", modulator.value("bypass", false));
 		}
 		available(
 			"[section=surround]", channel != nullptr && pannerOf(*m_project, m_channel) == engine::Panner::Surround);
@@ -3928,24 +3945,37 @@ namespace gnubase::ui
 				continue;
 			++slots;
 			const std::string id = modulator.at("id").dump();
-			const Json& type = modulator.at("type");
-			std::string name = type.get<std::string>();
-			for (const Json& each : m_modulatorTypes)
-				if (each.at("id") == type)
-					name = each.at("name").get<std::string>();
-			const bool bypass = modulator.value("bypass", false);
+			// The modulator's own name, which the tab lets the user change and which tells two of a type apart;
+			// a click on it opens the modulator's control panel (p. 1068). Its Bypass button carries the tab's
+			// short text, whose tooltip says what it does, since the inspector's rows are narrow.
 			rml += R"(<div class="inspector-row inspector-modulator" modulator=")" + id + R"(">)";
-			rml += R"(<button class="inspector-modulator-name" modulator=")" + id + R"(" title=")" +
+			rml += R"(<button class="inspector-modulator-name" modulator=")" + id + R"(" data-i18n-user="" title=")" +
 				Rml::StringUtilities::EncodeRml(m_strings.text("inspector.openModulator")) + R"(">)" +
-				Rml::StringUtilities::EncodeRml(name) + R"(</button>)";
-			rml += R"(<button type="toggle" class="toggle modulator-bypass)" + std::string(bypass ? " checked" : "") +
-				R"(" modulator=")" + id + R"(" title=")" +
+				Rml::StringUtilities::EncodeRml(modulator.at("name").get<std::string>()) + R"(</button>)";
+			rml += R"(<button type="toggle" class="toggle modulator-bypass" modulator=")" + id + R"(" title=")" +
 				Rml::StringUtilities::EncodeRml(m_strings.text("modulators.bypassTip")) + R"(">)" +
-				Rml::StringUtilities::EncodeRml(m_strings.text("modulators.bypass")) + R"(</button></div>)";
+				Rml::StringUtilities::EncodeRml(m_strings.text("inserts.bypassShort")) + R"(</button></div>)";
 		}
-		if (slots == 0)
-			rml = R"(<div class="inspector-row"><span class="inspector-label">)" +
-				Rml::StringUtilities::EncodeRml(m_strings.text("inspector.noModulators")) + R"(</span></div>)";
+		// The free slots: a click on one lists the types in it, and a click on a type adds a modulator of it (pp.
+		// 475-476, 1070), as the Modulators tab's tiles do. The list takes a row of its own, since the section's rows
+		// are narrow. The Channel tab and the mixer's strips show the same slots (pp. 188, 1068).
+		for (size_t slot = slots; slot < engine::g_maxModulators; ++slot)
+		{
+			const std::string number = std::to_string(slot);
+			rml += R"(<div class="inspector-row inspector-modulator-slot" slot=")" + number + R"(">)";
+			rml += R"(<button class="inspector-modulator-empty" slot=")" + number + R"(" title=")" +
+				Rml::StringUtilities::EncodeRml(m_strings.text("inspector.addModulatorTip")) + R"(">)" +
+				Rml::StringUtilities::EncodeRml(m_strings.text("inspector.addModulator")) + R"(</button></div>)";
+			if (m_modulatorSlot != static_cast<int>(slot))
+				continue;
+			rml += R"(<div class="inspector-buttons" slot=")" + number + R"(">)";
+			for (const Json& type : m_modulatorTypes)
+				rml += R"(<button class="inspector-modulator-type" data-type=")" + type.at("id").get<std::string>() +
+					R"(" data-i18n-user="" title=")" +
+					Rml::StringUtilities::EncodeRml(type.at("description").get<std::string>()) + R"(">)" +
+					Rml::StringUtilities::EncodeRml(type.at("name").get<std::string>()) + R"(</button>)";
+			rml += R"(</div>)";
+		}
 		return rml;
 	}
 
@@ -4167,26 +4197,43 @@ namespace gnubase::ui
 				m_editInstrument(m_channel.at("id").get<uint64_t>());
 			if (target->IsClassSet("inspector-edit") && m_editChannel && m_track != 0)
 				m_editChannel(m_track); // Edit Channel Settings (reference manual p. 500)
-			// The Modulators section (p. 1068): a modulator's name opens its control panel, and its Bypass button
-			// switches it off and on.
+			// The Modulators section (pp. 475-476, 1068): a modulator's name opens its control panel, and its Bypass
+			// button switches it off and on. A free slot lists the types in it, and a type adds a modulator of it.
 			if (const Rml::Element* row =
 					target->IsClassSet("inspector-modulator") ? target : target->Closest(".inspector-modulator");
 				row != nullptr && !target->HasAttribute("disabled"))
 			{
 				const auto text = row->GetAttribute<Rml::String>("modulator", "0");
 				const auto modulator = std::strtoull(text.c_str(), nullptr, 10);
-				if (target->IsClassSet("modulator-bypass"))
+				if (Rml::Element* button = target->Closest(".modulator-bypass"))
 				{
-					bool bypass = false;
-					for (const Json& each : m_project->value("modulators", Json::array()))
-						if (each.at("id") == modulator)
-							bypass = each.value("bypass", false);
-					m_binding.send("modulator.set", {{"modulator", modulator}, {"bypass", !bypass}}, whenRefused());
+					// What the button shows, not the project's copy of it: a click that follows this one, before the
+					// engine has answered, takes the other state.
+					const bool bypass = !button->IsClassSet("checked");
+					setClass(*button, "checked", bypass);
+					m_binding.send("modulator.set", {{"modulator", modulator}, {"bypass", bypass}}, whenRefused());
 				}
 				else if (m_modulatorActions.openModulator)
 				{
 					m_modulatorActions.openModulator(m_track, modulator);
 				}
+			}
+			if (const Rml::Element* type = target->Closest(".inspector-modulator-type"))
+			{
+				m_modulatorSlot = -1;
+				m_stale = true;
+				m_binding.send("modulator.add",
+					{{"track", m_track}, {"type", type->GetAttribute<Rml::String>("data-type", "")}}, whenRefused());
+			}
+			else if (const Rml::Element* slot = target->IsClassSet("inspector-modulator-slot")
+					? target
+					: target->Closest(".inspector-modulator-slot");
+				slot != nullptr && !target->HasAttribute("disabled"))
+			{
+				// A click on a free slot lists the types in it, and one on it again closes the list (p. 475).
+				const int index = slot->GetAttribute<int>("slot", -1);
+				m_modulatorSlot = m_modulatorSlot == index ? -1 : index;
+				m_stale = true;
 			}
 			// A speaker button in the panner miniature (p. 829): solo, mute or disable that speaker.
 			if (target->HasAttribute("speaker") && target->IsClassSet("panner-speaker") && m_channel.is_object())

@@ -322,7 +322,8 @@ TEST_CASE("the inspector audio sends edit routing and levels and offer a send co
 	checkInspectorAudioSends(684);
 }
 
-TEST_CASE("the inspector's Modulators section lists the track's modulators: height 684", "[ui]")
+TEST_CASE("the inspector's Modulators section lists the track's modulators and adds one in a free slot: height 684",
+	"[ui]")
 {
 	Window window(1200, midi::makeBackends(), 684);
 	const uint64_t track = window.addTrack({{"type", "audio"}, {"name", "Modulated"}});
@@ -336,30 +337,73 @@ TEST_CASE("the inspector's Modulators section lists the track's modulators: heig
 			window.click(selector + " .section-header");
 		REQUIRE(hasClass(window.app, selector, "collapsed"));
 	}
-	// The section shows for a channel that takes modulators, and says that it has none yet.
+	// The section shows for a channel that takes modulators, with its 8 free slots (pp. 475-476, 1068).
 	const std::string section = ".inspector [section=modulators]";
 	REQUIRE(window.app.waitUntil([&] { return !hasClass(window.app, section, "unavailable"); }));
 	if (hasClass(window.app, section, "collapsed"))
 		window.click(section + " .section-header");
 	REQUIRE(!hasClass(window.app, section, "collapsed"));
+	const std::string slots = section + " .inspector-modulator-slot";
+	REQUIRE(window.app.waitUntil([&] { return elements(window.app, slots).size() == 8; }));
+	CHECK(elements(window.app, section + " .inspector-modulator").empty());
+	CHECK(elements(window.app, section + " .inspector-modulator-type").empty());
+	// A click on a free slot lists the modulator types, and a click on one adds a modulator of it there.
+	window.click(slots + "[slot=\"0\"] .inspector-modulator-empty");
+	REQUIRE(window.app.waitUntil(
+		[&] { return elements(window.app, section + " .inspector-modulator-type").size() == 11; }));
+	window.click(section + " .inspector-modulator-type[data-type=lfo]");
+	INFO(element(window.app, section + " .inspector-modulator-slot[slot=\"0\"]").dump());
+	INFO(window.call("modulator.list", {{"track", track}}).dump());
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.call("modulator.list", {{"track", track}}).at("modulators").size() == 1; }));
+	REQUIRE(window.app.waitUntil([&] { return elements(window.app, section + " .inspector-modulator").size() == 1; }));
+	const Json added = window.call("modulator.list", {{"track", track}}).at("modulators");
+	REQUIRE(added.size() == 1);
+	CHECK(added.at(0).at("type") == "lfo");
+	const std::string name = section + " .inspector-modulator-name";
+	const std::string bypass = section + " .inspector-modulator .modulator-bypass";
+	// The row shows the modulator's name, which the user may change in the tab, and the tab's short bypass text.
+	REQUIRE(window.app.waitUntil([&] { return element(window.app, name).at("text") == "LFO"; }));
+	CHECK(element(window.app, name).at("attributes").contains("data-i18n-user"));
+	CHECK(element(window.app, bypass).at("text") == "B");
+	REQUIRE(window.app.waitUntil([&] { return elements(window.app, slots).size() == 7; }));
+	const uint64_t lfo = added.at(0).at("id").get<uint64_t>();
+	window.call("modulator.set", {{"modulator", lfo}, {"name", "Slow Vibe"}});
+	REQUIRE(window.app.waitUntil([&] { return element(window.app, name).at("text") == "Slow Vibe"; }));
+	// A click on the name opens the modulator's control panel (p. 1068).
+	const auto panelOpen = [&window]
+	{
+		for (const ui::Window* open : window.app.shell().windows())
+			if (!window.app.ui().dom(open->id(), "#modulator-panel", 0).at("elements").empty())
+				return true;
+		return false;
+	};
+	window.click(name);
+	CHECK(window.app.waitUntil(panelOpen));
+	// Two clicks on the bypass, before the engine answers the first, end where they began: each takes the state the
+	// button shows (p. 1068).
+	window.app.ui().click(std::nullopt, {bypass, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	window.app.ui().click(std::nullopt, {bypass, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	window.app.shell().step(std::chrono::milliseconds(0));
+	// Both modulator.set commands reach the engine, one on and one off again.
 	REQUIRE(window.app.waitUntil(
 		[&]
 		{
-			return elements(window.app, section + " .inspector-label").size() == 1 &&
-				element(window.app, section + " .inspector-label").at("text") ==
-				"No modulators: the Modulators tab adds and edits them.";
+			return window.call("modulator.list", {{"track", track}}).at("modulators").at(0).at("bypass") == false;
 		}));
-	// A modulator added from another client shows its type's name, and its bypass button switches it off.
-	const uint64_t lfo =
-		window.call("modulator.add", {{"track", track}, {"type", "lfo"}}).at("modulator").at("id").get<uint64_t>();
-	REQUIRE(window.app.waitUntil([&] { return elements(window.app, section + " .inspector-modulator").size() == 1; }));
-	REQUIRE(window.app.waitUntil(
-		[&] { return element(window.app, section + " .inspector-modulator-name").at("text") == "LFO"; }));
-	window.click(section + " .modulator-bypass");
+	REQUIRE(window.app.waitUntil([&] { return !hasClass(window.app, bypass, "checked"); }));
+	// A change elsewhere in the project keeps the button that is there, with the focus that a click gave it: the
+	// section builds its rows only when what they show changes.
+	Rml::Element* button = findElement(window.app, bypass);
+	REQUIRE(button != nullptr);
+	window.call("track.set", {{"track", track}, {"name", "Modulated Too"}});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Modulated Too"));
+	CHECK(findElement(window.app, bypass) == button);
+	// A click on it switches the modulator off, in the project and in the button.
+	window.click(bypass);
 	REQUIRE(window.app.waitUntil(
 		[&] { return window.call("modulator.list", {{"track", track}}).at("modulators").at(0).at("bypass") == true; }));
-	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, section + " .modulator-bypass", "checked"); }));
-	(void)lfo;
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, bypass, "checked"); }));
 	// A MIDI track has none: its section is unavailable.
 	const uint64_t midi = window.addTrack({{"type", "midi"}, {"name", "Notes"}});
 	window.list.select({midi});
