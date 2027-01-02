@@ -8,12 +8,14 @@
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Elements/ElementFormControl.h>
+#include <RmlUi/Core/Elements/ElementFormControlInput.h>
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/Input.h>
 #include <RmlUi/Core/StringUtilities.h>
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cstdlib>
 #include <exception>
 #include <functional>
@@ -182,11 +184,35 @@ namespace gnubase::ui
 			return rml;
 		}
 
-		std::string suggestionRml(const Json& entry, const std::string& extraClass)
+		bool userNamed(engine::midi::ScaleType type)
+		{
+			return !engine::midi::scaleTypeTitle(type).empty();
+		}
+
+		std::string scaleTitle(const StringTable& strings, engine::midi::ScaleType type)
+		{
+			if (std::string title = engine::midi::scaleTypeTitle(type); !title.empty())
+				return title;
+			std::string name = engine::midi::scaleTypeName(type);
+			name[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(name[0])));
+			return strings.text("midiFunctions.scale" + name);
+		}
+
+		std::string suggestionRml(const StringTable& strings, const Json& entry, const std::string& extraClass)
 		{
 			const std::string chord = entry.at("chord").get<std::string>();
-			return R"(<button class="chord-suggestion )" + extraClass + R"(" chord=")" + encode(chord) +
-				R"("><span class="chord-suggestion-chord" data-i18n-user="">)" + encode(chord) +
+			std::string progressions;
+			for (const Json& progression : entry.value("progressions", Json::array()))
+			{
+				progressions += (progressions.empty() ? "" : ", ") + chord;
+				for (const Json& next : progression)
+					progressions += " - " + next.get<std::string>();
+			}
+			const std::string title = progressions.empty() ? std::string()
+														   : R"( title=")" +
+					encode(strings.text("chordPads.progressions", {{"progressions", progressions}})) + '"';
+			return R"(<button class="chord-suggestion )" + extraClass + R"(" chord=")" + encode(chord) + '"' + title +
+				R"(><span class="chord-suggestion-chord" data-i18n-user="">)" + encode(chord) +
 				R"(</span><span class="chord-suggestion-degree" data-i18n-user="">)" +
 				encode(entry.value("degree", std::string())) + "</span></button>";
 		}
@@ -196,7 +222,8 @@ namespace gnubase::ui
 			return "level-" + std::to_string(entry.at("level").get<int>());
 		}
 
-		std::string pageRml(const std::string& page, const Json& answer, const std::string& reference)
+		std::string pageRml(
+			const StringTable& strings, const std::string& page, const Json& answer, const std::string& reference)
 		{
 			std::string rml;
 			if (page == "proximity")
@@ -205,7 +232,7 @@ namespace gnubase::ui
 				// reference at the bottom in the middle.
 				std::map<int, std::string, std::greater<>> rows;
 				for (const Json& entry : answer.at("suggestions"))
-					rows[entry.at("distance").get<int>()] += suggestionRml(entry, levelClass(entry));
+					rows[entry.at("distance").get<int>()] += suggestionRml(strings, entry, levelClass(entry));
 				for (const auto& [distance, row] : rows)
 					rml += R"(<div class="chord-proximity-row" distance=")" + std::to_string(distance) + R"(">)" + row +
 						"</div>";
@@ -215,14 +242,14 @@ namespace gnubase::ui
 			if (page == "list")
 			{
 				for (const Json& entry : answer.at("suggestions"))
-					rml += suggestionRml(entry, levelClass(entry));
+					rml += suggestionRml(strings, entry, levelClass(entry));
 				return rml;
 			}
 			for (const char* ring : {"outer", "inner"})
 			{
 				rml += std::string(R"(<div class="chord-circle-)") + ring + R"(">)";
 				for (const Json& entry : answer.at(ring))
-					rml += suggestionRml(entry, entry.at("degree").get<std::string>().empty() ? "" : "in-key");
+					rml += suggestionRml(strings, entry, entry.at("degree").get<std::string>().empty() ? "" : "in-key");
 				rml += "</div>";
 			}
 			return rml;
@@ -248,8 +275,9 @@ namespace gnubase::ui
 	}
 
 	ChordEditorPanel::ChordEditorPanel(EngineBinding& binding, const StringTable& strings, Rml::Element& element,
-		std::function<GlobalEventLane*()> lane)
-		: m_binding(binding), m_strings(strings), m_lane(std::move(lane)), m_root(element.GetObserverPtr())
+		std::function<GlobalEventLane*()> lane, std::function<GlobalEventLane*()> scaleLane)
+		: m_binding(binding), m_strings(strings), m_lane(std::move(lane)), m_scaleLane(std::move(scaleLane)),
+		  m_root(element.GetObserverPtr())
 	{
 		const auto button = [this](const char* attribute, const char* name, const char* titleId, const char* textId)
 		{
@@ -357,16 +385,22 @@ namespace gnubase::ui
 
 	void ChordEditorPanel::update()
 	{
-		const GlobalEventLane* lane = m_lane ? m_lane() : nullptr;
-		const uint64_t event = lane == nullptr || lane->selection().empty() ? 0 : lane->selection().front();
+		const auto selected = [](const std::function<GlobalEventLane*()>& of)
+		{
+			const GlobalEventLane* lane = of ? of() : nullptr;
+			return lane == nullptr || lane->selection().empty() ? uint64_t{0} : lane->selection().front();
+		};
+		const uint64_t chord = selected(m_lane);
+		const uint64_t event = chord != 0 ? chord : selected(m_scaleLane);
 		// Hidden behind another tab or with its zone, it no longer takes what is played.
 		if (m_listening && (!m_root || !m_root->IsVisible(true)))
 			listen(false);
 		if (event == m_event)
 			return;
 		m_event = event;
+		m_scale = event != 0 && chord == 0;
 		if (m_listening)
-			listen(event != 0);
+			listen(event != 0 && !m_scale);
 		show();
 	}
 
@@ -388,9 +422,14 @@ namespace gnubase::ui
 		return select == nullptr ? std::string() : select->GetAttribute<Rml::String>("value", "");
 	}
 
+	Json ChordEditorPanel::events() const
+	{
+		return m_chords.value(m_scale ? "scales" : "events", Json::array());
+	}
+
 	int ChordEditorPanel::index() const
 	{
-		const Json events = m_chords.value("events", Json::array());
+		const Json events = this->events();
 		for (size_t i = 0; i < events.size(); ++i)
 			if (events[i].at("id") == m_event)
 				return static_cast<int>(i);
@@ -414,20 +453,28 @@ namespace gnubase::ui
 		if (!m_root)
 			return;
 		++m_asked; // what comes now replaces the answer to any question asked before
-		const Json events = m_chords.value("events", Json::array());
+		const Json events = this->events();
 		const int selected = index();
 		const auto count = static_cast<int>(events.size());
 		const Json event = selected < 0 ? Json::object() : events[static_cast<size_t>(selected)];
-		const std::string chord = event.value("chord", std::string());
+		// A scale event has no chord to add, type, play or find suggestions for.
+		std::string chord = event.value("chord", std::string());
+		if (m_scale && selected >= 0)
+		{
+			const engine::midi::Scale scale =
+				engine::midi::parseScale(event.at("scale").get<std::string>()).value_or(engine::midi::Scale());
+			chord = m_strings.text(chordassistant::noteNameId(scale.root)) + " " +
+				chordassistant::scaleTitle(m_strings, scale.type);
+		}
 		const Json detected = event.value("detected", Json::array());
 		if (Rml::Element* name = find("chord-editor-chord"); name != nullptr && name->GetInnerRML() != encode(chord))
 			name->SetInnerRML(encode(chord));
 		setFlag(find("chord-editor-previous"), "disabled", selected <= 0);
 		setFlag(find("chord-editor-next"), "disabled", selected < 0 || selected + 1 == count);
-		setFlag(find("chord-editor-add"), "disabled", selected < 0 || selected + 1 != count); // p. 1321
+		setFlag(find("chord-editor-add"), "disabled", m_scale || selected < 0 || selected + 1 != count); // p. 1321
 		setFlag(find("chord-editor-detected"), "disabled", detected.empty()); // only events made from audio (p. 1327)
 		// The Detected page of another event shows its Editor, and Detected again once an event has it.
-		const std::string page = m_page == "detected" && detected.empty() ? "editor" : m_page;
+		const std::string page = m_scale || (m_page == "detected" && detected.empty()) ? "editor" : m_page;
 		for (const char* each : {"editor", "list", "proximity", "circle", "detected"})
 			setFlag(find(std::string("chord-editor-") + each), "checked", page == each);
 		const bool lists = page == "list" || (page == "detected" && m_highlight);
@@ -444,26 +491,37 @@ namespace gnubase::ui
 		setClass(find("chord-editor-highlight"), "hidden", page != "detected");
 		setFlag(find("chord-editor-highlight"), "checked", m_highlight);
 		setClass(find("chord-editor-audio-event"), "hidden", page != "detected");
-		setClass(find("chord-editor-midi"), "hidden", page != "editor");
+		setClass(find("chord-editor-midi"), "hidden", page != "editor" || m_scale);
 		setFlag(find("chord-editor-midi"), "disabled", selected < 0);
 		setClass(find("chord-editor-keyboard"), "hidden", page != "editor" || selected < 0);
-		setClass(find(g_textField), "shown", page == "editor" && selected >= 0);
+		setClass(find(g_textField), "shown", page == "editor" && selected >= 0 && !m_scale);
+		for (const char* each : {"add", "editor", "list", "proximity", "circle", "detected"})
+			setClass(find(std::string("chord-editor-") + each), "hidden", m_scale);
 		// What is typed stays until the event's chord or the event changes.
 		if (const auto shown = std::make_pair(m_event, chord); shown != m_typed)
 			if (auto* field = dynamic_cast<Rml::ElementFormControl*>(find(g_textField)))
 			{
 				m_typed = shown;
 				field->SetValue(chord == g_undefined ? std::string() : chord);
+				// After Tab the next event's chord is there to type over.
+				if (auto* input = dynamic_cast<Rml::ElementFormControlInput*>(field);
+					input != nullptr && input->IsPseudoClassSet("focus"))
+					input->Select();
 			}
 		if (selected < 0)
 		{
 			setContent(hint(m_strings.text("chordEditor.selectEvent")));
 			return;
 		}
+		if (m_scale)
+		{
+			showScale(event);
+			return;
+		}
 		if (page == "editor")
 		{
 			setContent(chordassistant::editorRml(m_strings, engine::midi::parseChord(chord).value_or(ChordSymbol())));
-			showKeyboard(event);
+			showKeyboard(event.at("pitches").get<std::vector<int>>());
 			return;
 		}
 		if (page == "detected")
@@ -498,13 +556,14 @@ namespace gnubase::ui
 	void ChordEditorPanel::ask(Json parameters, const std::string& page)
 	{
 		const std::string reference = parameters.value("chord", std::string());
+		parameters["progressions"] = true;
 		m_binding.send("chordPads.assistant", std::move(parameters),
 			[this, asked = m_asked, page, reference, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
 				if (alive.expired() || !result.ok() || m_asked != asked)
 					return;
 				setContent(page == "detected" ? detectedRml(result.value.at("suggestions"))
-											  : chordassistant::pageRml(page, result.value, reference));
+											  : chordassistant::pageRml(m_strings, page, result.value, reference));
 			});
 	}
 
@@ -520,8 +579,8 @@ namespace gnubase::ui
 				const auto found = std::find_if(suggestions.begin(), suggestions.end(),
 					[&chord](const Json& suggestion) { return suggestion.at("chord") == chord; });
 				rml += found == suggestions.end()
-					? chordassistant::suggestionRml({{"chord", chord}}, {})
-					: chordassistant::suggestionRml(*found, chordassistant::levelClass(*found));
+					? chordassistant::suggestionRml(m_strings, {{"chord", chord}}, {})
+					: chordassistant::suggestionRml(m_strings, *found, chordassistant::levelClass(*found));
 			}
 		return rml;
 	}
@@ -560,13 +619,43 @@ namespace gnubase::ui
 			context->RequestNextUpdate(0);
 	}
 
-	void ChordEditorPanel::showKeyboard(const Json& event)
+	void ChordEditorPanel::showScale(const Json& event)
+	{
+		const engine::midi::Scale scale =
+			engine::midi::parseScale(event.at("scale").get<std::string>()).value_or(engine::midi::Scale());
+		std::string rml = R"(<div class="chord-editor-row">)";
+		for (int key = 0; key < 12; ++key)
+			rml += editorButton(
+				"root", std::to_string(key), m_strings.text(chordassistant::noteNameId(key)), key == scale.root);
+		rml += R"(</div><div class="chord-editor-row">)";
+		// The scales in use (Musical Scale Setup, p. 1332) and the event's own.
+		const std::string own = engine::midi::scaleTypeName(scale.type);
+		std::vector<std::string> names = engine::midi::usedScaleNames();
+		if (std::find(names.begin(), names.end(), own) == names.end())
+			names.push_back(own);
+		for (const std::string& name : names)
+		{
+			const auto type = engine::midi::scaleTypeFromName(name).value_or(scale.type);
+			rml += std::string("<button ") + (chordassistant::userNamed(type) ? R"(data-i18n-user="" )" : "") +
+				R"(class="chord-editor-scale" part="scale" value=")" + encode(name) + '"' +
+				(name == own ? R"( checked="")" : "") + ">" + encode(chordassistant::scaleTitle(m_strings, type)) +
+				"</button>";
+		}
+		setContent(rml + "</div>");
+		std::vector<int> pitches;
+		const std::vector<int> steps = engine::midi::scaleSteps(scale.type);
+		for (int pitch = 24; pitch <= 96; ++pitch)
+			if (std::find(steps.begin(), steps.end(), (pitch - scale.root + 12) % 12) != steps.end())
+				pitches.push_back(pitch);
+		showKeyboard(pitches);
+	}
+
+	void ChordEditorPanel::showKeyboard(const std::vector<int>& pitches)
 	{
 		Rml::Element* keys = find("chord-editor-keyboard");
 		if (keys == nullptr)
 			return;
 		// C0 to C6, and as many octaves more as the voicing needs.
-		const auto pitches = event.at("pitches").get<std::vector<int>>();
 		int low = 24;
 		int high = 96;
 		for (const int pitch : pitches)
@@ -602,9 +691,9 @@ namespace gnubase::ui
 			lane->addNext();
 	}
 
-	void ChordEditorPanel::assign(const std::string& chord)
+	void ChordEditorPanel::assign(const std::string& text)
 	{
-		m_binding.send("chord.set", {{"events", {{{"event", m_event}, {"chord", chord}}}}});
+		m_binding.send("chord.set", {{"events", {{{"event", m_event}, {m_scale ? "scale" : "chord", text}}}}});
 		// As the lane auditions a pressed event (p. 1329), which has the chord by then: with its own voicing.
 		if (m_chords.value("acousticFeedback", false) && m_chords.value("audition", uint64_t{0}) != 0 &&
 			!m_chords.value("mute", false))
@@ -619,6 +708,12 @@ namespace gnubase::ui
 		const int selected = index();
 		if (selected < 0)
 			return;
+		if (m_scale)
+		{
+			if (button == 0)
+				pressScale(target);
+			return;
+		}
 		if (const Rml::Element* part = withAttribute(&target, "part"); part != nullptr && button == 0)
 		{
 			const Json events = m_chords.at("events");
@@ -649,6 +744,25 @@ namespace gnubase::ui
 				widgets::fill(*mode, chordassistant::modes(m_strings), tonic.type == "min" ? "minor" : "major");
 			show();
 		}
+	}
+
+	// A root note, from its button or a key of the keyboard, or a scale (p. 1331).
+	void ChordEditorPanel::pressScale(const Rml::Element& target)
+	{
+		const Rml::Element* part = withAttribute(&target, "part");
+		const Rml::Element* key = withAttribute(&target, "pitch");
+		const std::string before = events()[static_cast<size_t>(index())].at("scale").get<std::string>();
+		engine::midi::Scale scale = engine::midi::parseScale(before).value_or(engine::midi::Scale());
+		if (part != nullptr && part->GetAttribute<Rml::String>("part", "") == "scale")
+			scale.type =
+				engine::midi::scaleTypeFromName(part->GetAttribute<Rml::String>("value", "")).value_or(scale.type);
+		else if (part != nullptr)
+			scale.root = part->GetAttribute<int>("value", scale.root);
+		else if (key != nullptr)
+			scale.root = key->GetAttribute<int>("pitch", scale.root) % 12;
+		else
+			return;
+		assign(engine::midi::scaleName(scale));
 	}
 
 	void ChordEditorPanel::ProcessEvent(Rml::Event& event)
@@ -702,11 +816,12 @@ namespace gnubase::ui
 		else
 		{
 			const Rml::Element* actor = withAttribute(target, "action");
-			GlobalEventLane* lane = m_lane ? m_lane() : nullptr;
+			const std::function<GlobalEventLane*()>& laneOf = m_scale ? m_scaleLane : m_lane;
+			GlobalEventLane* lane = laneOf ? laneOf() : nullptr;
 			if (actor == nullptr || lane == nullptr)
 				return;
 			const auto action = actor->GetAttribute<Rml::String>("action", "");
-			const Json events = m_chords.value("events", Json::array());
+			const Json events = this->events();
 			const int to = index() + (action == "previous" ? -1 : 1);
 			if (action == "add")
 				lane->addNext();

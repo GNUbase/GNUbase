@@ -3,12 +3,14 @@
 
 #include "engine/document/document.h"
 #include "engine/document/serialize.h"
+#include "engine/midi/chords.h"
 #include "engine/midi/harmony.h"
 #include "engine/midi/modifiers.h"
 #include "engine/time/tempomap.h"
 #include "platform/log.h"
 #include "platform/text.h"
 #include "ui/channelstrip.h"
+#include "ui/chordassistant.h"
 #include "ui/cursors.h"
 #include "ui/insertrack.h"
 #include "ui/localization.h"
@@ -580,6 +582,21 @@ namespace gnubase::ui
 				R"(" data-i18n-user=""><span class="inspector-label">)" + label + "</span>" + controls + "</div>";
 		}
 
+		// The chord generator's chords of single keys (reference manual p. 1336): a keyboard from C1 to C5, whose keys
+		// with a chord are lit, where chord events are dropped, and the button that takes the chords away.
+		constexpr int g_effectKeysLow = 36;
+		constexpr int g_effectKeys = 49;
+		constexpr int g_effectKeyDefault = 60; // for chord events dropped beside the keyboard
+
+		std::string effectKeysRml(const std::string& slot, const StringTable& strings)
+		{
+			return R"(<div class="chord-pads-keyboard midi-effect-keys">)" +
+				chordassistant::keysRml(g_effectKeysLow, g_effectKeys) +
+				R"(</div><button class="midi-effect-clear" section-slot=")" + slot + R"(" title=")" +
+				Rml::StringUtilities::EncodeRml(strings.text("inspector.removeKeyChordsTip")) + R"(">)" +
+				Rml::StringUtilities::EncodeRml(strings.text("inspector.removeKeyChords")) + "</button>";
+		}
+
 		// A MIDI effect's control panel: a drop-down list for a parameter with options, a value field for the others.
 		std::string midiEffectPanelRml(const std::string& slot, const Json& effect)
 		{
@@ -1013,7 +1030,7 @@ namespace gnubase::ui
 		std::function<void(uint64_t channel)> openPanner)
 		: m_binding(binding), m_strings(strings), m_stepOwner(binding.stepOwner("inspector")),
 		  m_names(binding, [this] { m_stale = true; }), m_root(root.GetObserverPtr()), m_arrangerDrop(g_arrangerDrop),
-		  m_editChannel(std::move(editChannel)), m_openPanner(std::move(openPanner)),
+		  m_chordDrop(g_chordDrop), m_editChannel(std::move(editChannel)), m_openPanner(std::move(openPanner)),
 		  m_setupArticulations(std::move(setupArticulations)), m_openInputTransformer(std::move(openInputTransformer)),
 		  m_openArranger(std::move(openArranger)),
 		  // Another project replaces the edits in progress: the ids they were for may be the new project's too.
@@ -1277,6 +1294,7 @@ namespace gnubase::ui
 		root.AddEventListener(Rml::EventId::Blur, this, true);     // blur doesn't bubble
 		root.AddEventListener(Rml::EventId::Keydown, this, true);  // Escape leaves the notepad
 		root.AddEventListener(m_arrangerDrop, this);               // arranger events dragged from the lane
+		root.AddEventListener(m_chordDrop, this);                  // and chord events
 		for (const Rml::EventId id : {Rml::EventId::Dragstart, Rml::EventId::Drag, Rml::EventId::Dragend})
 			root.AddEventListener(id, this); // the MIDI inserts' divider
 		// The keys going down and up anywhere in the window, which the document hears wherever the focus is: they
@@ -1693,6 +1711,7 @@ namespace gnubase::ui
 		m_root->RemoveEventListener(Rml::EventId::Blur, this, true);
 		m_root->RemoveEventListener(Rml::EventId::Keydown, this, true);
 		m_root->RemoveEventListener(m_arrangerDrop, this);
+		m_root->RemoveEventListener(m_chordDrop, this);
 		for (const Rml::EventId id : {Rml::EventId::Dragstart, Rml::EventId::Drag, Rml::EventId::Dragend})
 			m_root->RemoveEventListener(id, this);
 		if (Rml::ElementDocument* document = m_root->GetOwnerDocument())
@@ -3726,7 +3745,9 @@ namespace gnubase::ui
 				continue;
 			if (panel->GetAttribute<Rml::String>("effect", "") != id || panel->GetNumChildren() == 0)
 			{
-				panel->SetInnerRML(info != m_midiEffects.end() ? midiEffectPanelRml(name, *info) : std::string());
+				panel->SetInnerRML(info != m_midiEffects.end() ? midiEffectPanelRml(name, *info) +
+							(id == "chordGenerator" ? effectKeysRml(name, m_strings) : std::string())
+															   : std::string());
 				panel->SetAttribute("effect", id);
 				Rml::ElementList controls;
 				panel->QuerySelectorAll(controls, "[control]");
@@ -3735,6 +3756,25 @@ namespace gnubase::ui
 			}
 			if (info == m_midiEffects.end())
 				continue;
+			if (const Rml::Element* keys = panel->QuerySelector(".midi-effect-keys"))
+			{
+				std::map<int, std::string> chords;
+				for (const Json& chord : slot.value("chords", Json::array()))
+					chords[chord.at("key").get<int>()] = chord.at("chord").get<std::string>();
+				for (int i = 0; i < keys->GetNumChildren(); ++i)
+				{
+					Rml::Element& key = *keys->GetChild(i);
+					const auto chord = chords.find(g_effectKeysLow + i);
+					const std::string note = engine::midi::pitchName(g_effectKeysLow + i);
+					setClass(key, "played", chord != chords.end());
+					setAttribute(key, "title",
+						chord == chords.end()
+							? m_strings.text("inspector.keyWithoutChord", {{"key", note}})
+							: m_strings.text("inspector.keyChord", {{"key", note}, {"chord", chord->second}}));
+				}
+				if (Rml::Element* clear = panel->QuerySelector(".midi-effect-clear"))
+					setClass(*clear, "unavailable", chords.empty());
+			}
 			for (const Json& parameter : info->at("parameters"))
 			{
 				const std::string key = parameter.at("key").get<std::string>();
@@ -3758,6 +3798,24 @@ namespace gnubase::ui
 				}
 			}
 		}
+	}
+
+	// Chord events dropped on the control panel of a chord generator (p. 1336): the first onto the key under the mouse,
+	// the others onto the keys after it; with Alt in place of the chords there.
+	void Inspector::dropOnEffect(Rml::Event& event)
+	{
+		Rml::Element* target = event.GetTargetElement();
+		Rml::Element* clear = target->Closest(".midi-effect-slot");
+		clear = clear != nullptr ? clear->QuerySelector(".midi-effect-clear") : nullptr;
+		if (clear == nullptr || !m_channel.contains("track"))
+			return;
+		event.StopPropagation();
+		const std::vector<std::string> path = midiEffectPath(clear->GetAttribute<Rml::String>("section-slot", ""));
+		m_binding.send("chord.toEffect",
+			{{"track", m_channel.at("track")}, {"sends", path[0] == "midiSends"},
+				{"slot", std::strtol(path[1].c_str(), nullptr, 10)},
+				{"key", target->GetAttribute<int>("pitch", g_effectKeyDefault)}, {"events", droppedEvents(event)},
+				{"remap", event.GetParameter<int>("alt_key", 0) != 0}});
 	}
 
 	void Inspector::changeMidiEffect(const std::string& control, const Rml::Event& event)
@@ -3809,6 +3867,10 @@ namespace gnubase::ui
 				if (Rml::Element* box =
 						m_root->QuerySelector("[section=" + section + "] .midi-effect-slot[slot=" + path[1] + "]"))
 					setClass(*box, "open", !effect.empty());
+			}
+			else if (field == "chords") // Remove Chords
+			{
+				changed["chords"] = Json::array();
 			}
 			else if (field == "output")
 			{
@@ -3955,6 +4017,11 @@ namespace gnubase::ui
 		if (event.GetType() == g_arrangerDrop)
 		{
 			dropOnChain(event);
+			return;
+		}
+		if (event.GetType() == g_chordDrop)
+		{
+			dropOnEffect(event);
 			return;
 		}
 		if (m_quickPresetDialog && event.GetCurrentElement() == m_quickPresetDialog.get())
@@ -4300,6 +4367,8 @@ namespace gnubase::ui
 				Rml::Element& slot = *target->GetParentNode()->GetParentNode();
 				slot.SetClass("open", !slot.IsClassSet("open"));
 			}
+			if (const auto slot = target->GetAttribute<Rml::String>("section-slot", ""); !slot.empty())
+				changeMidiEffect(slot + "-chords", event);
 			// A section's header opens and closes it; an Alt-click on the Basics header opens the Choose Track Color
 			// pane instead (ui::ColorMenu, reference manual p. 113).
 			for (const Rml::Element* up = target; up != nullptr && up != m_root.get(); up = up->GetParentNode())
@@ -4413,12 +4482,7 @@ namespace gnubase::ui
 		}
 		else if (event.GetType() == g_arrangerDrop) // from the lane, which leaves them where they are
 		{
-			Rml::StringList ids;
-			Rml::StringUtilities::ExpandString(ids, event.GetParameter<Rml::String>("events", ""), ' ');
-			Json events = Json::array();
-			for (const Rml::String& id : ids)
-				events.push_back(std::strtoull(id.c_str(), nullptr, 10));
-			parameters["addEvents"] = std::move(events);
+			parameters["addEvents"] = droppedEvents(event);
 			event.StopPropagation();
 		}
 		else

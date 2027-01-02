@@ -2,8 +2,8 @@
 // The transpose events on the transpose track's lane, the chord and scale events on the chord track's and the arranger
 // events on the arranger track's (ui/transposetrack.h).
 #include "ui/transposetrack.h"
+#include "engine/midi/harmony.h"
 #include "ui/stringtable.h"
-
 #include "ui/widgetutils.h"
 
 #include <RmlUi/Core/Context.h>
@@ -56,6 +56,17 @@ namespace gnubase::ui
 		// What the document tells the lane while a drag goes on. A release outside the window hovers nothing, so no
 		// mouseup comes: an arranger event's element is draggable (drag: drag) and tells of it with dragend.
 		constexpr std::array g_dragEvents = {Rml::EventId::Mousemove, Rml::EventId::Mouseup, Rml::EventId::Dragend};
+	}
+
+	std::vector<uint64_t> droppedEvents(const Rml::Event& event)
+	{
+		Rml::StringList ids;
+		Rml::StringUtilities::ExpandString(ids, event.GetParameter<Rml::String>("events", ""), ' ');
+		std::vector<uint64_t> events;
+		events.reserve(ids.size());
+		for (const Rml::String& id : ids)
+			events.push_back(std::strtoull(id.c_str(), nullptr, 10));
+		return events;
 	}
 
 	GlobalEventLane::GlobalEventLane(EventDisplay& display, EngineBinding& binding, LaneKind kind)
@@ -136,7 +147,12 @@ namespace gnubase::ui
 		}
 		else if (m_kind == LaneKind::Scale)
 		{
-			result.text = result.value = event.at("scale").get<std::string>();
+			// With the name the user gave the scale (Musical Scale Setup, p. 1332), which the field takes too.
+			result.text = event.at("scale").get<std::string>();
+			if (const std::optional<engine::midi::Scale> scale = engine::midi::parseScale(result.text))
+				if (const std::string title = engine::midi::scaleTypeTitle(scale->type); !title.empty())
+					result.text = result.text.substr(0, result.text.find(' ') + 1) + title;
+			result.value = result.text;
 			result.position = event.at("position").get<int64_t>();
 		}
 		else
@@ -527,7 +543,10 @@ namespace gnubase::ui
 					event.GetParameter<int>("shift_key", 0) != 0);
 			if (!adds && last && last->first == *on && now - last->second < g_doubleClickTime)
 			{
-				edit(*on);
+				if (m_onOpen)
+					m_onOpen();
+				else
+					edit(*on);
 				return;
 			}
 			if (!adds)
@@ -537,6 +556,7 @@ namespace gnubase::ui
 				// A click selects the event, with Ctrl (Cmd) or Shift adds or removes it; an arranger event's edge
 				// resizes it.
 				const auto selected = std::find(m_selection.begin(), m_selection.end(), *on);
+				m_selectsOne = !adds && selected != m_selection.end() && m_selection.size() > 1;
 				if (adds)
 				{
 					if (selected == m_selection.end())
@@ -702,7 +722,9 @@ namespace gnubase::ui
 			return;
 		// A drag isn't the first click of a double click: a press on the event soon after it drags it again.
 		const std::optional<std::pair<uint64_t, double>> click = std::exchange(m_lastPress, std::nullopt);
-		if (m_kind == LaneKind::Arranger && m_edge == Edge::None && dropOutside(event, drag->first))
+		const bool selectsOne = std::exchange(m_selectsOne, false);
+		if ((m_kind == LaneKind::Arranger || m_kind == LaneKind::Chord) && m_edge == Edge::None &&
+			dropOutside(event, drag->first))
 		{
 			m_moved.reset();
 			place();
@@ -719,6 +741,13 @@ namespace gnubase::ui
 		if (!moveTo(drag->first, dx) || !m_moved || moved == nullptr)
 		{
 			m_lastPress = click;
+			if (selectsOne)
+			{
+				m_selection = {drag->first};
+				if (m_onSelect)
+					m_onSelect();
+				show();
+			}
 			return;
 		}
 		m_moved->dragging = false;
@@ -843,7 +872,9 @@ namespace gnubase::ui
 		if (elsewhere)
 			return m_dropElsewhere && m_dropElsewhere(ids, x, y);
 		return target != nullptr &&
-			!target->DispatchEvent(g_arrangerDrop, {{"events", Rml::Variant(ids)}, {"mouse_y", Rml::Variant(y)}});
+			!target->DispatchEvent(m_kind == LaneKind::Chord ? g_chordDrop : g_arrangerDrop,
+				{{"events", Rml::Variant(ids)}, {"mouse_y", Rml::Variant(y)},
+					{"alt_key", Rml::Variant(event.GetParameter<int>("alt_key", 0))}});
 	}
 
 	std::pair<double, double> GlobalEventLane::drawn(double from, double dx) const

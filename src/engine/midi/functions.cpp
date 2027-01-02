@@ -92,6 +92,8 @@ namespace gnubase::engine::midi
 		// places of scales that went are used again.
 		constexpr size_t g_maxUserScales = 128;
 		std::array<std::atomic<uint16_t>, g_maxUserScales> g_userScaleNotes{};
+		// The factory scales' notes as the user changed them, by type, or 0 for their own.
+		std::array<std::atomic<uint16_t>, std::size(g_scales)> g_changedScaleNotes{};
 
 		struct UserScaleNames
 		{
@@ -103,8 +105,9 @@ namespace gnubase::engine::midi
 			};
 			std::mutex mutex;
 			std::array<Place, g_maxUserScales> places;
-			std::vector<size_t> order;       // the places of those there, in the setting's order
-			std::vector<std::string> unused; // factory scales
+			std::vector<size_t> order;               // the places of those there, in the setting's order
+			std::vector<std::string> unused;         // factory scales
+			std::map<ScaleType, std::string> titles; // the factory scales that the user renamed
 		};
 
 		UserScaleNames& userScaleNames()
@@ -113,22 +116,35 @@ namespace gnubase::engine::midi
 			return names;
 		}
 
+		// Steps above a root as the bits of a scale's notes, the root among them.
+		uint16_t scaleNotes(const std::vector<int>& steps)
+		{
+			uint32_t notes = 1;
+			for (const int step : steps)
+				notes |= 1U << static_cast<uint32_t>(floorMod(step, 12));
+			return static_cast<uint16_t>(notes);
+		}
+
 		ScaleEntry scaleEntry(ScaleType type)
 		{
-			if (const auto value = static_cast<uint8_t>(type); value >= g_firstUserScale)
+			const auto value = static_cast<uint8_t>(type);
+			uint32_t notes = 0;
+			if (value >= g_firstUserScale)
+				notes = g_userScaleNotes.at(value - g_firstUserScale).load(std::memory_order_relaxed) | 1U;
+			else
+				notes = g_changedScaleNotes.at(value).load(std::memory_order_relaxed);
+			if (notes == 0)
 			{
-				const uint32_t notes =
-					g_userScaleNotes.at(value - g_firstUserScale).load(std::memory_order_relaxed) | 1U;
-				ScaleEntry own{type, "", 0, {}};
-				for (int step = 0; step < 12; ++step)
-					if ((notes >> static_cast<uint32_t>(step) & 1U) != 0)
-						own.steps.at(static_cast<size_t>(own.size++)) = step;
-				return own;
+				for (const ScaleEntry& entry : g_scales)
+					if (entry.type == type)
+						return entry;
+				return g_scales[0]; // not reached: every type is in the table
 			}
-			for (const ScaleEntry& entry : g_scales)
-				if (entry.type == type)
-					return entry;
-			return g_scales[0]; // not reached: every type is in the table
+			ScaleEntry own{type, "", 0, {}};
+			for (int step = 0; step < 12; ++step)
+				if ((notes >> static_cast<uint32_t>(step) & 1U) != 0)
+					own.steps.at(static_cast<size_t>(own.size++)) = step;
+			return own;
 		}
 
 		// The degree of a pitch in a scale, or -1 if the scale doesn't have it.
@@ -450,7 +466,20 @@ namespace gnubase::engine::midi
 			const std::scoped_lock lock(own.mutex);
 			return own.places.at(value - g_firstUserScale).name;
 		}
-		return scaleEntry(type).name;
+		for (const ScaleEntry& entry : g_scales)
+			if (entry.type == type)
+				return entry.name;
+		return g_scales[0].name; // not reached: every type is in the table
+	}
+
+	std::string scaleTypeTitle(ScaleType type)
+	{
+		if (static_cast<uint8_t>(type) >= g_firstUserScale)
+			return scaleTypeName(type);
+		UserScaleNames& own = userScaleNames();
+		const std::scoped_lock lock(own.mutex);
+		const auto title = own.titles.find(type);
+		return title == own.titles.end() ? std::string() : title->second;
 	}
 
 	std::optional<ScaleType> scaleTypeFromName(const std::string& name)
@@ -460,13 +489,17 @@ namespace gnubase::engine::midi
 				return entry.type;
 		UserScaleNames& own = userScaleNames();
 		const std::scoped_lock lock(own.mutex);
+		for (const auto& [type, title] : own.titles)
+			if (title == name)
+				return type;
 		for (const size_t place : own.order)
 			if (own.places.at(place).name == name)
 				return static_cast<ScaleType>(g_firstUserScale + place);
 		return std::nullopt;
 	}
 
-	void setUserScales(const std::vector<UserScale>& scales, const std::vector<std::string>& unused)
+	void setUserScales(const std::vector<UserScale>& scales, const std::vector<std::string>& unused,
+		const std::vector<ChangedScale>& changed)
 	{
 		UserScaleNames& own = userScaleNames();
 		const std::scoped_lock lock(own.mutex);
@@ -474,6 +507,17 @@ namespace gnubase::engine::midi
 			place.there = false;
 		own.order.clear();
 		own.unused = unused;
+		own.titles.clear();
+		for (const ScaleEntry& entry : g_scales)
+		{
+			const auto found = std::find_if(changed.begin(), changed.end(),
+				[&entry](const ChangedScale& each) { return each.scale == entry.name; });
+			const bool notes = found != changed.end() && !found->steps.empty();
+			g_changedScaleNotes.at(static_cast<size_t>(entry.type))
+				.store(notes ? scaleNotes(found->steps) : uint16_t{0}, std::memory_order_relaxed);
+			if (found != changed.end() && !found->title.empty())
+				own.titles[entry.type] = found->title;
+		}
 		for (const UserScale& scale : scales)
 		{
 			const auto find = [&own](const auto& matches)
@@ -492,10 +536,7 @@ namespace gnubase::engine::midi
 				at = find([](const auto& place) { return !place.there; });
 			if (at == g_maxUserScales)
 				break;
-			uint32_t notes = 1;
-			for (const int step : scale.steps)
-				notes |= 1U << static_cast<uint32_t>(floorMod(step, 12));
-			g_userScaleNotes.at(at).store(static_cast<uint16_t>(notes), std::memory_order_relaxed);
+			g_userScaleNotes.at(at).store(scaleNotes(scale.steps), std::memory_order_relaxed);
 			own.places.at(at) = {scale.name, true, scale.use};
 			own.order.push_back(at);
 		}
@@ -527,6 +568,14 @@ namespace gnubase::engine::midi
 	{
 		const ScaleEntry entry = scaleEntry(type);
 		return {entry.steps.begin(), entry.steps.begin() + entry.size};
+	}
+
+	std::vector<int> factoryScaleSteps(ScaleType type)
+	{
+		for (const ScaleEntry& entry : g_scales)
+			if (entry.type == type)
+				return {entry.steps.begin(), entry.steps.begin() + entry.size};
+		return {};
 	}
 
 	int nearestInScale(int pitch, const Scale& scale) noexcept

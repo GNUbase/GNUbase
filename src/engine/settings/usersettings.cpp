@@ -1534,15 +1534,29 @@ namespace gnubase::engine::settings
 					Json{{"type", "boolean"}}, true, true},
 				{"midi.scales",
 					"The musical scales (Musical Scale Setup, reference manual p. 1332), which midi.scales lists: "
-					"unused, "
-					"the factory scales that the lists of scales leave out, by name, and own, the user's own scales, "
-					"each "
-					"with a name, its pitches as semitones above its root (0 to 11; the root, 0, always belongs to it) "
-					"and whether the lists offer it (use, true without). A name that a factory scale or a scale before "
-					"it has names that one.",
+					"unused, the factory scales that the lists of scales leave out, by name; removed, those that the "
+					"Musical Scale Setup doesn't show either; changed, the factory scales that the user changed, each "
+					"with its own name as scale and its new name and pitches, or one of them; and own, the user's own "
+					"scales, each with a name, its pitches as semitones above its root (0 to 11; the root, 0, always "
+					"belongs to it) and whether the lists offer it (use, true without). A name that a factory scale or "
+					"a scale before it has names that one. What names a factory scale, such as a saved project, finds "
+					"it by its own name, also once it is renamed or removed.",
 					Json{{"type", "object"},
 						{"properties",
 							{{"unused", {{"type", "array"}, {"items", {{"type", "string"}}}}},
+								{"removed", {{"type", "array"}, {"items", {{"type", "string"}}}}},
+								{"changed",
+									{{"type", "array"},
+										{"items",
+											{{"type", "object"},
+												{"properties",
+													{{"scale", {{"type", "string"}}}, {"name", {{"type", "string"}}},
+														{"pitches",
+															{{"type", "array"},
+																{"items",
+																	{{"type", "integer"}, {"minimum", 0},
+																		{"maximum", 11}}}}}}},
+												{"required", Json::array({"scale"})}}}}},
 								{"own",
 									{{"type", "array"}, {"maxItems", 128},
 										{"items",

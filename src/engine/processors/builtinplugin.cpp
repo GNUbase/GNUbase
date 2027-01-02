@@ -178,6 +178,8 @@ namespace gnubase::engine::processors
 			return static_cast<plugin::NoteExpressions*>(this);
 		if (id == plugin::Presets::extensionId() && !builtinPrograms(m_info.id).empty())
 			return static_cast<plugin::Presets*>(this);
+		if (id == KeyChords::extensionId())
+			return dynamic_cast<KeyChords*>(m_processor.get());
 		return plugin::provide<plugin::AudioPorts, plugin::Params, plugin::State, plugin::Latency, plugin::Tail>(
 			this, id);
 	}

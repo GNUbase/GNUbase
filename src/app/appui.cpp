@@ -2053,7 +2053,8 @@ namespace gnubase::app
 			[this](Rml::Element& element)
 			{
 				auto editor = std::make_shared<ui::ChordEditorPanel>(
-					m_binding, m_strings, element, [this] { return m_chordLane.get(); });
+					m_binding, m_strings, element, [this] { return m_chordLane.get(); },
+					[this] { return m_scaleLane.get(); });
 				m_chordEditor = editor;
 				return editor;
 			},
@@ -2188,8 +2189,8 @@ namespace gnubase::app
 				openDialog(window, "musical-scales.rml", {{"tracks", tracks}});
 			}});
 		m_keys.add({"window.chordEditor",
-			"Shows or hides the chord editor with the Chord Assistant, for the selected chord event, in the lower "
-			"zone.",
+			"Shows or hides the chord editor with the Chord Assistant, for the selected chord or scale event, in the "
+			"lower zone.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
 			{
 				if (m_docking.showing("chordEditor") && m_docking.windowOf("chordEditor") == nullptr)
@@ -4460,6 +4461,8 @@ namespace gnubase::app
 				const std::shared_ptr<ui::SamplerPanel> panel = m_sampler.lock();
 				return panel && isAudioEvent(event) && panel->dropEvent(event, target);
 			});
+		m_eventDisplay->onDropOnChordTrack(
+			[this] { m_keys.run("track.createChordEventsSelected", engine::Json::object(), m_main, nullptr); });
 		m_eventDisplay->onDropEventElsewhere(
 			[this](uint64_t event, float x, float y) { dropAudioEventElsewhere(event, x, y); });
 		// Paste goes onto the selected track (reference manual p. 270).
@@ -4519,6 +4522,8 @@ namespace gnubase::app
 		m_chordLane = std::make_unique<ui::GlobalEventLane>(*m_eventDisplay, m_binding, ui::LaneKind::Chord);
 		m_scaleLane = std::make_unique<ui::GlobalEventLane>(*m_eventDisplay, m_binding, ui::LaneKind::Scale);
 		m_arrangerLane = std::make_unique<ui::GlobalEventLane>(*m_eventDisplay, m_binding, ui::LaneKind::Arranger);
+		for (ui::GlobalEventLane* lane : {m_chordLane.get(), m_scaleLane.get()})
+			lane->onOpen([this] { m_docking.open("chordEditor"); }); // pp. 1321, 1331
 		m_arrangerLane->onDropElsewhere(
 			[this](const std::string& events, float x, float y) { return dropArrangerEvents(events, x, y); });
 		m_rulerLanes = std::make_unique<ui::RulerLanes>(*m_eventDisplay);

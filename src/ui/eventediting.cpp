@@ -2079,6 +2079,15 @@ namespace gnubase::ui
 		if (Rml::Element* target = event.GetTargetElement(); m_dropEvent && m_pressedPart.empty() &&
 			target != nullptr && !inside(target, m_root.get()) && m_dropEvent(m_dragEvent, *target))
 			return;
+		if (const auto drop =
+				trackAt(event.GetParameter<float>("mouse_x", 0.0F), event.GetParameter<float>("mouse_y", 0.0F));
+			drop && m_dropOnChordTrack && m_pressedPart.empty())
+			if (const auto lane = std::find(m_laneTracks.begin(), m_laneTracks.end(), drop->first);
+				m_laneTypes[static_cast<size_t>(lane - m_laneTracks.begin())] == "chord")
+			{
+				m_dropOnChordTrack();
+				return;
+			}
 		const bool constrained = restricts(event);
 		if (constrained)
 			m_pressed = withoutModifier("dragDrop.constraintDirection", m_pressed);

@@ -311,6 +311,9 @@ namespace gnubase::ui
 		// display, e.g. by the app, which loads an audio event dropped on the sampler panel (reference manual p.
 		// 710). The events move only if it returns false.
 		void onDropEvent(std::function<bool(uint64_t, Rml::Element&)> listener) { m_dropEvent = std::move(listener); }
+		// Told when the selected events were dropped on the chord track, which makes chord events of them (reference
+		// manual pp. 1342-1344); they stay where they are.
+		void onDropOnChordTrack(std::function<void()> listener) { m_dropOnChordTrack = std::move(listener); }
 		// Called with the pressed event and where the mouse is, in the project window's pixels, when a drag of events
 		// ends outside the window, e.g. by the app, which loads an audio event dropped on the sampler panel in a
 		// window of its own (reference manual p. 710). The events don't move.
@@ -1575,6 +1578,7 @@ namespace gnubase::ui
 		std::function<void(uint64_t, uint64_t)> m_laneReplaced;
 		// onDropEvent
 		std::function<bool(uint64_t, Rml::Element&)> m_dropEvent;
+		std::function<void()> m_dropOnChordTrack;
 		// onDropEventElsewhere
 		std::function<void(uint64_t, float, float)> m_dropEventElsewhere;
 		std::function<void()> m_addTrack;                               // onAddTrack

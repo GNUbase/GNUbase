@@ -48,13 +48,19 @@ namespace gnubase::ui
 	// by spaces, and mouse_y where the mouse is. An element that takes them stops its propagation, and the events
 	// stay where they are; otherwise the drag moves them.
 	inline constexpr const char* g_arrangerDrop = "arrangerdrop";
+	// The same for chord events dragged from the chord track's lane (reference manual pp. 1336-1337), such as onto a
+	// chord pad or a chord generator's control panel, with alt_key, whether Alt is held.
+	inline constexpr const char* g_chordDrop = "chorddrop";
+	// The ids in such an event's parameter events.
+	std::vector<uint64_t> droppedEvents(const Rml::Event& event);
 
 	// A global track's events on its lane, in an element of its own (<div class="transpose-row">, or "chord-row")
 	// placed over the lane: a .transpose-event per event in a .transpose-events, with its value in semitones (a chord
 	// event: its chord's name) as text and attribute event (its id). The draw tool adds an event at the nearest bar
 	// (transpose.add, chord.add: an undefined chord) and opens it for editing, the erase tool removes the event
 	// clicked, and with the other tools a drag moves an event to the nearest bar (transpose.set) and a double click
-	// opens it for editing: the row's <input class="transpose-field">, .shown over it, where Enter sets the value (the
+	// opens it for editing, a chord or scale event where onOpen says, such as in the chord editor (pp. 1321, 1331):
+	// the row's <input class="transpose-field">, .shown over it, where Enter sets the value (the
 	// chord, the scale such as "D dorian") typed. A chord event made from audio is .detected. With the chord track's
 	// Acoustic Feedback and a track for auditioning, a press on a chord or scale event auditions it until the button
 	// goes up (chord.audition). While a drag moves an event, it follows the mouse. Arranger events differ: they are as
@@ -63,9 +69,11 @@ namespace gnubase::ui
 	// before it to the next bar line), a drag moves one, both snapped as the display's drags snap with the other
 	// arranger events' edges as magnets too, and the field, as wide as the event, renames one (an empty name keeps the
 	// old one). A click selects a chord, scale or arranger event (.selected), with Ctrl (Cmd) or Shift adds or removes
-	// it, and a press beside the events clears the selection; a drag of an edge (.arranger-lane-edge) resizes the
+	// it, and a press beside the events clears the selection, as a click on one of several selected events leaves that
+	// one selected; a drag of an edge (.arranger-lane-edge) resizes the
 	// event, snapped as a move is, and a drag of a selected one moves all selected (#2076, #3372). Chord events
-	// dragged onto a MIDI or instrument track make a MIDI part there (p. 1336). With the chord
+	// dragged onto a MIDI or instrument track make a MIDI part there (p. 1336), and what takes them elsewhere in the
+	// window gets them with g_chordDrop. With the chord
 	// track's Resolve Display Conflicts, a chord event whose name would lie over another's goes below it, as far as the
 	// lane is high enough. An edit the engine refuses says why, as the display's own edits do
 	// (EventDisplay::showRefusal). The row follows the project as the display reads it, and the track's own events
@@ -98,6 +106,8 @@ namespace gnubase::ui
 		bool removeSelected();
 		// Told when events are selected here, so that the other selections go (AppUi).
 		void onSelect(std::function<void()> handler) { m_onSelect = std::move(handler); }
+		// Opens a chord or scale event double-clicked, in place of the lane's own field (AppUi: the chord editor).
+		void onOpen(std::function<void()> handler) { m_onOpen = std::move(handler); }
 		// Told of arranger events dropped outside the lane's window, such as on the arranger editor's chain list in a
 		// window of its own: their ids as g_arrangerDrop has them and where the mouse is, in the lane's window's
 		// pixels; whether something took them (AppUi).
@@ -159,9 +169,9 @@ namespace gnubase::ui
 		void press(Rml::Event& event);
 		void move(Rml::Event& event);
 		void release(Rml::Event& event);
-		// Drops the arranger event dragged, or the selected ones in timeline order if it is one of them, where the
-		// release is outside the lane (g_arrangerDrop), also outside its window (onDropElsewhere); whether something
-		// took them.
+		// Drops the arranger or chord event dragged, or the selected ones in timeline order if it is one of them, where
+		// the release is outside the lane (g_arrangerDrop, g_chordDrop), also outside its window (onDropElsewhere);
+		// whether something took them.
 		bool dropOutside(Rml::Event& event, uint64_t dragged);
 		const Event* find(uint64_t id) const;
 		// Drops chord events dragged onto a MIDI or instrument track's lane, which makes a MIDI part of them there
@@ -213,7 +223,9 @@ namespace gnubase::ui
 		std::optional<std::pair<uint64_t, float>> m_drag; // the event pressed and where, in pixels
 		Edge m_edge = Edge::None;                         // the arranger event's edge pressed
 		std::vector<uint64_t> m_selection;                // the arranger, chord or scale events selected
+		bool m_selectsOne = false; // the press was on one of several selected: a click leaves only that one
 		std::function<void()> m_onSelect;
+		std::function<void()> m_onOpen;
 		std::function<bool(const std::string&, float, float)> m_dropElsewhere;
 		std::optional<Moved> m_moved;                           // what a drag moves
 		std::optional<std::pair<double, float>> m_draw;         // where the draw tool pressed, in seconds and pixels

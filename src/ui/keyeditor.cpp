@@ -522,6 +522,11 @@ namespace gnubase::ui
 			info += std::string(R"(</span><textdisplay class="display" data-i18n-user="" field=")") + field +
 				R"(" disabled/></div>)";
 		}
+		// The voice that Assign Voices to Notes gave the note (reference manual p. 1342).
+		const std::string voiceLabel = Rml::StringUtilities::EncodeRml(m_strings.text("keyEditor.voice"));
+		info += R"(<div class="info-field" info-field="voice" section="voice" label=")" + voiceLabel +
+			R"("><span class="info-label">)" + voiceLabel + R"(</span><select class="display" field="voice" title=")" +
+			voiceLabel + R"("/></div>)";
 		info += R"(<div class="info-field" info-field="curveType" section="curveType" label=")" +
 			Rml::StringUtilities::EncodeRml(m_strings.text("keyEditor.curveType")) + R"(">)" +
 			R"(<span class="info-label">)" + Rml::StringUtilities::EncodeRml(m_strings.text("keyEditor.curveType")) +
@@ -1259,7 +1264,8 @@ namespace gnubase::ui
 						note.value("mute", false), note.value("articulations", std::vector<std::string>()),
 						note.value("expressions", Json::array()),
 						note.contains("lyric") ? engine::lyricTyped(engine::lyricFromJson(note.at("lyric"), "lyric"))
-											   : std::string()});
+											   : std::string(),
+						note.value("voice", -1)});
 			}
 		// While a selection that select() sent is unanswered, the view can be older than it, such as the editor.changed
 		// of the selection before: the notes stay as the mouse selected them, so that a move right after a click moves
@@ -3435,6 +3441,17 @@ namespace gnubase::ui
 			{"releaseVelocity", std::to_string(std::lround(first.releaseVelocity * g_maxVelocity))},
 			{"channel", std::to_string(first.channel + 1)}, {"articulations", joinNames(first.articulations)},
 			{"lyric", first.lyric}};
+		if (Rml::Element* select = line->QuerySelector("select[field=voice]"))
+		{
+			// Filling the list sends a change, which is the display's, not the user's.
+			const bool showing = std::exchange(m_infoShowing, true);
+			widgets::fill(*select,
+				{{"-1", m_strings.text("keyEditor.noVoice")}, {"0", m_strings.text("eventColors.voiceSoprano")},
+					{"1", m_strings.text("eventColors.voiceAlto")}, {"2", m_strings.text("eventColors.voiceTenor")},
+					{"3", m_strings.text("eventColors.voiceBass")}},
+				std::to_string(first.voice));
+			m_infoShowing = showing;
+		}
 		const Json* map = articulationMap(first);
 		setClass(line->QuerySelector(".info-field[info-field=articulations]"), "unknown",
 			unknownArticulations(map, first.articulations, "attribute"));
@@ -4319,6 +4336,26 @@ namespace gnubase::ui
 		if (field == "lyric")
 		{
 			enterLyrics(*notes.front(), text);
+			return;
+		}
+		if (field == "voice")
+		{
+			if (m_infoShowing)
+				return;
+			const int voice = static_cast<int>(std::strtol(text.c_str(), nullptr, 10));
+			std::map<uint64_t, Json> changes;
+			for (const Note* note : notes)
+				if (note->voice != voice)
+				{
+					Json change = noteChange(note->id);
+					change["voice"] = voice;
+					changes[note->part].push_back(std::move(change));
+				}
+			Json commands = Json::array();
+			for (auto& [part, items] : changes)
+				commands.push_back({{"command", "note.set"}, {"parameters", {{"part", part}, {"notes", items}}}});
+			if (!commands.empty())
+				edit(m_strings.text("undo.changeNotes"), std::move(commands));
 			return;
 		}
 		const Note& first = *notes.front();

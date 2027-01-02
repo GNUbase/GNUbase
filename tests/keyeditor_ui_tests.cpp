@@ -2664,6 +2664,36 @@ TEST_CASE("the transpose palette and the info line edit the selected notes", "[u
 	CHECK(f.note(ids[1]).at("pitch") == 64);
 }
 
+TEST_CASE("the info line shows and changes the voice assigned to a note", "[ui]")
+{
+	// Reference manual p. 1342 (#3372).
+	Fixture f;
+	const std::vector<uint64_t> ids = f.add({{0, 60, g_quarter}, {g_quarter, 64, g_quarter}});
+	f.app.call("note.set", {{"part", f.part}, {"notes", {{{"id", ids[1]}, {"voice", 2}}}}});
+	const auto shows = [&f](const std::string& voice)
+	{
+		return f.app.waitUntil(
+			[&]
+			{
+				return f.elements(".key-editor-info select[field=voice]")
+						   .at(0)
+						   .at("attributes")
+						   .value("value", std::string()) == voice;
+			});
+	};
+	f.click(of(noteSelector(ids[0])));
+	REQUIRE(shows("-1"));
+	f.click(of(noteSelector(ids[1])));
+	REQUIRE(shows("2"));
+	// From tenor to bass.
+	const std::string voice = ".key-editor-info select[field=voice]";
+	f.click(of(voice));
+	f.app.ui().key(f.window, "Down");
+	f.click(of(voice));
+	REQUIRE(f.app.waitUntil([&] { return f.note(ids[1]).value("voice", -1) == 3; }));
+	CHECK(f.note(ids[0]).value("voice", -1) == -1);
+}
+
 TEST_CASE("a start typed on the info line before the part's start moves the selected notes as far as it", "[ui]")
 {
 	Fixture f;

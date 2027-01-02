@@ -99,6 +99,16 @@ namespace
 			return found;
 		}
 
+		// Drags with the left button from an element, or a point of the window, to another; held are the modifiers.
+		void drag(const ui::Target& from, const ui::Target& to, const std::vector<std::string>& held = {})
+		{
+			app.ui().press(std::nullopt, from, ui::MouseButton::Left);
+			app.ui().move(std::nullopt, to);
+			app.shell().step(std::chrono::milliseconds(0));
+			app.ui().release(std::nullopt, to, ui::MouseButton::Left, held);
+			app.shell().step(std::chrono::milliseconds(0));
+		}
+
 		test::UiApp app{{1000, 600}};
 		ui::EventDisplay& display;
 	};
@@ -173,7 +183,7 @@ TEST_CASE("the chord track's lane draws, types and erases chord events", "[ui]")
 	CHECK(window.app.waitUntil([&] { return window.events().empty(); }));
 }
 
-TEST_CASE("a chord event drags to the nearest bar and opens for typing on a double click", "[ui]")
+TEST_CASE("a chord event drags to the nearest bar and a double click opens it in the chord editor", "[ui]")
 {
 	Window window;
 	window.call("track.add", {{"type", "chord"}});
@@ -202,10 +212,193 @@ TEST_CASE("a chord event drags to the nearest bar and opens for typing on a doub
 	REQUIRE(window.app.waitUntil([&] { return window.events().at(0).at("position") == 4 * g_quarter; }));
 	CHECK(followed());
 
+	// Reference manual p. 1321.
 	window.click(".chord-event", 2);
-	REQUIRE(window.app.waitUntil([&] { return window.hasClass(".chord-field", "shown"); }));
+	REQUIRE(window.app.waitUntil([&] { return window.app.appUi().docking().showing("chordEditor"); }));
+	CHECK(!window.hasClass(".chord-field", "shown"));
+	REQUIRE(window.shows("#chord-editor-text", "C"));
+	window.click("#chord-editor-text");
 	window.type("G7/B");
 	CHECK(window.app.waitUntil([&] { return window.events().at(0).at("chord") == "G7/B"; }));
+}
+
+TEST_CASE("a double click on a scale event opens the keyboard that edits it", "[ui]")
+{
+	// Reference manual p. 1331 (#3372).
+	Window window;
+	window.call("chord.add", {{"position", 0}, {"chord", "C"}});
+	window.call("chord.add", {{"position", 0}, {"scale", "D dorian"}});
+	window.call("chord.add", {{"position", 4 * g_quarter}, {"scale", "C major"}});
+	window.call("chord.setTrack", {{"showScales", true}});
+	REQUIRE(window.app.waitUntil([&] { return window.elements(".scale-event").size() == 2; }));
+	window.display.setTool(ui::Tool::ObjectSelection);
+	const Json scales = window.call("chord.get").at("scales");
+	window.click(".scale-event[event=\"" + std::to_string(scales[0].at("id").get<uint64_t>()) + "\"]", 2);
+	const auto lit = [&window](const std::string& part, const std::string& value)
+	{
+		const std::string button = "#chord-editor-content [part=" + part + "][value=\"" + value + "\"]";
+		return window.app.waitUntil(
+			[&] { return window.elements(button).size() == 1 && window.hasClass(button, "checked"); });
+	};
+	REQUIRE(lit("root", "2"));
+	CHECK(lit("scale", "dorian"));
+	// What only chords have is not there.
+	for (const char* name : {"add", "list", "proximity", "circle", "detected", "midi"})
+		CHECK(window.hasClass("#chord-editor-" + std::string(name), "hidden"));
+	const auto played = [&window](int pitch)
+	{
+		return window.hasClass(
+			"#chord-editor-keyboard .chord-pads-key[pitch=\"" + std::to_string(pitch) + "\"]", "played");
+	};
+	CHECK((played(60) && played(62) && played(64) && played(65) && played(67) && played(69) && played(71)));
+	CHECK(!played(61));
+
+	// A key is the root note, and the keyboard shows the scale's notes.
+	const auto scale = [&window](size_t index) { return window.call("chord.get").at("scales")[index].at("scale"); };
+	window.click("#chord-editor-keyboard .chord-pads-key[pitch=\"64\"]");
+	REQUIRE(window.app.waitUntil([&] { return scale(0) == "E dorian"; }));
+	REQUIRE(lit("root", "4"));
+	CHECK(window.app.waitUntil([&] { return played(61) && !played(60); }));
+	window.click("#chord-editor-content [part=scale][value=minorPentatonic]");
+	REQUIRE(window.app.waitUntil([&] { return scale(0) == "E minorPentatonic"; }));
+	CHECK(window.app.waitUntil([&] { return !played(61); }));
+	window.click("#chord-editor-content [part=root][value=\"0\"]");
+	REQUIRE(window.app.waitUntil([&] { return scale(0) == "C minorPentatonic"; }));
+	// The next scale event, and back to chords.
+	window.click("#chord-editor-next");
+	REQUIRE(lit("scale", "major"));
+	CHECK(scale(1) == "C major");
+	window.click(".chord-event");
+	REQUIRE(lit("type", "maj"));
+	CHECK(!window.hasClass("#chord-editor-list", "hidden"));
+}
+
+TEST_CASE("chord events dropped on a chord generator's keys or on a chord pad are assigned there", "[ui]")
+{
+	// Reference manual pp. 1336-1337 (#3372).
+	Window window;
+	window.app.appUi().docking().open("inspector");
+	for (const auto& [bar, name] : {std::pair{int64_t{0}, "C"}, std::pair{int64_t{1}, "F"}, std::pair{int64_t{2}, "G"}})
+		window.call("chord.add", {{"position", bar * 4 * g_quarter}, {"chord", name}});
+	const Json midi = window.call("track.add", {{"type", "midi"}});
+	const auto track = midi.at("track").at("id").get<uint64_t>();
+	window.call("channel.set",
+		{{"channel", midi.at("channel").at("id")}, {"midiInserts", {{"slots", {{{"effect", "chordGenerator"}}}}}}});
+	const std::string row = "#track-list listitem[value=\"" + std::to_string(track) + "\"] .track-name";
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.elements(row).size() == 1 && window.elements(".chord-event").size() == 3; }));
+	window.display.setTool(ui::Tool::ObjectSelection);
+	window.click(row);
+	const std::string slot = ".inspector [section=midiInserts] .midi-effect-slot[slot=\"0\"]";
+	REQUIRE(window.app.waitUntil([&] { return window.elements(slot + " .midi-effect-keys").size() == 1; }));
+	for (const char* section : {"basics", "routing", "modifiers"}) // so that the slot fits in the window
+		window.click(".inspector [section=" + std::string(section) + "] .section-header");
+	window.click(slot + " .midi-effect-edit");
+	REQUIRE(window.hasClass(slot, "open"));
+	const auto key = [&slot](int pitch) { return slot + " .chord-pads-key[pitch=\"" + std::to_string(pitch) + "\"]"; };
+	REQUIRE(window.app.waitUntil([&] { return window.element(key(48)).value("visible", false); }));
+
+	// Two of them, the first onto the key under the mouse.
+	const auto on = [&window](size_t index)
+	{ return ".chord-event[event=\"" + std::to_string(window.events()[index].at("id").get<uint64_t>()) + "\"]"; };
+	window.click(on(0));
+	window.app.ui().click(std::nullopt, {on(1), 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	REQUIRE(window.app.waitUntil([&] { return window.elements(".chord-event.selected").size() == 2; }));
+	window.drag({on(1), 0, std::nullopt}, {key(48), 0, std::nullopt});
+	const auto chords = [&window]
+	{
+		std::vector<std::pair<int, std::string>> found;
+		const Json project = window.call("project.get");
+		for (const Json& channel : project.at("channels"))
+			if (channel.contains("midiInserts"))
+				for (const Json& chord : channel.at("midiInserts").at("slots")[0].value("chords", Json::array()))
+					found.emplace_back(chord.at("key").get<int>(), chord.at("chord").get<std::string>());
+		return found;
+	};
+	using Chords = std::vector<std::pair<int, std::string>>;
+	REQUIRE(window.app.waitUntil([&] { return chords() == Chords{{48, "C"}, {49, "F"}}; }));
+	CHECK(
+		window.app.waitUntil([&] { return window.hasClass(key(48), "played") && window.hasClass(key(49), "played"); }));
+	CHECK(window.element(key(48)).at("attributes").at("title").get<std::string>().find("C") != std::string::npos);
+	CHECK(!window.hasClass(key(50), "played"));
+	// They stay where they are on the chord track, and make no part.
+	CHECK(window.events()[1].at("position") == 4 * g_quarter);
+	CHECK(window.call("project.get").at("midiParts").empty());
+	// Remove Chords.
+	window.click(slot + " .midi-effect-clear");
+	CHECK(window.app.waitUntil([&] { return chords().empty() && !window.hasClass(key(48), "played"); }));
+
+	// Onto the third chord pad: it and the next one get the chords.
+	window.app.keys().run("window.chordPads", Json::object(), window.app.main(), nullptr);
+	const auto pad = [](int index) { return ".chord-pad[pad=\"" + std::to_string(index) + "\"]"; };
+	REQUIRE(window.app.waitUntil([&] { return window.elements(pad(2)).size() == 1; }));
+	window.app.shell().step(std::chrono::milliseconds(0));
+	const std::string first = window.call("chordPads.get").at("pads")[0].at("chord").get<std::string>();
+	window.drag({on(0), 0, std::nullopt}, {pad(2), 0, std::nullopt});
+	REQUIRE(window.app.waitUntil([&] { return window.ran("chordPads.fromChordTrack").size() == 1; }));
+	const Json pads = window.call("chordPads.get").at("pads");
+	CHECK(pads[0].at("chord") == first);
+	CHECK(pads[2].at("chord") == "C");
+	CHECK(pads[3].at("chord") == "F");
+	CHECK(window.events()[0].at("position") == 0);
+}
+
+TEST_CASE("MIDI parts and audio events dropped on the chord track make chord events", "[ui]")
+{
+	// Reference manual pp. 1342-1344 (#3372).
+	const test::TempDir dir;
+	Window window;
+	window.call("chord.add", {{"position", 32 * g_quarter}, {"chord", "C"}});
+	const auto midi = window.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	const auto audio = window.call("track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
+	const auto part = window.call("midiPart.add", {{"track", midi}, {"position", 0}, {"length", 8 * g_quarter}})
+						  .at("part")
+						  .at("id")
+						  .get<uint64_t>();
+	const auto file = dir.path() / "silence.wav";
+	test::writeWav(file, {std::vector<float>(size_t{4} * 48000, 0.0F), 1, 48000});
+	const Json media = window.call("media.add", {{"path", file.u8string()}}).at("media");
+	const Json clip = window.call("clip.add", {{"media", media.at("id")}}).at("clip");
+	const auto event =
+		window
+			.call("audioEvent.add", {{"track", audio}, {"clip", clip.at("id")}, {"position", 0}, {"length", 4 * 48000}})
+			.at("event")
+			.at("id")
+			.get<uint64_t>();
+	const auto row = [](uint64_t track) { return "#track-list listitem[value=\"" + std::to_string(track) + "\"]"; };
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			const Json& project = window.display.project();
+			return window.elements(row(audio)).size() == 1 && project.is_object() &&
+				project.at("audioEvents").size() == 1 && project.at("midiParts").size() == 1;
+		}));
+	window.display.setTool(ui::Tool::ObjectSelection);
+	window.app.shell().step(std::chrono::milliseconds(0));
+	// A second into the track at the height of an element.
+	const auto at = [&](const std::string& selector, double seconds)
+	{
+		const Json lanes = window.element(".event-display .events").at("box");
+		const Json box = window.element(selector).at("box");
+		return ui::Target{"", 0,
+			ui::Point{static_cast<int>(
+						  std::lround(lanes.at("x").get<double>() + (seconds / window.display.view().scale * 0.5))),
+				static_cast<int>(std::lround(box.at("y").get<double>() + (box.at("height").get<double>() * 0.75)))}};
+	};
+	window.drag(at(row(midi), 1.0), at(".chord-row", 1.5));
+	REQUIRE(window.app.waitUntil([&] { return window.elements("#create-chord-events-dialog").size() == 1; }));
+	window.click("#create-chord-events");
+	REQUIRE(window.app.waitUntil([&] { return window.ran("chord.fromMidi").size() == 1; }));
+	CHECK(window.ran("chord.fromMidi")[0].at("parts") == Json{part});
+	REQUIRE(window.app.waitUntil([&] { return window.elements("#create-chord-events-dialog").empty(); }));
+	window.drag(at(row(audio), 1.0), at(".chord-row", 1.5));
+	REQUIRE(window.app.waitUntil([&] { return window.ran("chord.fromAudio").size() == 1; }));
+	CHECK(window.ran("chord.fromAudio")[0].at("events") == Json{event});
+	// Neither moved.
+	const Json project = window.call("project.get");
+	CHECK(project.at("midiParts")[0].at("position") == 0);
+	CHECK(project.at("audioEvents")[0].at("position") == 0);
+	CHECK(window.ran("event.move").empty());
 }
 
 TEST_CASE("with Show Scales, a scale event follows the mouse to the nearest bar and moves on the release", "[ui]")
@@ -663,6 +856,8 @@ TEST_CASE("the chord editor defines chords with its buttons and the Chord Assist
 	window.click("#chord-editor-list");
 	const std::string f = "#chord-editor-content .chord-suggestion[chord=F]";
 	REQUIRE(window.app.waitUntil([&] { return window.elements(f).size() == 1; }));
+	// Its tooltip has the progressions that go on from it (p. 1325).
+	CHECK(window.element(f).at("attributes").value("title", std::string()).find("F - ") != std::string::npos);
 	CHECK(window.hasClass("#chord-editor-reference", "hidden"));
 	window.click(f);
 	CHECK(window.app.waitUntil([&] { return window.events()[1].at("chord") == "F"; }));
@@ -787,6 +982,16 @@ TEST_CASE("the chord editor shows the voicing on its keyboard and takes typed an
 	REQUIRE(window.shows(field, ""));
 	window.type("G7");
 	REQUIRE(window.app.waitUntil([&] { return window.events()[1].at("chord") == "G7"; }));
+	// Tab to an event with a chord selects its text, so that what is typed replaces it.
+	window.click("#chord-editor-previous");
+	REQUIRE(window.shows(field, "F"));
+	window.click(field);
+	window.app.ui().key(std::nullopt, "Tab");
+	REQUIRE(window.shows(field, "G7"));
+	window.app.shell().step(std::chrono::milliseconds(0));
+	window.app.ui().text(std::nullopt, "Am");
+	window.app.ui().key(std::nullopt, "Enter");
+	REQUIRE(window.app.waitUntil([&] { return window.events()[1].at("chord") == "Am"; }));
 
 	// Activate MIDI Input: the chords played, for the event selected.
 	const std::string midi = "#chord-editor-midi";
@@ -904,6 +1109,12 @@ TEST_CASE("several chord events are selected with Ctrl and move, change and go t
 	REQUIRE(selected(1));
 	add(2);
 	REQUIRE(selected(2));
+	// A click on one of several leaves only that one selected.
+	window.click(on(1));
+	REQUIRE(selected(1));
+	CHECK(window.hasClass(on(1), "selected"));
+	add(2);
+	REQUIRE(selected(2));
 	window.app.keys().run("edit.delete", Json::object(), window.app.main(), nullptr);
 	CHECK(window.app.waitUntil([&] { return window.events().size() == 1; }));
 }
@@ -1006,6 +1217,89 @@ TEST_CASE("the Musical Scale Setup adds scales of the user's own, which the list
 	window.click("#musical-scales-defaults");
 	CHECK(window.app.waitUntil(
 		[&] { return window.call("settings.get", {{"key", "midi.scales"}}).at("value").at("unused").empty(); }));
+}
+
+TEST_CASE("the Musical Scale Setup renames, changes and removes factory scales", "[ui]")
+{
+	// Reference manual p. 1332 (#3372).
+	Window window;
+	window.app.appUi().docking().setVisible("project", "infoLine", true);
+	const auto scale = window.call("chord.add", {{"position", 0}, {"scale", "C dorian"}}).at("event").at("id");
+	window.call("chord.setTrack", {{"showScales", true}});
+	// A scale of the user's own whose name a text of the string table has.
+	window.call("settings.set",
+		{{"key", "midi.scales"}, {"value", {{"own", {{{"name", "Correction"}, {"pitches", {0, 7}}}}}}}});
+	window.app.keys().run("window.musicalScales", Json::object(), window.app.main(), nullptr);
+	REQUIRE(window.app.waitUntil([&] { return !window.elements("#musical-scales-rows tr").empty(); }));
+	const size_t count = window.elements("#musical-scales-rows tr").size();
+	const auto setting = [&window](const char* part)
+	{ return window.call("settings.get", {{"key", "midi.scales"}}).at("value").value(part, Json::array()); };
+
+	// A click on a key right after typing a name takes both, the name and the key.
+	const std::string dorian = "#musical-scales-rows tr[scale=dorian] ";
+	window.click(dorian + "input.scale-name");
+	window.app.ui().key(std::nullopt, "Mod+A");
+	window.app.ui().text(std::nullopt, "Irish");
+	window.click(dorian + ".chord-pads-key[pitch=\"3\"]");
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			return setting("changed") ==
+				Json{{{"scale", "dorian"}, {"name", "Irish"}, {"pitches", {0, 2, 5, 7, 9, 10}}}};
+		}));
+	CHECK(window.app.waitUntil([&] { return !window.hasClass(dorian + ".chord-pads-key[pitch=\"3\"]", "played"); }));
+	// A cleared name gives the scale its own back.
+	const std::string lydian = "#musical-scales-rows tr[scale=lydian] input.scale-name";
+	window.click(lydian);
+	window.type("Bright");
+	REQUIRE(window.app.waitUntil([&] { return setting("changed").size() == 2; }));
+	window.click(lydian);
+	window.app.ui().key(std::nullopt, "Mod+A");
+	window.app.ui().key(std::nullopt, "Delete");
+	window.app.ui().key(std::nullopt, "Enter");
+	REQUIRE(window.app.waitUntil([&] { return setting("changed").size() == 1; }));
+	CHECK(window.shows(lydian, "Lydian"));
+
+	// Remove takes a factory scale out of the setup and the lists.
+	window.click("#musical-scales-rows tr[scale=minor] button.scale-remove");
+	REQUIRE(window.app.waitUntil([&] { return window.elements("#musical-scales-rows tr").size() == count - 1; }));
+	CHECK(setting("removed") == Json{"minor"});
+	window.click("#musical-scales-close");
+	REQUIRE(window.app.waitUntil([&] { return window.elements("#musical-scales-dialog").empty(); }));
+
+	// The scale lane and the info line show the names.
+	REQUIRE(
+		window.app.waitUntil([&] { return window.element(".scale-event").value("text", std::string()) == "C Irish"; }));
+	window.display.setTool(ui::Tool::ObjectSelection);
+	window.click(".scale-event[event=\"" + std::to_string(scale.get<uint64_t>()) + "\"]");
+	const std::string type = "#info-line select[field=scaleType]";
+	REQUIRE(window.shows(type, "dorian"));
+	const Json options = test::selectOptions(window.app, type);
+	CHECK(options.size() == count - 1);
+	CHECK(options.back().at("text") == "Correction");
+	for (const Json& option : options)
+	{
+		CHECK(option.at("value") != "minor");
+		if (option.at("value") == "dorian")
+			CHECK(option.at("text") == "Irish");
+	}
+
+	// Factory Defaults asks first, as it takes away what the user made.
+	window.app.keys().run("window.musicalScales", Json::object(), window.app.main(), nullptr);
+	REQUIRE(window.app.waitUntil([&] { return !window.elements("#musical-scales-rows tr").empty(); }));
+	window.click("#musical-scales-defaults");
+	REQUIRE(window.app.waitUntil([&] { return !window.elements("#confirm-ok").empty(); }));
+	window.click("#confirm-cancel");
+	REQUIRE(window.app.waitUntil([&] { return window.elements("#confirm-dialog").empty(); }));
+	CHECK(setting("own").size() == 1);
+	window.click("#musical-scales-defaults");
+	REQUIRE(window.app.waitUntil([&] { return !window.elements("#confirm-ok").empty(); }));
+	window.click("#confirm-ok");
+	REQUIRE(window.app.waitUntil([&] { return window.elements("#musical-scales-rows tr[scale=minor]").size() == 1; }));
+	CHECK(window.elements("#musical-scales-rows tr").size() == count - 1);
+	CHECK(setting("own").empty());
+	CHECK(setting("changed").empty());
+	CHECK(setting("removed").empty());
 }
 
 TEST_CASE("the Inspector's Start Voicing inverts the first chord of a track that plays Voicings", "[ui]")
