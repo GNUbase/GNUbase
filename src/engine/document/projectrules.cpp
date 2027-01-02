@@ -28,25 +28,26 @@ namespace gnubase::engine
 		constexpr double g_logicalTick = static_cast<double>(time::g_ticksPerQuarter) / midi::g_logicalTicksPerQuarter;
 
 		constexpr const char* g_targets[] = {
-			"mediaType", "containerType", "name", "position", "length", "colorName", "property"};
+			"mediaType", "containerType", "name", "position", "length", "colorName", "property", "lastEvent"};
 		constexpr const char* g_conditions[] = {"equal", "unequal", "bigger", "biggerOrEqual", "less", "lessOrEqual",
 			"insideRange", "outsideRange", "insideBarRange", "outsideBarRange", "beforeCursor", "beyondCursor",
 			"insideCycle", "outsideCycle", "insideTrackLoop", "exactlyMatchingCycle", "insideSelectedMarker",
-			"allTypes", "propertyIsSet", "propertyIsNotSet", "contains", "containsNot"};
+			"allTypes", "propertyIsSet", "propertyIsNotSet", "contains", "containsNot", "everyOther"};
 		constexpr const char* g_timeBases[] = {"ticks", "seconds", "samples", "frames"};
 		constexpr const char* g_joins[] = {"and", "or"};
 		constexpr const char* g_functions[] = {"delete", "transform", "select", "deselect"};
-		constexpr const char* g_actionTargets[] = {"position", "length", "trackOperation", "name", "color"};
+		constexpr const char* g_actionTargets[] = {"position", "length", "trackOperation", "name", "color", "trim"};
 		constexpr const char* g_operations[] = {"add", "subtract", "multiplyBy", "divideBy", "roundBy", "setRandom",
 			"setRelativeRandom", "setFixed", "moveToCursor", "replace", "append", "prepend", "generateName",
 			"replaceSearchString", "eraseBefore", "eraseAfter", "eraseFrontCharacter", "eraseEndCharacter", "mute",
-			"solo", "record", "monitor", "timeDomain", "hideTrack", "folder", "read", "write", "increment",
-			"decrement"};
-		constexpr const char* g_mediaTypes[] = {"audio", "midi", "marker", "tempo", "signature", "arranger",
-			"transpose", "chord", "group", "effect", "vca"};
+			"solo", "record", "monitor", "timeDomain", "hideTrack", "folder", "read", "write", "increment", "decrement",
+			"incrementVolume", "decrementVolume"};
+		constexpr const char* g_mediaTypes[] = {"audio", "midi", "automation", "marker", "tempo", "signature",
+			"arranger", "transpose", "chord", "group", "effect", "vca"};
 		constexpr const char* g_containerTypes[] = {"folder", "track", "part", "event"};
 		constexpr const char* g_properties[] = {"isMuted", "isSelected", "isEmpty", "isHidden", "hasTrackVersion",
 			"followsChordTrack", "isDisabled", "parentIsSelected"};
+		constexpr const char* g_counters[] = {"eventCounter"};
 		constexpr const char* g_switches[] = {"on", "off", "toggle"};
 		constexpr const char* g_timeDomains[] = {"musical", "linear", "toggle"};
 		constexpr const char* g_foldStates[] = {"open", "close", "toggle"};
@@ -167,6 +168,16 @@ namespace gnubase::engine
 				if (!isOneOf(g_properties, line.text))
 					throw std::invalid_argument(name + ": " + line.text + " is no property");
 				break;
+			case T::LastEvent:
+				// Every other event counts the elements that reach the line: parameter 1 names the counter, and
+				// parameter 2 is x, a whole number of at least 1 (reference manual pp. 1397, 1411, 1415).
+				allow({C::EveryOther});
+				if (!isOneOf(g_counters, line.text))
+					throw std::invalid_argument(name + ": " + line.text + " is no counter");
+				line.parameter2 = number(item, "parameter2", name);
+				if (line.parameter2 < 1.0 || line.parameter2 != std::floor(line.parameter2))
+					throw std::invalid_argument(name + ".parameter2 must be a whole number of at least 1");
+				break;
 			}
 			line.timeBase = static_cast<midi::LogicalTimeBase>(
 				indexOf(g_timeBases, text(item, "timeBase", name, "ticks"), "time base"));
@@ -225,6 +236,14 @@ namespace gnubase::engine
 					throw std::invalid_argument(name + ".parameter1 must be on, off or toggle");
 				}
 				break;
+			case T::Trim:
+				// Trim changes the values of automation points in dB: the increment and decrement of the volume
+				// take their step from parameter 1, as Add, Subtract and Set to Fixed Value do (p. 1443).
+				fits = in(O::Add, O::SetFixed) || action.operation == O::IncrementVolume ||
+					action.operation == O::DecrementVolume;
+				if (fits)
+					action.parameter1 = number(item, "parameter1", name);
+				break;
 			case T::Color:
 				fits = action.operation == O::SetFixed || in(O::Increment, O::Decrement);
 				if (action.operation == O::SetFixed)
@@ -271,8 +290,8 @@ namespace gnubase::engine
 
 		Json actionJson(const ProjectActionLine& action)
 		{
-			const bool numbers =
-				action.target == ProjectActionTarget::Position || action.target == ProjectActionTarget::Length;
+			const bool numbers = action.target == ProjectActionTarget::Position ||
+				action.target == ProjectActionTarget::Length || action.target == ProjectActionTarget::Trim;
 			Json p2 = action.operation == ProjectOperation::ReplaceSearchString ? Json(action.text2)
 																				: Json(action.parameter2);
 			return {{"target", g_actionTargets[static_cast<size_t>(action.target)]},
@@ -312,7 +331,7 @@ namespace gnubase::engine
 			return {target, operation, std::move(text), {}, p1, p2};
 		}
 
-		// What the rules see of a track, part or event.
+		// What the rules see of a track, part, event or automation point.
 		enum class Kind : uint8_t
 		{
 			Track,
@@ -320,6 +339,8 @@ namespace gnubase::engine
 			MidiPart,
 			AudioEvent,
 			Marker,
+			AutomationTrack, // a track's automation lane, as the automation tracks of the track list
+			AutomationPoint,
 		};
 
 		struct Element
@@ -335,7 +356,9 @@ namespace gnubase::engine
 			double position = 0.0; // logical ticks
 			double length = 0.0;
 			bool locked = false;
-			ObjectId part = 0; // the part it is, or the audio part it is in, for the track loop
+			ObjectId part = 0;  // the part it is, or the audio part it is in, for the track loop
+			ObjectId lane = 0;  // the automation lane it is, or that an automation point is in
+			double value = 0.0; // an automation point's value, in its target's unit
 			std::set<std::string> properties;
 		};
 
@@ -379,6 +402,56 @@ namespace gnubase::engine
 				break;
 			}
 			return {};
+		}
+
+		// The name an automation track has in the rules (reference manual p. 1438), as the automation panel lists the
+		// lane it shows: its parameter's name, such as Volume or Pan, or its kind and number where the name of the
+		// parameter is the plugin's, the instrument's or the strip's to say.
+		std::string automationTrackName(const AutomationLane& lane)
+		{
+			const auto numbered = [&lane](std::string name) { return name + " " + std::to_string(lane.target.number); };
+			switch (lane.target.type)
+			{
+			case AutomationTargetType::Volume:
+				return "Volume";
+			case AutomationTargetType::Pan:
+				return "Pan";
+			case AutomationTargetType::PanLeft:
+				return "Left";
+			case AutomationTargetType::PanRight:
+				return "Right";
+			case AutomationTargetType::Mute:
+				return "Mute";
+			case AutomationTargetType::SendLevel:
+				return numbered("Send Level");
+			case AutomationTargetType::SendOn:
+				return numbered("Send On");
+			case AutomationTargetType::SendPreFader:
+				return numbered("Send Pre-Fader");
+			case AutomationTargetType::DirectRoute:
+				return numbered("Direct Routing");
+			case AutomationTargetType::Controller:
+				return numbered("Controller");
+			case AutomationTargetType::PitchBend:
+				return "Pitch Bend";
+			case AutomationTargetType::ChannelPressure:
+				return "Channel Pressure";
+			case AutomationTargetType::PolyPressure:
+				return numbered("Poly Pressure");
+			case AutomationTargetType::Instrument:
+			case AutomationTargetType::Plugin:
+			case AutomationTargetType::Strip:
+			case AutomationTargetType::MidiEffect:
+				return "Parameter " + std::to_string(lane.target.parameter);
+			}
+			return {};
+		}
+
+		// The automation lanes that are tracks of the project's list, and their points: a bus's lanes are no tracks,
+		// so the rules leave them out.
+		bool isAutomationTrackOf(const Project& project, const AutomationLane& lane)
+		{
+			return lane.track != 0 && project.trackById.count(lane.track) != 0;
 		}
 
 		// The project's elements: tracks from top to bottom, then audio and MIDI parts, audio events and markers, each
@@ -529,6 +602,37 @@ namespace gnubase::engine
 				element.length = logicalTicks(project, marker.end) - element.position;
 				onTrack(std::move(element), marker.track, marker.color);
 			}
+			// A track's automation lanes are automation tracks, and their points automation events (reference manual
+			// pp. 1431-1432): a point has where it lies and no length, and its lane's track loops with the track.
+			const auto lockedOf = [&project](const AutomationLane& lane) { return trackLocked(project, lane.track); };
+			for (const auto& [id, lane] : project.automation)
+			{
+				if (!isAutomationTrackOf(project, lane))
+					continue;
+				Element track;
+				track.kind = Kind::AutomationTrack;
+				track.id = id;
+				track.name = automationTrackName(lane);
+				track.mediaType = "automation";
+				track.container = "track";
+				track.lane = id;
+				track.locked = lockedOf(lane);
+				onTrack(std::move(track), lane.track, {});
+				for (const auto& [pointId, point] : lane.points)
+				{
+					Element element;
+					element.kind = Kind::AutomationPoint;
+					element.id = pointId;
+					element.mediaType = "automation";
+					element.container = "event";
+					element.timed = true;
+					element.lane = id;
+					element.value = point.value;
+					element.locked = lockedOf(lane);
+					element.position = logicalTicks(project, point.position);
+					onTrack(std::move(element), lane.track, {});
+				}
+			}
 			return elements;
 		}
 
@@ -586,10 +690,14 @@ namespace gnubase::engine
 				return element.timed &&
 					midi::matchesTime(condition, span, line.parameter1, line.parameter2, line.timeBase, context);
 			case ProjectTarget::Length:
-				return element.timed &&
+				// An automation point has no length, as a track has none.
+				return element.timed && element.kind != Kind::AutomationPoint &&
 					midi::matchesLength(condition, span, line.parameter1, line.parameter2, line.timeBase, context);
 			case ProjectTarget::Property:
 				return (element.properties.count(line.text) != 0) == (line.condition == C::PropertyIsSet);
+			case ProjectTarget::LastEvent:
+				// A last event line is true for every x-th element that reaches it, which find counts.
+				return false;
 			}
 			return false;
 		}
@@ -683,6 +791,8 @@ namespace gnubase::engine
 		struct Found
 		{
 			std::vector<const Element*> elements;
+			// How many automation points a Trim line found that it left as they were, as the result says.
+			size_t unchanged = 0;
 			Json json() const
 			{
 				Json tracks = Json::array();
@@ -690,14 +800,15 @@ namespace gnubase::engine
 				Json markers = Json::array();
 				for (const Element* element : elements)
 				{
-					if (element->kind == Kind::Track)
+					if (element->kind == Kind::Track || element->kind == Kind::AutomationTrack)
 						tracks.push_back(element->id);
 					else if (element->kind == Kind::Marker)
 						markers.push_back(element->id);
 					else
 						events.push_back(element->id);
 				}
-				return {{"tracks", std::move(tracks)}, {"events", std::move(events)}, {"markers", std::move(markers)}};
+				return {{"tracks", std::move(tracks)}, {"events", std::move(events)}, {"markers", std::move(markers)},
+					{"unchanged", unchanged}};
 			}
 		};
 
@@ -705,13 +816,28 @@ namespace gnubase::engine
 			const midi::LogicalPositionContext& position)
 		{
 			Found found;
+			// A last event line counts the elements that reach it, from 1, each call starting at 0: one counter for
+			// each filter line, which the lines before it in its And group let an element through to or stop, as the
+			// lines are read from left to right (our reading, docs/features/project-rules.md).
+			std::vector<uint64_t> counters(rules.filters.size(), 0);
+			const auto reached = [&](const ProjectFilterLine& line)
+			{
+				const auto index = static_cast<size_t>(&line - rules.filters.data());
+				const uint64_t count = ++counters[index];
+				const auto every = static_cast<uint64_t>(line.parameter2);
+				return line.condition == ProjectCondition::EveryOther && every >= 1 && count % every == 0;
+			};
 			for (const Element& element : elements)
 			{
 				// A track loop belongs to the parts of one track, so each element's own.
 				midi::LogicalPositionContext context = position;
 				midi::setRuleTrackLoop(project, element.part, context);
 				if (midi::evaluateLines(rules.filters.data(), rules.filters.size(),
-						[&](const ProjectFilterLine& line) { return test(project, line, element, context); }))
+						[&](const ProjectFilterLine& line)
+						{
+							return line.target == ProjectTarget::LastEvent ? reached(line)
+																		   : test(project, line, element, context);
+						}))
 					found.elements.push_back(&element);
 			}
 			return found;
@@ -756,11 +882,25 @@ namespace gnubase::engine
 						return true;
 				return false;
 			};
+			// An automation track goes with automationLane.remove, and its points with it; the points of a lane that
+			// stays go one command each, by lane, before the lanes.
+			std::map<ObjectId, Json> points;
+			std::set<ObjectId> lanes;
+			for (const Element* element : found.elements)
+				if (element->kind == Kind::AutomationTrack)
+				{
+					if (!element->locked && !removed(element->track->id))
+						lanes.insert(element->id);
+				}
+				else if (element->kind == Kind::AutomationPoint && element->lane != 0 &&
+					lanes.count(element->lane) == 0)
+					points[element->lane].push_back(element->id);
 			Json events = Json::array();
 			Json markers = Json::array();
 			for (const Element* element : found.elements)
 			{
-				if (element->kind == Kind::Track || element->locked || removed(element->track->id))
+				if (element->kind == Kind::Track || element->kind == Kind::AutomationTrack ||
+					element->kind == Kind::AutomationPoint || element->locked || removed(element->track->id))
 					continue;
 				if (element->kind == Kind::Marker)
 					markers.push_back(element->id);
@@ -774,6 +914,16 @@ namespace gnubase::engine
 				commands.emplace_back("event.remove", Json{{"events", std::move(events)}});
 			if (!markers.empty())
 				commands.emplace_back("marker.remove", Json{{"markers", std::move(markers)}});
+			for (const auto& [lane, ids] : points)
+			{
+				// A lane that goes takes its points with it, and one that was found away from its points keeps none
+				// of them.
+				if (lanes.count(lane) != 0)
+					continue;
+				commands.emplace_back("automationPoint.remove", Json{{"lane", lane}, {"points", ids}});
+			}
+			for (const ObjectId lane : lanes)
+				commands.emplace_back("automationLane.remove", Json{{"lane", lane}});
 			std::vector<ObjectId> top;
 			for (const ObjectId track : tracks)
 				if (project.trackById.at(track).parent == 0 || !removed(project.trackById.at(track).parent))
@@ -795,8 +945,46 @@ namespace gnubase::engine
 			return how == "toggle" ? !now : how == "on";
 		}
 
+		// Where an automation point goes, in the time base of the track it is on: automationPoint.set takes positions
+		// in that base, and the rules keep them in ticks of 480 to a quarter note.
+		int64_t automationPointPosition(const Project& project, const Track& track, double logical)
+		{
+			const time::Position ticks{time::TimeBase::Musical, std::llround(logical * g_logicalTick)};
+			return time::rebase(ticks, track.timeBase, project.tempo, project.sampleRate).value;
+		}
+
+		// Whether a lane's points are volumes in dB, which Trim changes: those of a volume and a send level lane
+		// (reference manual pp. 1441-1443).
+		bool isVolumeAutomation(const Project& project, ObjectId lane)
+		{
+			const auto found = project.automation.find(lane);
+			if (found == project.automation.end())
+				return false;
+			return found->second.target.type == AutomationTargetType::Volume ||
+				found->second.target.type == AutomationTargetType::SendLevel;
+		}
+
+		// What a Trim line makes of a point's value, in dB (reference manual p. 1443): the step that Increment and
+		// Decrement Volume in dB take from parameter 1, as Add, Subtract and Set to Fixed Value do.
+		double trimmed(const ProjectActionLine& action, double value)
+		{
+			switch (action.operation)
+			{
+			case ProjectOperation::Add:
+			case ProjectOperation::IncrementVolume:
+				return value + action.parameter1;
+			case ProjectOperation::Subtract:
+			case ProjectOperation::DecrementVolume:
+				return value - action.parameter1;
+			case ProjectOperation::SetFixed:
+				return action.parameter1;
+			default:
+				return value;
+			}
+		}
+
 		// The commands that change what was found by the actions. transport is where the cursor is, for Move to Cursor.
-		Commands transforming(const Project& project, const ProjectRules& rules, const Found& found, uint64_t seed,
+		Commands transforming(const Project& project, const ProjectRules& rules, Found& found, uint64_t seed,
 			const midi::LogicalPositionContext& transport)
 		{
 			using O = ProjectOperation;
@@ -832,6 +1020,10 @@ namespace gnubase::engine
 			std::map<ObjectId, bool> folds;
 			std::map<ObjectId, bool> reads;
 			std::map<ObjectId, bool> writes;
+			// The points that automationPoint.set changes, by lane: the curve a lane plays, not its trim curve.
+			std::map<ObjectId, Json> points;
+			// How many automation points Trim found and left as they were.
+			size_t unchanged = 0;
 			// The time base a marker track has once its track.set ran: tracks come first, and marker.set takes
 			// positions in it.
 			std::map<ObjectId, time::TimeBase> timeBases;
@@ -840,6 +1032,10 @@ namespace gnubase::engine
 			{
 				double position = element->position;
 				double length = element->length;
+				double value = element->value;
+				// Whether a Trim line found the point, and whether it changed it.
+				bool trimmedFound = false;
+				bool trimmedChanged = false;
 				std::string name = element->name;
 				// Locked parts and events stay as they are.
 				const bool nameable = !element->locked;
@@ -869,6 +1065,19 @@ namespace gnubase::engine
 						break;
 					case T::Color:
 						color = recolor(project, action, color);
+						break;
+					case T::Trim:
+						// Trim changes the values of automation points in dB, and only those of volume and send level
+						// lanes: the other lanes' points are found but stay as they are, as the result says, and a
+						// point at silence (-infinity) stays too (reference manual pp. 1441-1443).
+						if (element->kind != Kind::AutomationPoint || element->locked)
+							break;
+						trimmedFound = true;
+						if (isVolumeAutomation(project, element->lane) && value != g_minChannelVolume)
+						{
+							value = std::clamp(trimmed(action, value), g_minChannelVolume, project.maxVolume);
+							trimmedChanged = true;
+						}
 						break;
 					case T::TrackOperation:
 						if (!isTrack)
@@ -909,7 +1118,8 @@ namespace gnubase::engine
 						if (action.operation == O::Read)
 						{
 							// Every lane of the track reads, or none does, as its Read button switches it: nothing
-							// for a track without lanes (reference manual p. 1443, track-list.md).
+							// for a track without lanes (reference manual p. 1443, track-list.md). The lanes start
+							// from what the lines before this one left them, which a Write on turns on.
 							bool any = false;
 							bool all = true;
 							for (const auto& [id, lane] : project.automation)
@@ -934,8 +1144,15 @@ namespace gnubase::engine
 								break;
 							const bool now = track.contains("writeAutomation") ? track.at("writeAutomation").get<bool>()
 																			   : element->track->writeAutomation;
-							track["writeAutomation"] = switched(action.text, now);
-							writes[element->id] = track.at("writeAutomation").get<bool>();
+							const bool to = switched(action.text, now);
+							track["writeAutomation"] = to;
+							writes[element->id] = to;
+							// Turning writing on turns the reading of the track's lanes on with it, so that a Read
+							// line after it starts from that; Write off leaves them as they are.
+							if (to)
+								for (const auto& [id, lane] : project.automation)
+									if (lane.track == element->id)
+										reads[id] = true;
 							break;
 						}
 						if (own == nullptr && element->track->type == TrackType::Folder &&
@@ -1019,6 +1236,29 @@ namespace gnubase::engine
 					if (const int64_t delta = ticks(std::max(length, 1.0)) - ticks(element->length); delta != 0)
 						commands.emplace_back(
 							"event.resize", Json{{"events", events}, {"edge", "end"}, {"ticks", delta}});
+					break;
+				}
+				case Kind::AutomationTrack:
+					// An automation track's name, color and position are as they are: the track operations and the
+					// actions of the other kinds change tracks, parts and events, and Write Automation the tracks'
+					// channels, as before.
+					break;
+				case Kind::AutomationPoint:
+				{
+					if (trimmedFound && !trimmedChanged)
+						++unchanged;
+					if (element->locked)
+						break;
+					Json point = Json::object();
+					point["id"] = element->id;
+					if (value != element->value)
+						point["value"] = value;
+					// A point that moves before the project's start stays at it.
+					const double moved = std::max(position, 0.0);
+					if (moved != element->position)
+						point["position"] = automationPointPosition(project, *element->track, moved);
+					if (point.size() > 1)
+						points[element->lane].push_back(std::move(point));
 					break;
 				}
 				case Kind::Marker:
@@ -1106,6 +1346,8 @@ namespace gnubase::engine
 				if (all != project.trackLayout.folded)
 					commands.emplace_back("trackLayout.set", Json{{"folded", all}});
 			}
+			for (const auto& [lane, changes] : points)
+				commands.emplace_back("automationPoint.set", Json{{"lane", lane}, {"points", changes}});
 			for (const auto& [id, read] : reads)
 			{
 				// Read switches each of the track's lanes (automationLane.set), as its Read button does. Write turns
@@ -1119,6 +1361,7 @@ namespace gnubase::engine
 				if (before != read)
 					commands.emplace_back("automationLane.set", Json{{"lane", id}, {"read", read}});
 			}
+			found.unchanged = unchanged;
 			return commands;
 		}
 
@@ -1266,6 +1509,9 @@ namespace gnubase::engine
 				{{is("part"), has("isSelected")}, F::Transform, {change(A::Position, O::RoundBy, {}, 480)}, {}, {}}},
 			{"Transform/Next color for the selected tracks",
 				{{is("track"), has("isSelected")}, F::Transform, {change(A::Color, O::Increment)}, {}, {}}},
+			{"Transform/Volume automation of the selected tracks 3 dB down",
+				{{mediaIs("automation"), is("event"), has("parentIsSelected")}, F::Transform,
+					{change(A::Trim, O::DecrementVolume, {}, 3.0)}, {}, {}}},
 		};
 		return presets;
 	}
@@ -1290,8 +1536,9 @@ namespace gnubase::engine
 		const Json rulesSchema = projectRulesSchema();
 		const std::string rulesText =
 			" rules: filters, each {open, target, condition, parameter1, parameter2, close, join}: target mediaType "
-			"(parameter1 audio, midi, marker, tempo, signature, arranger, transpose, chord, group, effect or vca; "
-			"condition equal, unequal or allTypes), containerType (folder, track, part or event, the same conditions), "
+			"(parameter1 audio, midi, automation, marker, tempo, signature, arranger, transpose, chord, group, "
+			"effect or vca; condition equal, unequal or allTypes), containerType (folder, track, part or event, the "
+			"same conditions), "
 			"name or colorName (a color name of the project's colors; condition equal, unequal, contains or "
 			"containsNot), position (condition equal, unequal, bigger, biggerOrEqual, less, lessOrEqual, "
 			"insideRange or outsideRange with parameter2, or the conditions that need the transport: "
@@ -1299,10 +1546,14 @@ namespace gnubase::engine
 			"element's bar, beforeCursor, beyondCursor, insideCycle, outsideCycle, insideTrackLoop (of the part's "
 			"track), exactlyMatchingCycle (the element starts and ends where the cycle does) or insideSelectedMarker "
 			"(inside the cycle marker that marker names)), length (the same "
-			"without those that need the transport; tracks have neither) or property (isMuted, isSelected, isEmpty, "
+			"without those that need the transport; tracks have neither), property (isMuted, isSelected, isEmpty, "
 			"isHidden, hasTrackVersion (more than one "
 			"version), followsChordTrack, isDisabled or parentIsSelected; condition propertyIsSet or "
-			"propertyIsNotSet); open and close brackets 0 to 3, which must match and nest at most 3 deep; join and or "
+			"propertyIsNotSet) or lastEvent (everyOther, parameter1 eventCounter and parameter2 x, which is true for "
+			"every x-th of the elements that reach the line, counted from 1 with each call over the elements in the "
+			"order they are found: the lines before it in its And group let an element through or stop it, and the "
+			"lines are read from left to right). Open and close brackets 0 to 3, which must match and nest at most 3 "
+			"deep; join and or "
 			"or to the next line, and binding more tightly than or. Positions and lengths of elements are in ticks "
 			"of 480 to a quarter note from the project's start; a line whose target is one of them has a timeBase, "
 			"ticks (the default) or seconds, samples and frames, that its parameter1 and parameter2 are in, and a "
@@ -1315,25 +1566,32 @@ namespace gnubase::engine
 			"replaceSearchString: parameter1 by parameter2; eraseBefore and eraseAfter parameter1; "
 			"eraseFrontCharacter, eraseEndCharacter), trackOperation (mute, solo, record, monitor or hideTrack, with "
 			"parameter1 on, off or toggle; timeDomain musical, linear or toggle; folder, parameter1 open, close or "
-			"toggle; read and write, parameter1 on, off or toggle) or color (setFixed: a project color's "
+			"toggle; read and write, parameter1 on, off or toggle), color (setFixed: a project color's "
 			"name or "
-			"#rrggbb; increment, decrement: the next or previous project color). pre and post: up to 4 key commands "
+			"#rrggbb; increment, decrement: the next or previous project color) or trim (automation points only: "
+			"add, subtract, setFixed, or incrementVolume and decrementVolume, which are the same with parameter1 as "
+			"the step in dB; the points of volume and send level lanes change, the others stay, and the result's "
+			"unchanged says how many of them there are). pre and post: up to 4 key commands "
 			"each, {command, parameters}, that the UI runs before and after; the engine keeps them with the rules. "
-			"Tracks are found from top to bottom, then parts, audio events and markers. preset names a preset instead "
-			"of rules. selected: the ids of the selected tracks, parts, events and markers, for isSelected and "
-			"parentIsSelected. marker names the cycle marker that insideSelectedMarker tests, if any.";
+			"Tracks are found from top to bottom, then parts, audio events and markers, then each track's automation "
+			"tracks and their points (media type automation: the automation track as container track, its name its "
+			"parameter's, such as Volume, and a point as container event, without a length). preset names a preset "
+			"instead of rules. selected: the ids of the selected tracks, parts, events and markers, for isSelected "
+			"and parentIsSelected. marker names the cycle marker that insideSelectedMarker tests, if any.";
 		const Json properties = {{"rules", rulesSchema}, {"preset", stringSchema}, {"selected", ids},
 			{"seed", {{"type", "integer"}}}, {"marker", {{"type", "integer"}}}};
 		const Json foundSchema = {{"type", "object"},
-			{"properties", {{"tracks", ids}, {"events", ids}, {"markers", ids}}},
-			{"required", {"tracks", "events", "markers"}}};
+			{"properties", {{"tracks", ids}, {"events", ids}, {"markers", ids}, {"unchanged", {{"type", "integer"}}}}},
+			{"required", {"tracks", "events", "markers", "unchanged"}}};
 
 		model.addEdit(engine,
 			{"project.applyRules", 1,
-				"Applies project rules to the project's tracks, audio and MIDI parts, audio events and markers, in one "
-				"undo step: delete removes what the filters find (a found folder takes its tracks with it), transform "
+				"Applies project rules to the project's tracks, audio and MIDI parts, audio events and markers, and "
+				"to its automation tracks and points, in one undo step: delete removes what the filters find (a "
+				"found folder takes its tracks with it, and an automation track its points), transform "
 				"changes it by the actions through the commands that make such changes (event.move, event.resize, "
-				"event.set, track.set, channel.set, marker.set, automationLane.set); hiding tracks is the project "
+				"event.set, track.set, channel.set, marker.set, automationLane.set, automationPoint.set); hiding "
+				"tracks is the project "
 				"window's setting (trackVisibility.set), whose own undo is Undo Visibility Change "
 				"(trackVisibility.undoVisibility, reference manual p. 456), so the undo of the edit leaves the hidden "
 				"tracks as they are, and folding folders the track list's setting (trackLayout.set), which undo leaves "
@@ -1356,7 +1614,7 @@ namespace gnubase::engine
 				const std::vector<Element> elements = elementsOf(project, selectedOf(parameters));
 				const midi::LogicalPositionContext position = midi::rulePositionContext(
 					project, context.call("transport.get"), parameters.value("marker", ObjectId{0}));
-				const Found found = find(project, rules, elements, position);
+				Found found = find(project, rules, elements, position);
 				const Commands commands = rules.function == ProjectFunction::Delete
 					? deleting(project, found)
 					: transforming(project, rules, found,

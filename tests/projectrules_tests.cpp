@@ -1221,6 +1221,30 @@ TEST_CASE("Folder folds the folders the rules find, and Read and Write switch a 
 		CHECK(writes());
 		CHECK_FALSE(laneJson(volume).at("read").get<bool>());
 		CHECK_FALSE(laneJson(pan).at("read").get<bool>());
+
+		// The lines go in order: Read off, then Write on ends with the lanes reading, as Write turns reading on
+		// when it comes last.
+		run(f.client, "automationLane.set", {{"lane", volume}, {"read", true}});
+		run(f.client, "automationLane.set", {{"lane", pan}, {"read", true}});
+		run(f.client, "project.applyRules",
+			{{"rules",
+				rules({filter("name", "equal", "Vocals")}, "transform",
+					{action("trackOperation", "read", "off"), action("trackOperation", "write", "on")})}});
+		CHECK(writes());
+		CHECK(laneJson(volume).at("read") == true);
+		CHECK(laneJson(pan).at("read") == true);
+
+		// Write on, then Read toggle starts from the reading that Write turned on, so it turns it off again, also on
+		// lanes that didn't read before.
+		run(f.client, "automationLane.set", {{"lane", volume}, {"read", false}});
+		run(f.client, "automationLane.set", {{"lane", pan}, {"read", false}});
+		run(f.client, "project.applyRules",
+			{{"rules",
+				rules({filter("name", "equal", "Vocals")}, "transform",
+					{action("trackOperation", "write", "on"), action("trackOperation", "read", "toggle")})}});
+		CHECK(writes());
+		CHECK_FALSE(laneJson(volume).at("read").get<bool>());
+		CHECK_FALSE(laneJson(pan).at("read").get<bool>());
 	}
 
 	SECTION("a folder is opened, closed or switched, or the rule is refused")
@@ -1277,4 +1301,221 @@ TEST_CASE("Hide Track hides and shows the tracks the rules find", "[integration]
 	CHECK(run(f.client, "history.get").at("position") == history.at("position"));
 	run(f.client, "trackVisibility.undoVisibility");
 	CHECK(hidden() == Ids{f.vocals});
+}
+
+// Automation is a media type of its own (reference manual pp. 1431-1432): with the container type track the rules find
+// a track's automation tracks, one for each lane of it, named after their parameter, and with the container type event
+// its automation points, which have where they lie and no length. Delete and select find both, Transform moves the
+// points, and Trim changes the values of the points of volume and send level lanes in dB (p. 1441), through
+// automationLane.remove, automationPoint.remove and automationPoint.set, in the edit's one undo step.
+TEST_CASE("project rules find, delete, select and trim automation tracks and their points", "[integration]")
+{
+	Fixture f;
+	using Ids = std::vector<ObjectId>;
+	const auto lane = [&f](const char* target)
+	{
+		return run(f.client, "automationLane.add", {{"track", f.vocals}, {"target", {{"type", target}}}})
+			.at("lane")
+			.at("id")
+			.get<ObjectId>();
+	};
+	const auto addPoints = [&f](ObjectId id, std::vector<Json> list)
+	{
+		Ids ids;
+		for (const Json& point :
+			run(f.client, "automationPoint.add", {{"lane", id}, {"points", std::move(list)}}).at("points"))
+			ids.push_back(point.at("id").get<ObjectId>());
+		return ids;
+	};
+	// A lane's points as project.get has them, by position.
+	const auto curve = [&f](ObjectId id) { return f.object("automation", id).at("points"); };
+	const auto valueOf = [&f](ObjectId id, ObjectId point)
+	{
+		for (const Json& each : f.object("automation", id).at("points"))
+			if (each.at("id") == point)
+				return each.at("value").get<double>();
+		return 0.0;
+	};
+	const auto positionOf = [&f](ObjectId id, ObjectId point)
+	{
+		for (const Json& each : f.object("automation", id).at("points"))
+			if (each.at("id") == point)
+				return each.at("position").get<int64_t>();
+		return int64_t{-1};
+	};
+	const ObjectId volume = lane("volume");
+	const Ids loud =
+		addPoints(volume, {{{"position", 0}, {"value", 0.0}}, {{"position", g_beatTicks}, {"value", -6.0}}});
+	const ObjectId pan = lane("pan");
+	const Ids sides = addPoints(pan, {{{"position", 0}, {"value", 0.0}}});
+
+	SECTION("the filters find the automation tracks and their points")
+	{
+		// The media type with the container type track finds each track's automation tracks, by their parameter's
+		// name: the manual's example finds those whose name holds vol (p. 1432).
+		Json found = f.find({{"rules",
+			rules({filter("mediaType", "equal", "automation"), filter("containerType", "equal", "track")}, "select")}});
+		CHECK(found.at("tracks") == Json::array({volume, pan}));
+		CHECK(found.at("events") == Json::array());
+		found = f.find({{"rules", rules({filter("name", "contains", "Vol")}, "select")}});
+		CHECK(found.at("tracks") == Json::array({volume}));
+		// Its points are events, where they lie, and they have no length.
+		found = f.find({{"rules",
+			rules({filter("mediaType", "equal", "automation"), filter("containerType", "equal", "event")}, "select")}});
+		CHECK(found.at("events") == Json::array({loud[0], loud[1], sides[0]}));
+		found = f.find({{"rules",
+			rules({filter("containerType", "equal", "event"), filter("position", "equal", 480)}, "select")}});
+		CHECK(found.at("events") == Json::array({loud[1]}));
+		found = f.find(
+			{{"rules", rules({filter("containerType", "equal", "event"), filter("length", "equal", 0)}, "select")}});
+		CHECK(found.at("events") == Json::array());
+		// A lane or a point that the project window selects, as the command gives it, is an element of its own, and a
+		// point of a selected track has a selected parent.
+		found = f.find({{"rules", rules({has("isSelected")}, "select")}, {"selected", {volume, loud[1]}}});
+		CHECK(found.at("tracks") == Json::array({volume}));
+		CHECK(found.at("events") == Json::array({loud[1]}));
+		found = f.find({{"rules", rules({has("parentIsSelected")}, "select")}, {"selected", {f.vocals}}});
+		CHECK(found.at("tracks") == Json::array({volume, pan}));
+		CHECK(found.at("events") == Json::array({loud[0], loud[1], sides[0]}));
+	}
+
+	SECTION("delete removes the points found, and an automation track with its points, in one undo step")
+	{
+		const Json history = run(f.client, "history.get");
+		Json result = run(f.client, "project.applyRules",
+			{{"rules",
+				rules({filter("mediaType", "equal", "automation"), filter("containerType", "equal", "event"),
+						  filter("position", "equal", 480)},
+					"delete")}});
+		CHECK(curve(volume).size() == 1);
+		CHECK(result.at("events") == Json::array({loud[1]}));
+		result = run(f.client, "project.applyRules",
+			{{"rules",
+				rules({filter("mediaType", "equal", "automation"), filter("name", "contains", "Pan")}, "delete")}});
+		CHECK(f.object("automation", pan) == nullptr);
+		CHECK(f.object("automation", volume) != nullptr);
+		CHECK(result.at("tracks") == Json::array({pan}));
+		// The two edits are two undo steps, and each brings back what it removed.
+		run(f.client, "history.undo");
+		CHECK(f.object("automation", pan) != nullptr);
+		CHECK(curve(volume).size() == 1);
+		run(f.client, "history.undo");
+		CHECK(curve(volume).size() == 2);
+		CHECK(run(f.client, "history.get").at("position") == history.at("position"));
+	}
+
+	SECTION("transform moves the points found")
+	{
+		run(f.client, "project.applyRules",
+			{{"rules",
+				rules({filter("mediaType", "equal", "automation"), filter("containerType", "equal", "event")},
+					"transform", {action("position", "add", 480)})}});
+		// A quarter note is 480 ticks of 480 to a quarter note, and the track's time base is musical here.
+		CHECK(positionOf(volume, loud[0]) == g_beatTicks);
+		CHECK(positionOf(volume, loud[1]) == 2 * g_beatTicks);
+		// The points of the other lanes stay where they are.
+		CHECK(positionOf(pan, sides[0]) == 0);
+	}
+
+	SECTION("Trim changes the values of volume and send level points in dB only")
+	{
+		// Add, Subtract, Set to Fixed Value and the volume's increment and decrement are the same in dB, and the result
+		// says how many points Trim found but left alone.
+		Json applied = run(f.client, "project.applyRules",
+			{{"rules",
+				rules({filter("mediaType", "equal", "automation"), filter("containerType", "equal", "event")},
+					"transform", {action("trim", "incrementVolume", 3.0)})}});
+		CHECK(valueOf(volume, loud[0]) == 3.0);
+		CHECK(valueOf(volume, loud[1]) == -3.0);
+		CHECK(valueOf(pan, sides[0]) == 0.0);
+		CHECK(applied.at("unchanged") == 1);
+		run(f.client, "project.applyRules",
+			{{"rules",
+				rules({filter("mediaType", "equal", "automation"), filter("containerType", "equal", "event")},
+					"transform", {action("trim", "subtract", 5.0)})}});
+		CHECK(valueOf(volume, loud[0]) == -2.0);
+		CHECK(valueOf(volume, loud[1]) == -8.0);
+
+		// The values stop at the parameter's range: at the project's maximum volume here.
+		run(f.client, "automationPoint.set",
+			{{"lane", volume}, {"points", {{{"id", loud[0]}, {"value", 5.0}}, {{"id", loud[1]}, {"value", 20.0}}}}});
+		applied = run(f.client, "project.applyRules",
+			{{"rules",
+				rules({filter("mediaType", "equal", "automation"), filter("containerType", "equal", "event")},
+					"transform", {action("trim", "setFixed", 100.0)})}});
+		CHECK(valueOf(volume, loud[0]) == 6.0);
+		CHECK(valueOf(volume, loud[1]) == 6.0);
+		CHECK(applied.at("unchanged") == 0);
+		// A point at silence (-infinity) stays there, and counts as left alone, while the others go down.
+		run(f.client, "automationPoint.set",
+			{{"lane", volume}, {"points", {{{"id", loud[1]}, {"value", g_minChannelVolume}}}}});
+		applied = run(f.client, "project.applyRules",
+			{{"rules",
+				rules({filter("mediaType", "equal", "automation"), filter("containerType", "equal", "event")},
+					"transform", {action("trim", "decrementVolume", 3.0)})}});
+		CHECK(valueOf(volume, loud[0]) == 3.0);
+		CHECK(valueOf(volume, loud[1]) == g_minChannelVolume);
+		CHECK(applied.at("unchanged") == 1);
+	}
+}
+
+// A last event line reads a place in the run, not a value of an element (reference manual pp. 1397, 1411, 1415): its
+// condition, every other event, is true for every x-th of the elements that reach it, x its parameter 2, and its
+// parameter 1 names the counter it reads (`eventCounter`). Each line has a counter of its own, counting from 1 with
+// each call, and the lines before it in its And group let an element through or stop it, so the order of the lines
+// matters (our reading: the manual doesn't say how the project rules count).
+TEST_CASE("project rules count the elements that reach a last event line", "[integration]")
+{
+	Fixture f;
+	using Ids = std::vector<ObjectId>;
+	// The fixture's parts at a beat and at two beats, and three more at 3, 4 and 6, in the order the rules find them.
+	const ObjectId third = f.part(3, "Third");
+	const ObjectId fourth = f.part(4, "Fourth");
+	const ObjectId sixth = f.part(6, "Sixth");
+	const auto lastEvent = [](double every) { return filter("lastEvent", "everyOther", "eventCounter", every); };
+	const auto found = [&f](std::vector<Json> filters)
+	{ return f.find({{"rules", rules(std::move(filters), "select")}}).at("events").get<Ids>(); };
+
+	// Every 2nd and every 3rd of the parts that reach the line.
+	CHECK(found({filter("containerType", "equal", "part"), lastEvent(2)}) == Ids{f.empty, fourth});
+	CHECK(found({filter("containerType", "equal", "part"), lastEvent(3)}) == Ids{third});
+	// The lines go from left to right: a line before the count that doesn't hold leaves the element out, so it never
+	// reaches the count. Only the first part reaches it here, which is no 2nd.
+	CHECK(found({filter("containerType", "equal", "part"), filter("name", "equal", "Chords"), lastEvent(2)}).empty());
+	// The four that pass the name line count as 1 to 4, so every 2nd of them is the third and the sixth part.
+	CHECK(found({filter("containerType", "equal", "part"), filter("name", "unequal", "Chords"), lastEvent(2)}) ==
+		Ids{third, sixth});
+	// A count before the name line counts all five parts, and the name line then leaves two of the count's.
+	CHECK(found({filter("containerType", "equal", "part"), lastEvent(2), filter("name", "unequal", "Chords")}) ==
+		Ids{f.empty, fourth});
+	// The count starts at 0 again with each call.
+	CHECK(found({filter("containerType", "equal", "part"), lastEvent(2)}) == Ids{f.empty, fourth});
+	// It counts the automation points too, which are events of their own.
+	const ObjectId lane = run(f.client, "automationLane.add", {{"track", f.vocals}, {"target", {{"type", "volume"}}}})
+							  .at("lane")
+							  .at("id")
+							  .get<ObjectId>();
+	Ids points;
+	for (const Json& point : run(f.client, "automationPoint.add",
+			 {{"lane", lane},
+				 {"points", {{{"position", 0}, {"value", 0.0}}, {{"position", g_beatTicks}, {"value", -3.0}}}}})
+			 .at("points"))
+		points.push_back(point.at("id").get<ObjectId>());
+	CHECK(found({filter("mediaType", "equal", "automation"), filter("containerType", "equal", "event"),
+			  lastEvent(2)}) == Ids{points[1]});
+}
+
+TEST_CASE("a last event line whose values are not a count is refused", "[unit]")
+{
+	// Its condition is every other event only, its parameter 1 names the counter the rules read, and its parameter 2
+	// is a whole number of at least 1.
+	CHECK_THROWS_WITH(projectRulesFromJson(rules({filter("lastEvent", "equal", "eventCounter", 2)}, "select")),
+		ContainsSubstring("everyOther only"));
+	CHECK_THROWS_WITH(projectRulesFromJson(rules({filter("lastEvent", "everyOther", "events", 2)}, "select")),
+		ContainsSubstring("is no counter"));
+	CHECK_THROWS_WITH(projectRulesFromJson(rules({filter("lastEvent", "everyOther", "eventCounter", 0)}, "select")),
+		ContainsSubstring("whole number of at least 1"));
+	// An action line has no last event target.
+	CHECK_THROWS_WITH(
+		projectRulesFromJson(rules({}, "transform", {action("lastEvent", "add", 1)})), ContainsSubstring("is unknown"));
 }

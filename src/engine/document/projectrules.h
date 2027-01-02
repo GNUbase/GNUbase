@@ -31,6 +31,7 @@ namespace gnubase::engine
 		Length,
 		ColorName,
 		Property,
+		LastEvent, // a filter target only: its parameter 1 is a counter and its parameter 2 how many elements
 	};
 
 	// The conditions of a line. Those from equal to insideSelectedMarker are the MIDI rules' (midi/logical.h), which
@@ -61,6 +62,9 @@ namespace gnubase::engine
 		PropertyIsNotSet,
 		Contains, // name or color name
 		ContainsNot,
+		// A last event line's own (reference manual pp. 1397, 1411, 1415): every x-th of the elements that reach
+		// it, x in parameter 2.
+		EveryOther,
 	};
 
 	static_assert(static_cast<uint8_t>(ProjectCondition::InsideSelectedMarker) ==
@@ -102,6 +106,7 @@ namespace gnubase::engine
 		TrackOperation,
 		Name,
 		Color,
+		Trim, // automation points only: their values in dB (reference manual p. 1441)
 	};
 
 	enum class ProjectOperation : uint8_t
@@ -142,6 +147,9 @@ namespace gnubase::engine
 		// Colors: the next or previous color of the project's colors
 		Increment,
 		Decrement,
+		// Trim: the points' values in dB, the step in parameter 1 (reference manual p. 1443)
+		IncrementVolume,
+		DecrementVolume,
 	};
 
 	struct ProjectActionLine

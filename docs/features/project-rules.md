@@ -5,20 +5,30 @@ and events and delete, change, select or deselect them, with key commands that r
 holds named rules, as the MIDI rules have one ([midi-rules.md](midi-rules.md)).
 
 - **Rules** (`src/engine/document/projectrules.h`) are filter lines, a function, action lines and pre and post
-  commands. They see the project's tracks from top to bottom, then its audio and MIDI parts, audio events and markers.
-  Positions and lengths are in ticks of 480 to a quarter note from the project's start, as the MIDI rules have them.
-  - **Filter lines** test a target: the media type (audio, MIDI for MIDI and instrument tracks and parts, marker, tempo,
-    signature, arranger, transpose, chord, group, effect, VCA; folders, ruler tracks and standalone instrument returns
-    have none) and the container type (folder, track, part, event) with equal, unequal or all types; the name (an audio
-    event's own, or else its clip's) and the color name (the name the project's colors give the element's color, a
-    part's or event's own or else its track's) with equal, unequal, contains and contains not, case sensitive; the
-    position and length with the numeric conditions of the MIDI rules (tracks have neither, so they never match); and a
-    property with is set or is not set: is muted (a track's channel or a folder's own mute, a part, an event), is
-    selected and parent is selected (by the ids the command is given as `selected`: the project window's selection of
-    tracks, parts, events and markers), is empty (tracks without events, parts or markers, folders without tracks, parts
-    without notes, controllers or events), is hidden (track visibility), has track version (tracks with more than one
-    version, pp. 1434-1435, which the track version indicator marks, p. 232), follows chord track and is disabled.
-    Brackets and and/or work as in the MIDI rules, through the same reader (`midi::evaluateLines`).
+  commands. They see the project's tracks from top to bottom, then its audio and MIDI parts, audio events and markers,
+  and then each track's automation tracks and their points. Positions and lengths are in ticks of 480 to a quarter note
+  from the project's start, as the MIDI rules have them.
+  - **Filter lines** test a target: the media type (audio, MIDI for MIDI and instrument tracks and parts, automation for
+    automation tracks and their points, marker, tempo, signature, arranger, transpose, chord, group, effect, VCA;
+    folders, ruler tracks and standalone instrument returns have none) and the container type (folder, track, part,
+    event) with equal, unequal or all types; the name (an audio event's own, or else its clip's, and an automation
+    track's parameter's, such as Volume, as the manual's example searches it, p. 1438) and the color name (the name the
+    project's colors give the element's color, a part's or event's own or else its track's) with equal, unequal,
+    contains and contains not, case sensitive; the position and length with the numeric conditions of the MIDI rules
+    (tracks have neither, so they never match, and an automation point has where it lies and no length); and a property
+    with is set or is not set: is muted (a track's channel or a folder's own mute, a part, an event), is selected and
+    parent is selected (by the ids the command is given as `selected`: the project window's selection of tracks, parts,
+    events and markers), is empty (tracks without events, parts or markers, folders without tracks, parts without
+    notes, controllers or events), is hidden (track visibility), has track version (tracks with more than one version,
+    pp. 1434-1435, which the track version indicator marks, p. 232), follows chord track and is disabled. A track's
+    automation lane is an automation track, in the container type track, and its points are events of their own; a
+    bus's lanes are no tracks, so the rules leave them out. A last event line reads a place in the run, not a value of
+    an element (pp. 1397, 1411, 1415): its condition, every other event, is true for every x-th of the elements that
+    reach it, x its parameter 2, and its parameter 1 names the counter it reads (`eventCounter`). Each line has a
+    counter of its own, counting from 1 with each call, over the elements in the order the rules find them; the lines
+    before it in its And group let an element through or stop it, and the lines are read from left to right, stopping
+    at the first one that doesn't hold (our reading: the manual doesn't say how the project rules count). Brackets and
+    and/or work as in the MIDI rules, through the same reader (`midi::evaluateLines`).
   - **Position conditions and time bases** are the MIDI rules' (#3375, reference manual p. 1436): a position tests
     inside or outside a bar range (parameters 1 and 2 as offsets into the element's own bar), before or beyond the
     cursor, inside or outside the locators, inside the track loop of the part's track, exactly where the cycle starts
@@ -41,7 +51,12 @@ holds named rules, as the MIDI rules have one ([midi-rules.md](midi-rules.md)).
     every automation lane of a track and its Write Automation, which automationLane.set and track.set set as the track
     list's Read and Write buttons do, nothing on a track without lanes or without a channel; time domain: musical,
     linear or toggle; a marker track's markers that move too take their positions in its new time domain) and color (a
-    project color's name or `#rrggbb`, the next or previous project color).
+    project color's name or `#rrggbb`, the next or previous project color), and trim (the values of the automation
+    points of volume and send level lanes, in dB: add, subtract and set to fixed value, which the volume's increment and
+    decrement in dB are too, their parameter 1 the step; a value stops at the parameter's range, from the project's
+    minimum to its maximum volume, and a point at silence (-infinity) stays where it is. The points of the other lanes
+    are found but left as they are, and the result says how many of them there are, in `unchanged`. Trim changes the
+    curve that a lane plays, not its trim curve, pp. 1441-1443).
   - **Pre and post commands:** up to four key commands each ([key-commands.md](key-commands.md)), engine or UI
     commands with parameters, kept with the rules and their presets. The UI runs them before and after the rules.
   - JSON (`toJson`, `projectRulesFromJson`, `projectRulesSchema`): `{filters: [{open, target, condition, parameter1,
@@ -94,13 +109,16 @@ track list's, the event display's and the markers' selection go to the rules as 
 
 ## Not yet
 
-Selecting parts or audio events together with markers, as long as the project window selects one or the other;
-automation tracks and points, arranger, transpose, tempo, signature and chord events and video; the properties Inside
-NoteExp and Is valid VST 3; the actions Trim and the volume operations, which are for automation tracks; EQ, inserts and
-sends bypass, insert and send slots, Lanes Active, Connect Input and Output; Output Name; key commands for presets and
-Save Changes as Preset in the presets browser, which the rule editor's Save Preset does instead; renaming, deleting and
-moving user presets, which the manual leaves to the folder the browser opens (pp. 1395, 1408), while ours are all in one
-file, so the folder doesn't help; dragging commands between the pre and post lists and a command browser.
+Selecting parts or audio events together with markers, as long as the project window selects one or the other, and
+selecting automation tracks and their points in the project window, which the rules find and return but the window shows
+nothing of; a bus's automation lanes, which are no tracks; arranger, transpose, tempo, signature and chord events and
+video and scale events; the properties Inside NoteExp and Is valid VST 3; the rule editor's menus not offering the
+automation media type, the last event target and the trim target yet, so rules with them come from presets, the JSON or
+Lua; EQ, inserts and sends bypass, insert and send slots, Lanes Active, Connect Input and Output; Output Name; key
+commands for presets and Save Changes as Preset in the presets browser, which the rule editor's Save Preset does
+instead; renaming, deleting and moving user presets, which the manual leaves to the folder the browser opens (pp. 1395,
+1408), while ours are all in one file, so the folder doesn't help; dragging commands between the pre and post lists and
+a command browser.
 
 ## Checks
 
@@ -112,7 +130,12 @@ in seconds, samples and frames, the bar ranges, before and beyond the cursor, in
 inside the cycle marker the command names; `project.applyRules` moving, resizing, renaming and coloring parts and
 markers, track names, mute, solo, time domain and colors, Folder closing, opening and switching the folders found, Read
 switching every automation lane of the tracks found and Write their Write Automation, also in one rule, where Write on
-turns the reading on and Read off turns it off again, delete with folders, locked
+turns the reading on and Read off turns it off again, and in the order the lines have, where Read off and then Write on
+ends with the lanes reading and Write on and then Read toggle turns them off, the automation media type's filters
+(media type, name, position, is selected, parent is selected), deleting points and an automation track with its points
+in one undo step, moving the points found, trimming the points of volume lanes in dB at their range's ends and leaving a
+point at silence alone, a last event line counting the elements that reach it and going from left to right, delete with
+folders, locked
 parts, audio parts that hold locked events (kept in place and as long, their unlocked events deleted and moved alone),
 locked audio parts keeping their events and the active marker track last, generated names without gaps, new random
 values without a seed, positions and lengths at the longest project, also on a linear track and at the lowest sample
