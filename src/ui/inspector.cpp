@@ -4167,7 +4167,7 @@ namespace gnubase::ui
 					target->IsClassSet("inspector-modulator") ? target : target->Closest(".inspector-modulator");
 				row != nullptr && !target->HasAttribute("disabled"))
 			{
-				const std::string text = row->GetAttribute<Rml::String>("modulator", "0");
+				const auto text = row->GetAttribute<Rml::String>("modulator", "0");
 				const auto modulator = std::strtoull(text.c_str(), nullptr, 10);
 				if (target->IsClassSet("modulator-bypass"))
 				{
