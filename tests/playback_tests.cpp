@@ -2106,7 +2106,7 @@ TEST_CASE("a short cycle keeps a voice for every entry when a cue reads ahead", 
 	TrackPlayer player(playlist, channel, playback);
 	constexpr uint32_t blockSize = 128;
 	player.prepareFor(48000.0, blockSize);
-	graph::EventBuffer in;
+	const graph::EventBuffer in;
 	graph::EventBuffer out;
 	constexpr auto timeout = gnubase::test::g_waitTimeout;
 
