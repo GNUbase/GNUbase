@@ -522,10 +522,33 @@
 			end
 		end
 
+		-- The swatch a slot's row starts with (p. 1269): the slot's color, which a click picks the slot and opens the
+		-- pane that changes that color in. A slot without a color of its own has none, which the Color button picks.
+		local function colorSwatch(index, slot)
+			if slot.color == nil or slot.color == "" then
+				return ""
+			end
+			return '<span class="color-swatch" id="slot-' .. index .. '-color-swatch"' ..
+				' data-i18n-help="help.dialog.articulationMaps.slotColorSwatch"' ..
+				' onclick="ArticulationMaps.pickSlotColor(document, ' .. index .. ')"></span>'
+		end
+
+		-- Gives each swatch the color its slot has: the color is user data, which the swatch reports as its color and
+		-- paints as its background, as the editors' event colors do (colors.md).
+		local function showSlotColors(document, map)
+			for index, each in ipairs(map.slots) do
+				local swatch = document:GetElementById("slot-" .. index .. "-color-swatch")
+				if swatch ~= nil then
+					swatch:SetAttribute("color", each.color)
+					swatch.style["background-color"] = each.color
+				end
+			end
+		end
+
 		local function showSlots(document, map)
 			local rml = {}
 			for index, each in ipairs(map.slots) do
-				rml[#rml + 1] = '<div class="map-row">' .. pick("slot", index) ..
+				rml[#rml + 1] = '<div class="map-row">' .. colorSwatch(index, each) .. pick("slot", index) ..
 					field("slot", index, "name", each.name) ..
 					field("slot", index, "articulations", table.concat(each.articulations, ", "), "wide") ..
 					slotSymbols(map, index) .. triggerField(index, each.trigger or "") ..
@@ -533,6 +556,7 @@
 						escape(gnubase.ui.translate{id="articulationMaps.addOn"}) .. "</span>") or "") .. "</div>"
 			end
 			fill(document, "articulation-slots", rml)
+			showSlotColors(document, map)
 		end
 
 		-- The picked slot's output mapping and MIDI modifiers. A MIDI 2.0 attribute output has only on events.
@@ -1996,6 +2020,20 @@
 				gnubase.articulationMap.set{map = map.id, slots = slots}
 			end)
 			dialog.show(document)
+		end
+
+		-- A click on a slot's color swatch (p. 1269) picks that slot, whose color its pane then changes: it is the
+		-- picked slot's that the pane shows, and the Color button and the slot actions' Reset Color act on.
+		function dialog.pickSlotColor(document, index)
+			local map = current()
+			if map == nil or map.slots[index] == nil then
+				return -- the map left the list meanwhile
+			end
+			picked.slot = index
+			picked.output = 1
+			setChecked(map, index, nil)
+			dialog.show(document)
+			dialog.chooseColor(document)
 		end
 
 		-- Color (p. 1269): the pane that picks the picked slot's color, which calls setSlotColor with the id of the

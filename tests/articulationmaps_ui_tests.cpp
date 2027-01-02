@@ -1547,6 +1547,74 @@ TEST_CASE("the setup gives the picked sound slot the color picked in its pane", 
 	CHECK(color().empty());
 }
 
+TEST_CASE("each sound slot's row shows its color, and a click on it picks the slot whose pane opens", "[ui]")
+{
+	// #3381, p. 1269: the sound slots list has a color column that shows each slot's color and opens the pane that
+	// changes it. A click on a swatch picks that slot, so that the pane it opens and the slot actions are that
+	// slot's; after Reset Color the slot has no color and its row shows none.
+	Fixture f;
+	const Json strings =
+		f.app
+			.call("articulationMap.add",
+				{{"name", "Strings"},
+					{"slots",
+						{{{"name", "Arco"}, {"color", "#2040e0"}}, {{"name", "Pizzicato"}, {"color", "#e02040"}}}}})
+			.at("map");
+	f.app.call("track.set", {{"track", f.track}, {"articulationMap", strings.at("id")}});
+	f.app.keys().run("midi.articulationMapSetup", Json::object(), f.app.main(), nullptr);
+	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-maps-dialog"); }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const auto colors = [&f]
+	{
+		std::vector<std::string> found;
+		const Json maps = f.maps(); // the temporary must outlive the loop over its slots
+		for (const Json& slot : maps.at(0).at("slots"))
+			found.push_back(slot.value("color", std::string()));
+		return found;
+	};
+	// The colors each row's swatch shows, by slot: a slot without a color of its own has no swatch.
+	const auto swatches = [&f]
+	{
+		std::vector<std::string> found;
+		for (const Json& swatch : f.elements("#articulation-slots .color-swatch"))
+			found.push_back(swatch.at("attributes").value("color", std::string()));
+		return found;
+	};
+	const auto picked = [&f]
+	{ return f.elements("#articulation-slot-color-picker").at(0).at("attributes").value("value", std::string()); };
+	REQUIRE(f.app.waitUntil([&colors] { return colors() == std::vector<std::string>{"#2040e0", "#e02040"}; }));
+	REQUIRE(f.app.waitUntil([&swatches] { return swatches() == std::vector<std::string>{"#2040e0", "#e02040"}; }));
+
+	// A click on the second slot's swatch opens the pane on that slot's color, and OK gives that slot the color
+	// picked: the first slot keeps its own.
+	f.click("#slot-2-color-swatch");
+	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-slot-color-dialog"); }));
+	CHECK(picked() == "#e02040");
+	f.click("#articulation-slot-color-picker .color-field");
+	REQUIRE(f.app.waitUntil([&picked] { return picked() != "#e02040"; }));
+	const std::string chosen = picked();
+	REQUIRE(chosen.rfind('#', 0) == 0);
+	f.click("#articulation-slot-color-ok");
+	REQUIRE(f.app.waitUntil([&colors, &chosen] { return colors() == std::vector<std::string>{"#2040e0", chosen}; }));
+	REQUIRE(
+		f.app.waitUntil([&swatches, &chosen] { return swatches() == std::vector<std::string>{"#2040e0", chosen}; }));
+
+	// Reset Color takes the picked slot's color away, and its row shows none then.
+	f.action("menuitem#articulation-slot-reset-color");
+	REQUIRE(f.app.waitUntil([&colors] { return colors() == std::vector<std::string>{"#2040e0", ""}; }));
+	REQUIRE(f.app.waitUntil([&swatches] { return swatches() == std::vector<std::string>{"#2040e0"}; }));
+
+	// OK in the pane without a color picked only closes it: the slot keeps the none it has, with no undo step.
+	const size_t steps = f.app.call("history.get").at("steps").size();
+	f.click("#articulation-slot-color");
+	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-slot-color-dialog"); }));
+	CHECK(picked() == "#808080"); // the gray a new color starts from
+	f.click("#articulation-slot-color-ok");
+	REQUIRE(f.app.waitUntil([&f] { return !f.shown("#articulation-slot-color-dialog"); }));
+	CHECK(colors() == std::vector<std::string>{"#2040e0", ""});
+	CHECK(f.app.call("history.get").at("steps").size() == steps);
+}
+
 TEST_CASE("a key switch or program change from the MIDI keyboard becomes the picked slot's remote trigger", "[ui]")
 {
 	// #3381, reference manual pp. 1269, 1271: a click into the Trigger column of a sound slot has the next key switch
@@ -3121,6 +3189,8 @@ TEST_CASE("the articulation map setup has no untranslated text in pseudo mode", 
 	submenu();
 	click("menuitem#articulation-triggers-reassign");
 	dialog("articulation-reassign-all.rml", "#articulation-reassign-dialog", "#articulation-reassign-cancel");
+	click("#articulation-slot-color");
+	dialog("articulation-slot-color.rml", "#articulation-slot-color-dialog", "#articulation-slot-color-cancel");
 
 	click("#articulation-maps-close");
 	REQUIRE(app.waitUntil([&] { return shownDocument("articulation-maps.rml").first == 0; }));

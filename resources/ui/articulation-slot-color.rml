@@ -1,9 +1,10 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- A sound slot's color (reference manual p. 1269, docs/features/articulation-maps.md): the articulation map setup's
-     Color opens it for the picked slot, which is in its attributes map, slot, slotName and color, and OK calls that
-     setup's ArticulationMaps.setSlotColor with that map's id and the color picked, so that the map the setup shows
-     meanwhile stays as it is. What the engine refuses shows in the dialog, which stays open then. Unchanged, it keeps
-     the color the slot had, also none. -->
+     Color button and the color swatch of a slot's row open it for the picked slot, which is in its attributes map,
+     slot, slotName and color, and OK calls that setup's ArticulationMaps.setSlotColor with that map's id and the
+     color picked, so that the map the setup shows meanwhile stays as it is. What the engine refuses shows in the
+     dialog, which stays open then. OK without a color picked only closes it, so that the slot keeps the color it
+     had, also none. -->
 <rml>
 <head>
 	<title>Sound Slot Color</title>
@@ -74,10 +75,13 @@
 		end
 
 		function dialog.ok(document)
+			if picked == nil then
+				document:Close() -- no color picked: the slot keeps the one it has, also none
+				return
+			end
 			local id = math.tointeger(tonumber(document:GetAttribute("map") or ""))
 			local index = math.tointeger(tonumber(document:GetAttribute("slot") or "")) or 1
-			local color = picked or tostring(document:GetAttribute("color") or "")
-			local ok, failure = ArticulationMaps.setSlotColor(id, index, color)
+			local ok, failure = ArticulationMaps.setSlotColor(id, index, picked)
 			if ok then
 				document:Close()
 			else

@@ -382,6 +382,7 @@
 	"help.dialog.articulationAddMap.name": "Der Name der neuen Map, den die Map-Liste und der Inspector zeigen.",
 	"help.dialog.articulationAddMap.ok": "Fügt die Map mit dem eingegebenen Namen hinzu.",
 	"help.dialog.articulationMaps.slotColor": "Wählt die Farbe des gewählten Sound-Slots, mit der die MIDI-Editoren die Events einfärben, die ihn spielen.",
+	"help.dialog.articulationMaps.slotColorSwatch": "Wählt diesen Sound-Slot und öffnet den Dialog, der seine Farbe ändert.",
 	"help.dialog.articulationReassignAll": "Gibt den Sound-Slots der Map der Reihe nach einen Bereich von Tastenschaltern oder Programmwechseln des MIDI-Eingabegeräts.",
 	"help.dialog.articulationReassignAll.cancel": "Lässt die Remote-Trigger, wie sie sind, und schließt den Dialog.",
 	"help.dialog.articulationReassignAll.keys": "Welche Tasten einen Sound-Slot bekommen: alle, nur die weißen oder nur die schwarzen.",

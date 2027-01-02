@@ -1435,6 +1435,7 @@
 	"help.dialog.articulationAddMap.ok": "Adds the map with the name typed.",
 	"help.dialog.articulationMaps": "Sets up how a track's articulations map to the MIDI notes, controllers or program changes that switch them.",
 	"help.dialog.articulationMaps.slotColor": "Picks the color of the picked sound slot, which the MIDI editors color the events that play it in.",
+	"help.dialog.articulationMaps.slotColorSwatch": "Picks this sound slot and opens the pane that changes its color.",
 	"help.dialog.articulationReassignAll": "Gives the sound slots of the map, in their order, a range of key switches or program changes on the MIDI input device.",
 	"help.dialog.articulationReassignAll.cancel": "Leaves the remote triggers as they are and closes the dialog.",
 	"help.dialog.articulationReassignAll.keys": "Which keys get a sound slot: all of them, only the white ones or only the black ones.",
