@@ -172,7 +172,8 @@ namespace gnubase::ui
 				encode(m_strings.text("modulators.addSlot")) + R"(</button></div>)";
 			if (m_openTrack != track || m_openSlot != static_cast<int>(slot))
 				continue;
-			rml += R"(<div class=")" + types + R"(" slot=")" + number + R"(">)";
+			rml += R"(<div class=")" + types;
+			rml += R"(" slot=")" + number + R"(">)";
 			for (const engine::Json& type : m_types)
 				rml += R"(<button class=")" + m_prefix + R"(-modulator-type" data-type=")" +
 					type.at("id").get<std::string>() + R"(" title=")" +
