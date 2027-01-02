@@ -48,6 +48,18 @@ namespace gnubase::engine
 		double heightDivergence = 0.0;   // and over the bottom and the top
 		double lfe = 0.0;                // the level of the LFE channel
 		double sourceSize = 0.0;         // Ambisonics: how diffuse the source is
+		// The scale controls (reference manual pp. 817, 820, 828) and the tilts (p. 819): a stereo channel's sides sit
+		// at opposite corners of a box around its position, depth and signalHeight how far apart they are from the rear
+		// to the front and from the bottom to the top. The tilts turn that box around the source's own axes, in
+		// degrees: tiltX around the left-right one, its front side up for a positive angle, and tiltY around the
+		// rear-front one, its right side up for a positive angle.
+		double depth = 0.0;
+		double signalHeight = 0.0;
+		double tiltX = 0.0;
+		double tiltY = 0.0;
+		// Elevation On/Off (p. 820): while it is off the source sits at the bottom, whatever height and its
+		// automation say. 0 or 1.
+		double elevation = 1.0;
 		// The Ambisonics decoder's settings, which decode an Ambisonics channel into a speaker destination
 		// (reference manual pp. 858-861). Flags are 0 or 1.
 		double decoderFlipLeftRight = 0.0;
@@ -117,7 +129,8 @@ namespace gnubase::engine
 	RoomPosition speakerPosition(Speaker speaker);
 
 	// Where a mono (channels 1) or stereo (2) channel's source, 0 or 1, is at pan with the settings; possibly outside
-	// of the room, which plays on its wall.
+	// of the room, which plays on its wall. A stereo channel's sides sit either side of its position, spread by its
+	// width, depth and signal height and turned by its rotation and tilts; elevation off leaves them at the bottom.
 	RoomPosition sourcePosition(int channels, int source, double pan, const SurroundPan& settings) noexcept;
 
 	// The gains of a mono (channels 1) or stereo (2) channel at pan with the settings, in the destination's channels.

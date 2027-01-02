@@ -211,11 +211,12 @@ namespace gnubase::engine
 		const auto tie = [](const SurroundPan& pan)
 		{
 			return std::tie(pan.front, pan.height, pan.width, pan.rotation, pan.centerDistribution, pan.frontDivergence,
-				pan.sideDivergence, pan.rearDivergence, pan.heightDivergence, pan.lfe, pan.sourceSize,
-				pan.decoderFlipLeftRight, pan.decoderFlipFrontBack, pan.decoderFlipTopBottom, pan.decoderLfe,
-				pan.decoderOutput, pan.decoderFrontFocus, pan.decoderOffFocus, pan.decoderSize, pan.decoderFollowHead,
-				pan.decoderAzimuth, pan.decoderElevation, pan.decoderHeadphones, pan.decoderHeadTracking,
-				pan.decoderYaw, pan.decoderPitch, pan.decoderRoll, pan.objectZones, pan.speakerSnap, pan.objectSize);
+				pan.sideDivergence, pan.rearDivergence, pan.heightDivergence, pan.lfe, pan.sourceSize, pan.depth,
+				pan.signalHeight, pan.tiltX, pan.tiltY, pan.elevation, pan.decoderFlipLeftRight,
+				pan.decoderFlipFrontBack, pan.decoderFlipTopBottom, pan.decoderLfe, pan.decoderOutput,
+				pan.decoderFrontFocus, pan.decoderOffFocus, pan.decoderSize, pan.decoderFollowHead, pan.decoderAzimuth,
+				pan.decoderElevation, pan.decoderHeadphones, pan.decoderHeadTracking, pan.decoderYaw, pan.decoderPitch,
+				pan.decoderRoll, pan.objectZones, pan.speakerSnap, pan.objectSize);
 		};
 		return tie(a) == tie(b);
 	}
@@ -319,10 +320,31 @@ namespace gnubase::engine
 
 	RoomPosition sourcePosition(int channels, int source, double pan, const SurroundPan& settings) noexcept
 	{
-		const double width = channels == 2 ? settings.width / 100.0 : 0.0;
-		const double angle = settings.rotation * g_pi / 180.0;
-		const double side = source == 0 ? -width : width;
-		return {pan + (side * std::cos(angle)), settings.front - (side * std::sin(angle)), settings.height};
+		// The source's extent along its own axes (pp. 817, 820): a mono source is a point, a stereo channel's sides
+		// sit at opposite corners of it.
+		const double side = channels == 2 ? (source == 0 ? -1.0 : 1.0) : 0.0;
+		double x = side * settings.width / 100.0;
+		double y = side * settings.depth / 100.0;
+		double z = side * settings.signalHeight / 100.0;
+		// Rotate Signal turns it clockwise around the source's position (p. 823), then the two tilts turn it around
+		// the source's own rear-front and left-right axes (p. 819).
+		const double turn = settings.rotation * g_pi / 180.0;
+		const double cosTurn = std::cos(turn);
+		const double sinTurn = std::sin(turn);
+		const double turnedX = (x * cosTurn) + (y * sinTurn);
+		y = (y * cosTurn) - (x * sinTurn);
+		x = turnedX;
+		const double tiltY = settings.tiltY * g_pi / 180.0;
+		const double tiltedX = (x * std::cos(tiltY)) - (z * std::sin(tiltY));
+		z = (x * std::sin(tiltY)) + (z * std::cos(tiltY));
+		x = tiltedX;
+		const double tiltX = settings.tiltX * g_pi / 180.0;
+		const double tiltedY = (y * std::cos(tiltX)) - (z * std::sin(tiltX));
+		z = (y * std::sin(tiltX)) + (z * std::cos(tiltX));
+		y = tiltedY;
+		// Elevation off puts the source at the bottom, whatever its height says (p. 820).
+		const double height = settings.elevation >= 0.5 ? settings.height : -1.0;
+		return {pan + x, settings.front + y, height + z};
 	}
 
 	namespace

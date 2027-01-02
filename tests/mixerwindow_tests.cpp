@@ -2040,7 +2040,9 @@ TEST_CASE("a strip on a surround output has the surround panner's knobs and sect
 	const std::string section = strip(guitar.channel) + " [section=surround]";
 	REQUIRE(app.waitUntil([&] { return !has(element(app, window, section), "hidden"); }));
 	app.ui().key(window, "Escape");
-	CHECK(elements(app, window, section + " knob").size() == 10); // the position's front is beside the pan
+	CHECK(elements(app, window, section + " knob").size() == 14); // the position's front is beside the pan
+	// Its scale controls and tilts come with their own controls, and Elevation On/Off as a switch (p. 820).
+	CHECK(elements(app, window, section + " [param=\"surround.elevation\"]").size() == 1);
 	CHECK(!shown("surround.width"));
 
 	// The combined panner's knobs make way for the surround panner's position, and its settings show.
@@ -2771,9 +2773,9 @@ TEST_CASE("the panner window's knobs, Reset and Bypass change the panner's setti
 	const auto value = [&](const char* key)
 	{ return test::controlValue(app, pannerWindow, std::string("#panner-") + key); };
 	const auto history = [&] { return app.call("history.get").at("position").get<int64_t>(); };
-	// One knob for the pan and one for each of the panner's settings (reference manual pp. 816-817), with Object
-	// Size for the Object Mode (p. 854).
-	CHECK(elements(app, pannerWindow, "#panner knob[param]").size() == 13);
+	// One knob for the pan and one for each of the panner's settings (reference manual pp. 816-820), with Object
+	// Size for the Object Mode (p. 854); Elevation On/Off is the switch beside them.
+	CHECK(elements(app, pannerWindow, "#panner knob[param]").size() == 17);
 	CHECK(value("pan") == Approx(0.0));
 	CHECK(value("front") == Approx(1.0));
 	CHECK(value("height") == Approx(0.0));
@@ -2786,6 +2788,11 @@ TEST_CASE("the panner window's knobs, Reset and Bypass change the panner's setti
 	CHECK(value("heightDivergence") == Approx(0.0));
 	CHECK(value("lfe") == Approx(0.0));
 	CHECK(value("sourceSize") == Approx(0.0));
+	CHECK(value("depth") == Approx(0.0));
+	CHECK(value("signalHeight") == Approx(0.0));
+	CHECK(value("tiltY") == Approx(0.0));
+	CHECK(value("tiltX") == Approx(0.0));
+	CHECK(has(element(app, pannerWindow, "#panner-elevation"), "checked"));
 
 	// The knobs follow what the engine has.
 	app.call("channel.set",
@@ -2793,7 +2800,8 @@ TEST_CASE("the panner window's knobs, Reset and Bypass change the panner's setti
 			{"surround",
 				{{"front", -0.5}, {"height", 0.75}, {"width", 40.0}, {"rotation", -120.0}, {"centerDistribution", 30.0},
 					{"frontDivergence", 10.0}, {"sideDivergence", 20.0}, {"rearDivergence", 30.0},
-					{"heightDivergence", 40.0}, {"lfe", 50.0}, {"sourceSize", 60.0}}}});
+					{"heightDivergence", 40.0}, {"lfe", 50.0}, {"sourceSize", 60.0}, {"depth", 45.0},
+					{"signalHeight", 25.0}, {"tiltY", -30.0}, {"tiltX", 15.0}, {"elevation", false}}}});
 	REQUIRE(app.waitUntil(
 		[&]
 		{
@@ -2802,8 +2810,18 @@ TEST_CASE("the panner window's knobs, Reset and Bypass change the panner's setti
 				value("centerDistribution") == Approx(30.0) && value("frontDivergence") == Approx(10.0) &&
 				value("sideDivergence") == Approx(20.0) && value("rearDivergence") == Approx(30.0) &&
 				value("heightDivergence") == Approx(40.0) && value("lfe") == Approx(50.0) &&
-				value("sourceSize") == Approx(60.0);
+				value("sourceSize") == Approx(60.0) && value("depth") == Approx(45.0) &&
+				value("signalHeight") == Approx(25.0) && value("tiltY") == Approx(-30.0) &&
+				value("tiltX") == Approx(15.0) && !has(element(app, pannerWindow, "#panner-elevation"), "checked");
 		}));
+	// Elevation On/Off (p. 820) follows the engine: the switch shows what it is and its click sends it.
+	const auto elevationOn = [&] { return has(element(app, pannerWindow, "#panner-elevation"), "checked"); };
+	CHECK(!elevationOn());
+	click(app, pannerWindow, "#panner-elevation");
+	REQUIRE(app.waitUntil([&] { return channelJson(app, channel).at("surround").at("elevation") == true; }));
+	REQUIRE(app.waitUntil(elevationOn));
+	app.call("channel.set", {{"channel", channel}, {"surround", {{"elevation", false}}}});
+	REQUIRE(app.waitUntil([&] { return !elevationOn(); }));
 
 	// Dragging a knob changes its setting in one undo step, and the views follow.
 	const int64_t beforeDrag = history();
@@ -2836,7 +2854,12 @@ TEST_CASE("the panner window's knobs, Reset and Bypass change the panner's setti
 				current.at("surround").at("rearDivergence").get<double>() == 0.0 &&
 				current.at("surround").at("heightDivergence").get<double>() == 0.0 &&
 				current.at("surround").at("lfe").get<double>() == 0.0 &&
-				current.at("surround").at("sourceSize").get<double>() == 0.0;
+				current.at("surround").at("sourceSize").get<double>() == 0.0 &&
+				current.at("surround").at("depth").get<double>() == 0.0 &&
+				current.at("surround").at("signalHeight").get<double>() == 0.0 &&
+				current.at("surround").at("tiltY").get<double>() == 0.0 &&
+				current.at("surround").at("tiltX").get<double>() == 0.0 &&
+				current.at("surround").at("elevation") == true;
 		}));
 	CHECK(history() == beforeReset + 1);
 	REQUIRE(app.waitUntil(
@@ -2998,6 +3021,10 @@ TEST_CASE("the panner window disables the settings the channel and destination h
 	// Pan and Height Divergence do nothing (p. 818), and a speaker destination has no Ambisonics source size.
 	CHECK(disabled("width"));
 	CHECK(disabled("rotation"));
+	CHECK(disabled("depth"));
+	CHECK(disabled("signalHeight"));
+	CHECK(disabled("tiltY"));
+	CHECK(disabled("tiltX"));
 	CHECK(disabled("height"));
 	CHECK(disabled("heightDivergence"));
 	CHECK(disabled("sourceSize"));
@@ -3006,16 +3033,22 @@ TEST_CASE("the panner window disables the settings the channel and destination h
 	CHECK(!disabled("sideDivergence"));
 	CHECK(!disabled("rearDivergence"));
 	CHECK(!disabled("lfe"));
+	CHECK(!disabled("elevation"));
 
-	// The extended display hides Bottom-Top Pan and Height Divergence too (pp. 815, 818-820).
-	CHECK(visible("height"));
-	CHECK(visible("heightDivergence"));
+	// The extended display hides Bottom-Top Pan, the scale controls, the tilts and Elevation too (pp. 815, 818-820).
+	for (const char* key : {"height", "heightDivergence", "depth", "signalHeight", "tiltY", "tiltX", "elevation"})
+		CHECK(visible(key));
 	click(app, pannerWindow, "[control=extended]");
-	REQUIRE(app.waitUntil([&] { return !visible("height") && !visible("heightDivergence"); }));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return !visible("height") && !visible("heightDivergence") && !visible("depth") &&
+				!visible("signalHeight") && !visible("tiltY") && !visible("tiltX") && !visible("elevation");
+		}));
 	CHECK(visible("front"));
 	CHECK(visible("lfe"));
 	click(app, pannerWindow, "[control=extended]");
-	REQUIRE(app.waitUntil([&] { return visible("height") && visible("heightDivergence"); }));
+	REQUIRE(app.waitUntil([&] { return visible("height") && visible("heightDivergence") && visible("depth"); }));
 
 	// Changing the output while the window is open updates the knobs: 7.1.4 has top speakers and LFE.
 	app.call("channel.set", {{"channel", monoChannel}, {"output", room714}});
@@ -3045,8 +3078,9 @@ TEST_CASE("the panner window disables the settings the channel and destination h
 	app.call("channel.set", {{"channel", stereoChannel}, {"output", room714}});
 	app.appUi().openPanner(stereoChannel);
 	REQUIRE(app.waitUntil([&] { return !disabled("width") && disabled("sourceSize"); }));
-	for (const char* key : {"pan", "front", "height", "width", "rotation", "centerDistribution", "frontDivergence",
-			 "sideDivergence", "rearDivergence", "heightDivergence", "lfe"})
+	for (const char* key :
+		{"pan", "front", "height", "width", "rotation", "centerDistribution", "frontDivergence", "sideDivergence",
+			"rearDivergence", "heightDivergence", "lfe", "depth", "signalHeight", "tiltY", "tiltX", "elevation"})
 	{
 		INFO(key);
 		CHECK(!disabled(key));
@@ -3066,6 +3100,17 @@ TEST_CASE("the panner window disables the settings the channel and destination h
 	CHECK(disabled("heightDivergence"));
 	CHECK(disabled("centerDistribution"));
 	CHECK(disabled("lfe"));
+	// Its sides still spread and tilt on an Ambisonics destination, which has the room's depth and height.
+	CHECK(!disabled("depth"));
+	CHECK(!disabled("signalHeight"));
+	CHECK(!disabled("tiltY"));
+	CHECK(!disabled("tiltX"));
+	// Elevation off puts the source at the bottom, which leaves Bottom-Top Pan without an effect (p. 820).
+	CHECK(!disabled("height"));
+	app.call("channel.set", {{"channel", stereoChannel}, {"surround", {{"elevation", false}}}});
+	REQUIRE(app.waitUntil([&] { return disabled("height"); }));
+	app.call("channel.set", {{"channel", stereoChannel}, {"surround", {{"elevation", true}}}});
+	REQUIRE(app.waitUntil([&] { return !disabled("height"); }));
 }
 
 TEST_CASE("the panner's drags apply the restrictions, the jump and the middle button", "[ui]")

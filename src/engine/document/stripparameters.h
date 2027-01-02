@@ -151,6 +151,13 @@ namespace gnubase::engine
 			VintagePunch = 185,
 			VintageMix = 186,
 			VintageRatio = 187,
+			// More of the surround panner's, appended so that no id above changes: the scale controls and the tilts
+			// (pp. 817, 819-820) and Elevation On/Off (p. 820).
+			SurroundDepth = 190,
+			SurroundSignalHeight = 191,
+			SurroundTiltY = 192,
+			SurroundTiltX = 193,
+			SurroundElevation = 194,
 		};
 
 		// The id of an EQ band's (1 to 4) parameter.
@@ -160,10 +167,10 @@ namespace gnubase::engine
 		}
 	};
 
-	// The number of the surround panner's settings before the Ambisonics decoder's in g_surroundFields: the panner's
-	// fields, from StripParameter::SurroundFront to StripParameter::SurroundSourceSize.
-	inline constexpr size_t g_pannerFieldCount =
-		static_cast<size_t>(StripParameter::DecoderFlipLeftRight - StripParameter::SurroundFront);
+	// The number of the surround panner's settings before the Ambisonics decoder's in g_surroundFields. The panner's
+	// fields are not one run of ids (its scale controls and tilts are appended behind the modules'), so this is their
+	// count.
+	inline constexpr size_t g_pannerFieldCount = 16;
 
 	// Every section parameter of an audio channel, in the order the mixer shows them: the pre section, the equalizer,
 	// then the gate, the compressor, the tools, the saturation and the limiter, then the surround panner, which busses
@@ -182,7 +189,8 @@ namespace gnubase::engine
 	// Whether a parameter is the surround panner's or the Ambisonics decoder's, which the fader applies.
 	inline bool isSurroundPan(uint32_t id)
 	{
-		return id >= StripParameter::SurroundFront && id <= StripParameter::ObjectSize;
+		return (id >= StripParameter::SurroundFront && id <= StripParameter::ObjectSize) ||
+			(id >= StripParameter::SurroundDepth && id <= StripParameter::SurroundElevation);
 	}
 
 	// Whether a parameter is the Ambisonics decoder's, which decodes an Ambisonics channel into a speaker destination.
@@ -215,7 +223,7 @@ namespace gnubase::engine
 		double SurroundPan::* member;
 		bool flag = false;
 	};
-	inline constexpr std::array<SurroundField, 27> g_surroundFields = {
+	inline constexpr std::array<SurroundField, 32> g_surroundFields = {
 		{{StripParameter::SurroundFront, "front", &SurroundPan::front},
 			{StripParameter::SurroundHeight, "height", &SurroundPan::height},
 			{StripParameter::SurroundWidth, "width", &SurroundPan::width},
@@ -227,6 +235,11 @@ namespace gnubase::engine
 			{StripParameter::SurroundHeightDivergence, "heightDivergence", &SurroundPan::heightDivergence},
 			{StripParameter::SurroundLfe, "lfe", &SurroundPan::lfe},
 			{StripParameter::SurroundSourceSize, "sourceSize", &SurroundPan::sourceSize},
+			{StripParameter::SurroundDepth, "depth", &SurroundPan::depth},
+			{StripParameter::SurroundSignalHeight, "signalHeight", &SurroundPan::signalHeight},
+			{StripParameter::SurroundTiltY, "tiltY", &SurroundPan::tiltY},
+			{StripParameter::SurroundTiltX, "tiltX", &SurroundPan::tiltX},
+			{StripParameter::SurroundElevation, "elevation", &SurroundPan::elevation, true},
 			{StripParameter::DecoderFlipLeftRight, "decoderFlipLeftRight", &SurroundPan::decoderFlipLeftRight, true},
 			{StripParameter::DecoderFlipFrontBack, "decoderFlipFrontBack", &SurroundPan::decoderFlipFrontBack, true},
 			{StripParameter::DecoderFlipTopBottom, "decoderFlipTopBottom", &SurroundPan::decoderFlipTopBottom, true},

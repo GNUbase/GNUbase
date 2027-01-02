@@ -9338,13 +9338,15 @@ namespace gnubase::engine
 				"change. Not automatable."}};
 		Json pannerSurroundFields = Json::object();
 		for (const processors::ParameterInfo& info : stripParameters())
-			if (isSurroundPan(info.id) &&
-				static_cast<size_t>(info.id - StripParameter::SurroundFront) < g_pannerFieldCount)
-			{
-				const SurroundField& field = g_surroundFields[info.id - StripParameter::SurroundFront];
-				pannerSurroundFields[field.key] =
-					Json{{"type", "number"}, {"minimum", info.minimum}, {"maximum", info.maximum}};
-			}
+		{
+			const size_t index = surroundFieldIndex(info.id);
+			if (!isSurroundPan(info.id) || index >= g_pannerFieldCount)
+				continue;
+			const SurroundField& field = g_surroundFields[index];
+			pannerSurroundFields[field.key] = field.flag
+				? booleanSchema
+				: Json{{"type", "number"}, {"minimum", info.minimum}, {"maximum", info.maximum}};
+		}
 		const Json pannerSurroundSchema = objectSchema(std::move(pannerSurroundFields));
 		// The format converter's settings (#188, reference manual pp. 834-835): the levels of the channels a downmix
 		// folds, the solo and mute states of its input and output channels, and its solo buttons, listens, low-pass
@@ -9894,7 +9896,11 @@ namespace gnubase::engine
 				"below 0 only in Ambisonics) place the channel in the room, width (0 to 100 %) and rotation (degrees) "
 				"a stereo channel's sides around that; centerDistribution and front-, side-, rear- and "
 				"heightDivergence (0 to 100 %) spread it over more speakers, lfe is the LFE channel's level and "
-				"sourceSize how diffuse the source is in Ambisonics. channelPanner picks the panner (\"panner\", the "
+				"sourceSize how diffuse the source is in Ambisonics. depth and signalHeight (0 to 100 % each, default "
+				"0) spread the sides of a stereo channel from the rear to the front and from the bottom to the top, "
+				"and tiltX and tiltY (degrees, -90 to 90, default 0) tilt them around the source's own left-right "
+				"and rear-front axes; elevation (default true) off puts the source at the bottom, whatever height "
+				"says. channelPanner picks the panner (\"panner\", the "
 				"default: the one the routing gives) or the format converter (\"converter\") where the converter is "
 				"the alternative to that panner: where the channel and its destination have other speakers and one "
 				"of them is wider than stereo (reference manual pp. 831-833; a channel wider than its destination "
@@ -10075,9 +10081,8 @@ namespace gnubase::engine
 				"strip's sections; default after the fader). Post-fader sends tap immediately after the fader, "
 				"before the channel panner and post-fader inserts. Each send has pan (-1 to 1), panner (balance or "
 				"combined), panLeft/panRight (-1 to 1), linkPan (default false) and, for a destination wider than "
-				"stereo, its own surround panner settings in surround (front, height, width, rotation, "
-				"centerDistribution, the divergences, lfe and sourceSize, as channel.set's surround; project.get "
-				"leaves "
+				"stereo, its own surround panner settings in surround (as channel.set's surround, without the "
+				"decoder's and the Object Mode's; project.get leaves "
 				"surround out while they are the defaults), and speakerStates, its destination's speaker states as "
 				"channel.set's (project.get leaves them out while there are none). Linked panners follow the "
 				"channel's pan values, mode, surround settings, speaker states and bypass; setting pan, panLeft, "

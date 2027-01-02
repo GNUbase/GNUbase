@@ -905,7 +905,7 @@ TEST_CASE("a channel plays its panner or its converter, as the Channel Panner su
 	CHECK(surroundParameters() == 0);
 	CHECK(panParameters() == 1);
 	run(client, "channel.set", {{"channel", channel}, {"channelPanner", "panner"}});
-	CHECK(surroundParameters() == 11);
+	CHECK(surroundParameters() == 16); // its settings, the scale controls, the tilts and Elevation (pp. 816-820)
 	CHECK(panParameters() == 1);
 
 	// The choice is one undo step and refused under another name.

@@ -3103,7 +3103,8 @@ namespace gnubase::engine
 		for (size_t i = 0; i < g_pannerFieldCount; ++i)
 		{
 			const SurroundField& field = g_surroundFields[i];
-			json[field.key] = settings.*field.member;
+			const double value = settings.*field.member;
+			json[field.key] = field.flag ? Json(value >= 0.5) : Json(value);
 		}
 		return json;
 	}
@@ -3117,11 +3118,20 @@ namespace gnubase::engine
 			const SurroundField& field = g_surroundFields[i];
 			if (!json.contains(field.key))
 				continue;
-			const processors::ParameterInfo* info =
-				findStripParameter(StripParameter::SurroundFront + static_cast<uint32_t>(i));
+			const processors::ParameterInfo* info = findStripParameter(static_cast<uint32_t>(field.id));
 			const double low = info != nullptr ? info->minimum : -180.0;
 			const double high = info != nullptr ? info->maximum : 180.0;
-			settings.*field.member = checkedNumber(json.at(field.key), low, high, name + "." + field.key);
+			if (!field.flag)
+			{
+				settings.*field.member = checkedNumber(json.at(field.key), low, high, name + "." + field.key);
+				continue;
+			}
+			const Json& value = json.at(field.key);
+			if (!value.is_boolean() && !value.is_number())
+				throw std::invalid_argument(name + "." + field.key + " must be true or false");
+			const double on =
+				value.is_boolean() ? (value.get<bool>() ? 1.0 : 0.0) : (value.get<double>() >= 0.5 ? 1.0 : 0.0);
+			settings.*field.member = on;
 		}
 	}
 

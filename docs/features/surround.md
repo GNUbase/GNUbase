@@ -30,6 +30,17 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   | `frontDivergence`, `sideDivergence`, `rearDivergence`, `heightDivergence` | 0 to 100 % | 0 | how evenly the source spreads over the front speakers, over front and rear, over the rear speakers and over bottom and top (pp. 827–828) |
   | `lfe` | 0 to 100 % | 0 | the LFE channel's level, all source channels in equal parts |
   | `sourceSize` | 0 to 100 % | 0 | Ambisonics: how diffuse the source is (p. 857) |
+  | `depth` | 0 to 100 % | 0 | Signal Depth: how far apart a stereo channel's sides are from the rear to the front (pp. 817, 828) |
+  | `signalHeight` | 0 to 100 % | 0 | Signal Height: how far apart a stereo channel's sides are from the bottom to the top (p. 820) |
+  | `tiltY` | -90 to 90° | 0 | Tilt Signal around Y-Axis: turns the sides around the source's rear-front axis, the right one up for a positive angle (p. 819) |
+  | `tiltX` | -90 to 90° | 0 | Tilt Signal around X-Axis: turns them around its left-right axis, the front one up for a positive angle (p. 819) |
+  | `elevation` | false, true | true | Elevation On/Off: off plays the source at the bottom, whatever `height` and its automation say; the height itself stays (p. 820) |
+
+  A stereo channel's sides sit at opposite corners of the box those scale controls open around its position, `width`,
+  `depth` and `signalHeight` from 0 (both in one spot) to 100 % (as far apart as the room is wide, deep and high); a
+  mono channel is a point and keeps its place whatever they say. `rotation` turns that box around the source's z-axis,
+  then `tiltY` and `tiltX` turn it around its own y- and x-axes. At their defaults the settings leave the sides where
+  `width` and `rotation` put them.
 
   The Ambisonics decoder's settings are in the same `surround` object, on an Ambisonics channel that plays into a
   speaker destination (pp. 858–861):
@@ -178,9 +189,9 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
 
 - **Panner** (`resources/styles/mixer.rcss`). A strip whose channel has the surround panner is `.surround`: beside the
   pan knob it shows a second one from the rear to the front (`.mixer-pan-front`), instead of the combined panner's.
-- **Surround Pan section** (`.mixer-surround`, `section="surround"`). A knob for each of the panner's other settings, in
-  the mixers' strips (hidden until the mixer's layout setup shows it) and in the channel settings window. It is gone on
-  strips without the surround panner.
+- **Surround Pan section** (`.mixer-surround`, `section="surround"`). A knob for each of the panner's other settings
+  and the Elevation switch, in rows of three, in the mixers' strips (hidden until the mixer's layout setup shows it)
+  and in the channel settings window. It is gone on strips without the surround panner.
 - **Ambisonics Decoder section** (`.mixer-decoder`, `section="decoder"`). The decoder's switches and knobs, including
   the Headphones switch for binaural decoding (p. 859), on strips of channels that decode an Ambisonics source into a
   speaker destination, in the same places as the Surround Pan section.
@@ -238,11 +249,14 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   miniature opens the panner's window (p. 815), but not on a speaker button, where two clicks solo, mute or disable the
   speaker: `AppUi::openPanner` shows `resources/ui/panner.rml` in its own window, with the top and rear views and the
   movement restriction, overview, extended display, orbit, counter shot and radius controls, a knob for the pan and
-  each of the panner's settings (pp. 816-817), Reset Parameters, which Alt/Opt-click resets in one undo step (p. 816),
-  and Bypass Effect (p. 821). The knobs without effect are disabled from the channel's format and its destination:
-  Signal Width and Rotate Signal on a mono channel, Bottom-Top Pan and Height Divergence without top speakers, LFE Level
+  each of the panner's settings (pp. 816-820), Elevation On/Off beside them, Reset Parameters, which Alt/Opt-click
+  resets in one undo step (p. 816), and Bypass Effect (p. 821). The knobs without effect are disabled from the
+  channel's format and its destination: Signal Width, Signal Depth, Signal Height, Rotate Signal and the two tilts on
+  a mono channel, Signal Depth and Signal Height without rear speakers, Bottom-Top Pan and Height Divergence without
+  top speakers, Bottom-Top Pan while elevation is off (p. 820), LFE Level
   without LFE, Source Size on a speaker destination, and Center Distribution, the divergences and LFE Level in
-  Ambisonics (pp. 816-818); the extended display hides Bottom-Top Pan and Height Divergence along with the rear view
+  Ambisonics (pp. 816-818); the extended display hides Bottom-Top Pan, the scale controls, the tilts, Elevation and
+  Height Divergence along with the rear view
   (pp. 815, 818-820). The movement restriction's buttons light the one whose modifier key is held (p. 824): Ctrl/Cmd
   lights Horizontal, with Shift Vertical, Alt/Opt Diagonal and with Shift the other diagonal, and Shift alone scales
   the movement down without a button of its own while Ctrl/Cmd+Alt/Opt+Shift, Jump to Positioning Handle, names none
@@ -291,12 +305,13 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
 ## Not yet
 
 Moving a source out of the pan area in the views (p. 822; overview mode shows positions outside the room that
-automation or the engine sets, but a drag stops at the walls); signal depth and height, tilting, elevation on/off and
-the elevation patterns (pp. 819-820, 828-829); panning surround and 3D channels, and so the Channel Panner submenu's
-entries for a surround or 3D channel on a wider destination (pp. 832-833); the Channel Panner submenu in the
-inspector's Surround Pan section, which the manual names as well (p. 831) and which the mixer has alone yet; the
-format converter's automation, its presets and its use as an insert effect with a format of its own per slot (pp.
-831-836), its settings in link groups, and its panel for a cue send's converter. In Ambisonics:
+automation or the engine sets, but a drag stops at the walls); the elevation patterns (pp. 819, 828-829), whose
+patterns the manual names but whose curves it leaves to the elevation modes it cites; panning surround and 3D
+channels, and so the Channel Panner submenu's entries for a surround or 3D channel on a wider destination (pp.
+832-833); the Channel Panner submenu in the inspector's Surround Pan section, which the manual names as well (p.
+831) and which the mixer has alone yet; the format converter's automation, its presets and its use as an insert
+effect with a format of its own per slot (pp. 831-836), its settings in link groups, and its panel for a cue send's
+converter. In Ambisonics:
 field size and distance in the panner (p. 857), binaural decoding from SOFA files and the decoder's other HRTF modes
 (pp. 860-861), the fourth order at 192 kHz, which needs more than one core with MSVC and Clang and which partitioned
 convolution would solve, tracking devices other than the OSC server and the Head Tracking window's Rescan Connected
@@ -307,7 +322,9 @@ the Object Mode's settings (the manual does not exclude it).
 ## Checks
 
 - `tests/surround_tests.cpp`: the top channels' downmix; a source on and between speakers, alone and with constant power
-  over every setting; width, rotation, center distribution, divergence and LFE; the panner window's soloed, muted and
+  over every setting; width, rotation, center distribution, divergence and LFE; the scale controls' and the tilts'
+  spreading of a stereo source's sides, which a mono source ignores, and Elevation off playing at the bottom on a
+  speaker destination and in Ambisonics; the panner window's soloed, muted and
   disabled speakers, including a source moving across the middle with C disabled, solo and mute that keep the others'
   level, and Ambisonics ignoring the states; Ambisonics encoding in ACN and SN3D up to the fourth order, conversion
   between AmbiX and FuMa with each maxN weight measured over the sphere, decoding for 5.1, stereo and mono by order, and
@@ -369,9 +386,10 @@ the Object Mode's settings (the manual does not exclude it).
   it was and the center, the Signal Width and the Rotate Signal following, in one undo step; the speaker buttons around the room with no overlaps, within the view, with LFE outside and no buttons in
   Ambisonics; the room's and overview's curve points against the handles and marks, the rear view's floor at the bottom,
   a height below the floor shown on it, and a stereo source's position handle, sides and overview marks; the panner
-  window's knobs for the pan and each setting, following the engine, with one drag as one undo step, Reset by
-  Alt/Opt-click in one undo step and Bypass, its settings disabled from the channel and the destination and following
-  the output, and the extended display hiding Bottom-Top Pan and Height Divergence; the Object Mode panel's speaker
+  window's knobs for the pan, each setting and the Elevation switch, following the engine, with one drag as one undo
+  step, Reset by Alt/Opt-click in one undo step and Bypass, its settings disabled from the channel and the
+  destination and following the output, Bottom-Top Pan disabled while elevation is off, and the extended display
+  hiding Bottom-Top Pan, the scale controls, the tilts and Elevation; the Object Mode panel's speaker
   zones, Speaker Snap and Object Size for an ADM object's source track, its zone squares, the last active zone staying
   on and the panel leaving Object Mode when the object is removed; a send's and a cue send's miniature, there only with
   a surround destination, a drag in it that changes the send alone in one undo step, a miniature removed during a

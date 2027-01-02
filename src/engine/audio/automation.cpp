@@ -1579,11 +1579,9 @@ namespace gnubase::engine
 	namespace
 	{
 		// The decoder's fields in m_surround: its switch and gain settings, then the ones the focus matrix is built
-		// from.
-		constexpr size_t g_decoderFields =
-			static_cast<size_t>(StripParameter::DecoderFlipLeftRight - StripParameter::SurroundFront);
-		constexpr size_t g_focusFields =
-			static_cast<size_t>(StripParameter::DecoderOffFocus - StripParameter::SurroundFront);
+		// from. The panner's other settings come between them and the decoder's in g_surroundFields.
+		const size_t g_decoderFields = surroundFieldIndex(static_cast<uint32_t>(StripParameter::DecoderFlipLeftRight));
+		const size_t g_focusFields = surroundFieldIndex(static_cast<uint32_t>(StripParameter::DecoderOffFocus));
 
 		size_t surroundField(StripParameter::Id id)
 		{

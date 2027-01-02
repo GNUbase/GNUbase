@@ -377,6 +377,90 @@ TEST_CASE("a stereo source's width and rotation place its sides around its posit
 	check(panned(ChannelFormat::Surround71, 0.0, settings, 2, 1), {{"Ls", g_minus3}, {"Rs", g_minus3}});
 }
 
+TEST_CASE("a stereo source's depth, height and tilts place its sides, and elevation off keeps it down", "[unit]")
+{
+	// Signal Depth and Signal Height spread the two sides of a stereo channel from the rear to the front and from the
+	// bottom to the top (pp. 817, 820, 828); the tilts turn them around the source's own axes (p. 819).
+	SurroundPan settings;
+	settings.front = 0.0;
+	settings.width = 0.0;
+	settings.depth = 100.0;
+	check(panned(ChannelFormat::Surround51, 0.0, settings, 2, 0), {{"Ls", g_minus3}, {"Rs", g_minus3}});
+	check(panned(ChannelFormat::Surround51, 0.0, settings, 2, 1), {{"C", 1.0}});
+
+	settings = {};
+	settings.width = 0.0;
+	settings.signalHeight = 100.0;
+	check(panned(ChannelFormat::Surround714, -1.0, settings, 2, 0), {{"L", 1.0}});
+	check(panned(ChannelFormat::Surround714, -1.0, settings, 2, 1), {{"Tfl", 1.0}});
+
+	// A mono source is a point: the scale controls and the tilts leave it where it is.
+	SurroundPan spread;
+	spread.depth = 100.0;
+	spread.signalHeight = 100.0;
+	spread.tiltX = 45.0;
+	spread.tiltY = -60.0;
+	const SurroundPan point;
+	for (const ChannelFormat format :
+		{ChannelFormat::Surround714, ChannelFormat::Surround51, ChannelFormat::Ambisonics3})
+	{
+		INFO(formatName(format));
+		CHECK(panned(format, -0.5, spread) == panned(format, -0.5, point));
+	}
+
+	// A tilt around the y-axis turns the left-right axis of a stereo source up: its right side goes above the floor,
+	// its left one below.
+	SurroundPan tilted;
+	tilted.width = 100.0;
+	tilted.tiltY = 90.0;
+	const RoomPosition right = sourcePosition(2, 1, 0.0, tilted);
+	CHECK(right.x == Approx(0.0).margin(1e-9));
+	CHECK(right.y == Approx(1.0));
+	CHECK(right.z == Approx(1.0));
+	CHECK(sourcePosition(2, 0, 0.0, tilted).z == Approx(-1.0));
+	check(panned(ChannelFormat::Surround714, 0.0, tilted, 2, 0), {{"C", 1.0}});
+	check(panned(ChannelFormat::Surround714, 0.0, tilted, 2, 1), {{"Tfl", g_minus3}, {"Tfr", g_minus3}});
+	// The same around the x-axis turns its rear-front axis up, the one the depth spreads.
+	SurroundPan tipped;
+	tipped.depth = 100.0;
+	tipped.tiltX = 90.0;
+	const RoomPosition forward = sourcePosition(2, 1, 0.0, tipped);
+	CHECK(forward.y == Approx(0.0).margin(1e-9));
+	CHECK(forward.z == Approx(1.0));
+	CHECK(sourcePosition(2, 0, 0.0, tipped).z == Approx(-1.0));
+	// Rotate Signal comes first and turns the left side to the front, which the tilt then takes up.
+	SurroundPan turnedUp;
+	turnedUp.width = 100.0;
+	turnedUp.tiltX = 90.0;
+	turnedUp.rotation = 90.0;
+	CHECK(sourcePosition(2, 0, 0.0, turnedUp).z == Approx(1.0));
+	CHECK(sourcePosition(2, 1, 0.0, turnedUp).z == Approx(-1.0));
+
+	// Elevation off plays the source at the bottom, whatever its height says (p. 820).
+	settings = {};
+	settings.width = 0.0;
+	settings.height = 1.0;
+	check(panned(ChannelFormat::Surround714, -1.0, settings, 2, 0), {{"Tfl", 1.0}});
+	settings.elevation = 0.0;
+	check(panned(ChannelFormat::Surround714, -1.0, settings, 2, 0), {{"L", 1.0}});
+	// In Ambisonics it goes below the listener: the same field as a height of -1.
+	SurroundPan high;
+	high.height = 1.0;
+	SurroundPan low;
+	low.height = -1.0;
+	SurroundPan noHeight;
+	noHeight.height = 1.0;
+	noHeight.elevation = 0.0;
+	SurroundGains atTop{};
+	SurroundGains atBottom{};
+	SurroundGains off{};
+	surroundGains(ChannelFormat::Ambisonics3, 1, 0.0, high, atTop);
+	surroundGains(ChannelFormat::Ambisonics3, 1, 0.0, low, atBottom);
+	surroundGains(ChannelFormat::Ambisonics3, 1, 0.0, noHeight, off);
+	CHECK(!(atTop[0] == atBottom[0]));
+	CHECK(off[0] == atBottom[0]);
+}
+
 TEST_CASE("center distribution, divergence and the LFE level spread a source", "[unit]")
 {
 	SurroundPan settings;
@@ -1007,7 +1091,8 @@ TEST_CASE("the surround panner's parameters are listed where it is, and its auto
 				++count;
 		return count;
 	};
-	CHECK(surroundParameters() == 11);
+	// Its eleven settings, its scale controls and tilts and Elevation On/Off (pp. 816-820).
+	CHECK(surroundParameters() == 16);
 
 	// From the front to the rear over half a second, on the left side.
 	const Json target = {{"type", "strip"}, {"parameter", StripParameter::SurroundFront}};
@@ -1136,9 +1221,16 @@ TEST_CASE(
 	const ObjectId other = run(room.client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
 	const Json before = room.set({{"surround", {{"front", 0.5}}}});
 	const Json changed = room.set({{"surround",
-		{{"front", 0.25}, {"height", 1.0}, {"width", 50.0}, {"rotation", -45.0}, {"heightDivergence", 10.0}}}});
+		{{"front", 0.25}, {"height", 1.0}, {"width", 50.0}, {"rotation", -45.0}, {"heightDivergence", 10.0},
+			{"depth", 40.0}, {"signalHeight", 30.0}, {"tiltX", 15.0}, {"tiltY", -20.0}, {"elevation", false}}}});
 	CHECK(changed.at("surround").at("height") == 1.0);
 	CHECK(changed.at("surround").at("lfe") == 0.0);
+	CHECK(changed.at("surround").at("depth") == 40.0);
+	CHECK(changed.at("surround").at("signalHeight") == 30.0);
+	CHECK(changed.at("surround").at("tiltX") == 15.0);
+	CHECK(changed.at("surround").at("tiltY") == -20.0);
+	// Elevation On/Off is a switch (p. 820).
+	CHECK(changed.at("surround").at("elevation") == false);
 	run(room.client, "history.undo");
 	const auto channel = [&](ObjectId id)
 	{
@@ -1166,6 +1258,10 @@ TEST_CASE(
 
 	CHECK_THAT(reject(room.client, "channel.set", {{"channel", room.channel}, {"surround", {{"front", 1.5}}}}),
 		ContainsSubstring("front"));
+	CHECK_THAT(reject(room.client, "channel.set", {{"channel", room.channel}, {"surround", {{"depth", 150.0}}}}),
+		ContainsSubstring("depth"));
+	CHECK_THAT(reject(room.client, "channel.set", {{"channel", room.channel}, {"surround", {{"tiltY", 120.0}}}}),
+		ContainsSubstring("tiltY"));
 	const Json midi = run(room.client, "track.add", {{"type", "midi"}}).at("channel");
 	CHECK_THAT(reject(room.client, "channel.set", {{"channel", midi.at("id")}, {"surround", {{"front", 0.0}}}}),
 		ContainsSubstring("surround"));

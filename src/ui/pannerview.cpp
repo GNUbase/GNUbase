@@ -62,6 +62,13 @@ namespace gnubase::ui
 				[](engine::Speaker speaker) { return engine::speakerPosition(speaker).z > 0.0; });
 		}
 
+		bool hasRearSpeakers(const engine::ChannelFormat& destination)
+		{
+			const std::vector<engine::Speaker>& layout = engine::speakers(destination);
+			return std::any_of(layout.begin(), layout.end(),
+				[](engine::Speaker speaker) { return engine::speakerPosition(speaker).y < -0.5; });
+		}
+
 		bool hasLfe(const engine::ChannelFormat& destination)
 		{
 			const std::vector<engine::Speaker>& layout = engine::speakers(destination);
@@ -153,9 +160,7 @@ namespace gnubase::ui
 		// The panner's setting with a channel.set surround key, or null for the decoder's and unknown keys.
 		const engine::SurroundField* pannerField(const std::string& key)
 		{
-			constexpr size_t count =
-				engine::StripParameter::DecoderFlipLeftRight - engine::StripParameter::SurroundFront;
-			for (size_t i = 0; i < count; ++i)
+			for (size_t i = 0; i < engine::g_pannerFieldCount; ++i)
 				if (key == engine::g_surroundFields[i].key)
 					return &engine::g_surroundFields[i];
 			return nullptr;
@@ -1444,6 +1449,7 @@ namespace gnubase::ui
 		const bool speakerDestination = m_destination.has_value() && !ambisonics(*m_destination);
 		const bool ambisonicsDestination = m_destination.has_value() && ambisonics(*m_destination);
 		const bool topSpeakers = speakerDestination && hasTopSpeakers(*m_destination);
+		const bool rearSpeakers = m_destination.has_value() && hasRearSpeakers(*m_destination);
 		const bool lfe = m_destination.has_value() && hasLfe(*m_destination);
 		Rml::ElementList controls;
 		root.QuerySelectorAll(controls, ".panner-controls [param]");
@@ -1474,13 +1480,26 @@ namespace gnubase::ui
 				if (field == nullptr)
 					continue;
 				number = state.settings.*field->member;
+				if (field->flag)
+				{
+					// Elevation On/Off (p. 820).
+					setFlag(*control, "checked", number >= 0.5);
+					setFlag(*control, "disabled", state.linked);
+					continue;
+				}
 				if (param == "surround.width" || param == "surround.rotation")
+					disabled = mono;
+				else if (param == "surround.depth" || param == "surround.signalHeight")
+					disabled = mono || (speakerDestination && !rearSpeakers);
+				else if (param == "surround.tiltX" || param == "surround.tiltY")
 					disabled = mono;
 				else if (param == "surround.centerDistribution" || param == "surround.frontDivergence" ||
 					param == "surround.sideDivergence" || param == "surround.rearDivergence")
 					disabled = ambisonicsDestination;
 				else if (param == "surround.height")
-					disabled = speakerDestination && !topSpeakers;
+					// Elevation off, the source sits at the bottom whatever Bottom-Top Pan and its automation say,
+					// so the knob keeps the height it will play again but changes nothing (p. 820).
+					disabled = state.settings.elevation < 0.5 || (speakerDestination && !topSpeakers);
 				else if (param == "surround.heightDivergence")
 					disabled = !topSpeakers;
 				else if (param == "surround.lfe")
@@ -1748,7 +1767,9 @@ namespace gnubase::ui
 		}
 		else if (param.rfind("surround.", 0) == 0 && pannerField(param.substr(9)) != nullptr)
 		{
-			parameters["surround"] = Json{{param.substr(9), event.GetParameter("value", 0.0)}};
+			const engine::SurroundField* field = pannerField(param.substr(9));
+			parameters["surround"] = field->flag ? Json{{param.substr(9), event.GetParameter("value", false)}}
+												 : Json{{param.substr(9), event.GetParameter("value", 0.0)}};
 		}
 		else
 		{
@@ -1784,7 +1805,11 @@ namespace gnubase::ui
 		Json surround = Json::object();
 		for (const engine::processors::ParameterInfo& info : engine::stripParameters())
 			if (engine::isSurroundPan(info.id) && !engine::isSurroundDecoder(info.id))
-				surround[engine::findSurroundField(info.id)->key] = info.defaultValue;
+			{
+				const engine::SurroundField& field = *engine::findSurroundField(info.id);
+				// A switch is a boolean in channel.set, as it is in the project.
+				surround[field.key] = field.flag ? Json(info.defaultValue >= 0.5) : Json(info.defaultValue);
+			}
 		if (!m_source.own()) // a send's panner has no Object Mode
 		{
 			m_binding.send(

@@ -239,13 +239,32 @@
 					<span class="label" data-i18n="panner.height"/>
 					<knob id="panner-height" param="surround.height" min="-1" max="1" default="0" step="0.01" data-i18n-title="panner.height"/>
 				</div>
+				<div class="panner-parameter extended-only">
+					<button id="panner-elevation" type="toggle" class="toggle text" param="surround.elevation" data-i18n="panner.elevation" data-i18n-title="panner.elevationTip">Elevation</button>
+				</div>
 				<div class="panner-parameter">
 					<span class="label" data-i18n="panner.width"/>
 					<knob id="panner-width" param="surround.width" min="0" max="100" default="100" step="0.5" unit="%" decimals="1" data-i18n-title="panner.width"/>
 				</div>
+				<div class="panner-parameter extended-only">
+					<span class="label" data-i18n="panner.depth"/>
+					<knob id="panner-depth" param="surround.depth" min="0" max="100" default="0" step="0.5" unit="%" decimals="1" data-i18n-title="panner.depthTip"/>
+				</div>
+				<div class="panner-parameter extended-only">
+					<span class="label" data-i18n="panner.signalHeight"/>
+					<knob id="panner-signalHeight" param="surround.signalHeight" min="0" max="100" default="0" step="0.5" unit="%" decimals="1" data-i18n-title="panner.signalHeightTip"/>
+				</div>
 				<div class="panner-parameter">
 					<span class="label" data-i18n="panner.rotation"/>
 					<knob id="panner-rotation" param="surround.rotation" min="-180" max="180" default="0" step="1.8" unit="°" decimals="1" data-i18n-title="panner.rotation"/>
+				</div>
+				<div class="panner-parameter extended-only">
+					<span class="label" data-i18n="panner.tiltY"/>
+					<knob id="panner-tiltY" param="surround.tiltY" min="-90" max="90" default="0" step="0.9" unit="°" decimals="1" data-i18n-title="panner.tiltYTip"/>
+				</div>
+				<div class="panner-parameter extended-only">
+					<span class="label" data-i18n="panner.tiltX"/>
+					<knob id="panner-tiltX" param="surround.tiltX" min="-90" max="90" default="0" step="0.9" unit="°" decimals="1" data-i18n-title="panner.tiltXTip"/>
 				</div>
 				<div class="panner-parameter">
 					<span class="label" data-i18n="panner.centerDistribution"/>

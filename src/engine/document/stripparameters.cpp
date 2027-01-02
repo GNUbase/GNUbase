@@ -170,7 +170,12 @@ namespace gnubase::engine
 					percent(P::SurroundSideDivergence, "Front/Rear Divergence"),
 					percent(P::SurroundRearDivergence, "Rear Divergence"),
 					percent(P::SurroundHeightDivergence, "Height Divergence"), percent(P::SurroundLfe, "LFE Level"),
-					percent(P::SurroundSourceSize, "Source Size")});
+					percent(P::SurroundSourceSize, "Source Size"),
+					// The scale controls and the tilts (pp. 817, 819-820), then Elevation On/Off (p. 820).
+					percent(P::SurroundDepth, "Signal Depth"), percent(P::SurroundSignalHeight, "Signal Height"),
+					number(P::SurroundTiltY, "Tilt Signal around Y-Axis", -90.0, 90.0, 0.0, "°"),
+					number(P::SurroundTiltX, "Tilt Signal around X-Axis", -90.0, 90.0, 0.0, "°"),
+					onOff(P::SurroundElevation, "Elevation", 1.0)});
 			list.insert(list.end(),
 				{onOff(P::DecoderFlipLeftRight, "Flip L/R"), onOff(P::DecoderFlipFrontBack, "Flip F/B"),
 					onOff(P::DecoderFlipTopBottom, "Flip T/B"), percent(P::DecoderLfe, "LFE"),

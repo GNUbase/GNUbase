@@ -531,19 +531,29 @@ namespace gnubase::ui
 			// The surround panner's settings (pp. 816-817, 819-820, 857), in rows of three. Its position from the rear
 			// to the front is beside the pan.
 			std::string surroundPan;
-			std::string surroundRow;
+			std::vector<std::string> surroundControls;
 			for (const engine::processors::ParameterInfo& info : engine::stripParameters())
-				if (engine::isSurroundPan(info.id) && !engine::isSurroundDecoder(info.id) &&
-					info.id != engine::StripParameter::SurroundFront)
-				{
-					const char* key = engine::findSurroundField(info.id)->key;
-					surroundRow += engineKnob(std::string("surround.") + key, info.name,
-						{info.minimum, info.maximum, info.defaultValue}, info.unit.c_str());
-					if (!surroundRow.empty() && info.id % 3 == 2)
-						surroundPan += row(std::exchange(surroundRow, {}));
-				}
-			if (!surroundRow.empty())
-				surroundPan += row(std::exchange(surroundRow, {}));
+			{
+				const engine::SurroundField* field = engine::findSurroundField(info.id);
+				if (field == nullptr || !engine::isSurroundPan(info.id) || engine::isSurroundDecoder(info.id) ||
+					info.id == engine::StripParameter::SurroundFront)
+					continue;
+				const std::string param = std::string("surround.") + field->key;
+				if (field->flag)
+					// Elevation On/Off (p. 820) is a switch, as the decoder's settings are.
+					surroundControls.push_back(R"(<button type="toggle" class="toggle" data-i18n-user="" param=")" +
+						param + R"(" title=")" + encode(info.name) + R"(">)" + t("mixer.elevation") + "</button>");
+				else
+					surroundControls.push_back(engineKnob(
+						param, info.name, {info.minimum, info.maximum, info.defaultValue}, info.unit.c_str()));
+			}
+			for (size_t first = 0; first < surroundControls.size(); first += 3)
+			{
+				std::string controls;
+				for (size_t each = first; each < std::min(first + 3, surroundControls.size()); ++each)
+					controls += surroundControls[each];
+				surroundPan += row(controls);
+			}
 			// The Ambisonics decoder's settings (pp. 858-861), shown on channels that decode an Ambisonics source to a
 			// speaker destination.
 			std::string decoderPan;
