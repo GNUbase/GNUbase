@@ -1534,7 +1534,7 @@ TEST_CASE("the setup gives the picked sound slot the color picked in its pane", 
 	f.click("#articulation-slot-color-picker .color-field");
 	REQUIRE(f.app.waitUntil([&picked] { return picked() != "#2040e0"; }));
 	const std::string chosen = picked();
-	REQUIRE(chosen.rfind("#", 0) == 0);
+	REQUIRE(chosen.rfind('#', 0) == 0);
 	f.click("#articulation-slot-color-ok");
 	REQUIRE(f.app.waitUntil([&color, &chosen] { return color() == chosen; }));
 	CHECK(f.app.call("history.get").at("steps").back().at("action") == "Change articulation map");
