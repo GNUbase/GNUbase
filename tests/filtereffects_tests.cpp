@@ -29,7 +29,7 @@
 #include <utility>
 #include <vector>
 
-// The filter effects (#3361): auto filter, dual filter, morph filter, wah and step filter.
+// The filter effects (#3361): auto filter, dual filter, morph filter, step filter, wah and steep low-pass.
 using namespace gnubase::engine;
 using namespace gnubase::engine::graph;
 using namespace gnubase::engine::processors;
@@ -998,8 +998,8 @@ TEST_CASE("the steep low-pass cuts steeply and resamples the signal", "[unit]")
 	const Values resampleBase = {{SteepLowPass::Frequency, 500.0}, {SteepLowPass::Resample, 0.0}};
 	const Signal tone = sine(1, 24000, 2200.0, 0.5);
 	const double plain = rms(runEffect("steepLowPass", resampleBase, tone)[0], 12000, 24000);
-	const double folded =
-		rms(runEffect("steepLowPass", withValues(resampleBase, {{SteepLowPass::Resample, 1.0}}), tone)[0], 12000, 24000);
+	const double folded = rms(
+		runEffect("steepLowPass", withValues(resampleBase, {{SteepLowPass::Resample, 1.0}}), tone)[0], 12000, 24000);
 	CHECK(plain < 1e-4);
 	CHECK(folded > 10.0 * plain);
 	CHECK(folded > 1e-3);

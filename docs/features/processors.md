@@ -19,32 +19,31 @@ GNUbase's own processors, which run inside the engine (#114).
   reverb lines by changing their length smoothly and reading between samples. Values set before the first block after a
   reset apply at once. `processors::Effect<Core>` runs a core as a processor, and the channel strip will use the cores
   directly.
-- The **modulation effects** (#3361, `src/engine/processors/modulation.h`): a chorus and a two-stage chorus, a
-  flanger, a phaser, a tremolo, a chopper, a vibrato and an auto pan. Chorus and two-stage chorus double the signal
-  with detuned, swept delays, with a sine or triangle waveform, stereo spread and Lo/Hi filters; in the two-stage
-  chorus the last stage outputs only its delayed signal. The flanger sweeps a comb and the phaser four all-pass
-  stages, both with feedback, an LFO or Manual sweep, Lo/Hi ranges (the flanger) and Lo/Hi filters; their effect
-  signal is scaled by sqrt(1 - feedback²), and their tails follow the feedback and the longest delay. Tremolo and
-  chopper modulate the level, the chopper alternating between the channels unless Mono is on; vibrato modulates pitch
-  with a swept delay and reports its base delay as latency, delaying the channels after the second by it too; auto pan
-  moves the stereo position with sine, triangle, square or random curves, Link making it a volume chop, with Phase,
-  Factor, Smooth and no panning on mono channels; the square wave's edges take 2 ms, and random one shot returns to its
-  first value at each period's end. The rate is free in Hz or synced to the tempo with straight, dotted and triplet
-  note values. Synced and playing, the phase comes from the project position through the transport's segments and
-  tempo map, so a render is the same wherever it starts and follows tempo changes and ramps; free while playing it
-  starts from the project position and counts on, so a changed rate doesn't jump. Modulation jumps smooth out over
-  g_smoothingSeconds, and the delay lines read with cubic interpolation. The Lo/Hi filters glide in octaves as the
-  equalizer's do. All except the chopper and the five further modulation effects below have a side-chain input, whose
-  twice-smoothed envelope above the Threshold replaces the LFO, and for auto pan moves the Width; without a side-chain
-  it follows silence, letting its effect run out. Each has factory presets (`builtinPrograms`).
-  `tests/modulationeffects_tests.cpp` checks each effect's behavior, the tempo sync through tempo changes, ramps and
-  cycle jumps, the free rate at a project position, the side-chain envelope, threshold and removal, the tails,
-  presets, golden files of every effect plain, tempo-synced while playing from a position other than 0 where they
-  support it, and with a side-chain signal where they have one, the switches and cycle jumps without clicks, the
-  square edges, the gliding filters, feedback level, no dry signal in the two-stage chorus, insertion, automation,
-  saving with the project and loading a preset through the engine, and the same render with one and four processing
-  threads; `tests/effects_tests.cpp` runs them in its reset, determinism and block-size checks, and
-  `tests/rtcheck_tests.cpp` checks their real-time behavior.
+- The **modulation effects** (#3361, `src/engine/processors/modulation.h`): a chorus and a two-stage chorus, a flanger,
+  a phaser, a tremolo, a chopper, a vibrato and an auto pan. Chorus and two-stage chorus double the signal with detuned,
+  swept delays, with a sine or triangle waveform, stereo spread and Lo/Hi filters; in the two-stage chorus the last
+  stage outputs only its delayed signal. The flanger sweeps a comb and the phaser four all-pass stages, both with
+  feedback, an LFO or Manual sweep, Lo/Hi ranges (the flanger) and Lo/Hi filters; their effect signal is scaled by
+  sqrt(1 - feedback²), and their tails follow the feedback and the longest delay. Tremolo and chopper modulate the
+  level, the chopper alternating between the channels unless Mono is on; vibrato modulates pitch with a swept delay and
+  reports its base delay as latency, delaying the channels after the second by it too; auto pan moves the stereo
+  position with sine, triangle, square or random curves, Link making it a volume chop, with Phase, Factor, Smooth and no
+  panning on mono channels; the square wave's edges take 2 ms, and random one shot returns to its first value at each
+  period's end. The rate is free in Hz or synced to the tempo with straight, dotted and triplet note values. Synced and
+  playing, the phase comes from the project position through the transport's segments and tempo map, so a render is the
+  same wherever it starts and follows tempo changes and ramps; free while playing it starts from the project position
+  and counts on, so a changed rate doesn't jump. Modulation jumps smooth out over g_smoothingSeconds, and the delay
+  lines read with cubic interpolation. The Lo/Hi filters glide in octaves as the equalizer's do. All except the chopper
+  and the five further modulation effects below have a side-chain input, whose twice-smoothed envelope above the
+  Threshold replaces the LFO, and for auto pan moves the Width; without a side-chain it follows silence, letting its
+  effect run out. Each has factory presets (`builtinPrograms`). `tests/modulationeffects_tests.cpp` checks each effect's
+  behavior, the tempo sync through tempo changes, ramps and cycle jumps, the free rate at a project position, the
+  side-chain envelope, threshold and removal, the tails, presets, golden files of every effect plain, tempo-synced while
+  playing from a position other than 0 where they support it, and with a side-chain signal where they have one, the
+  switches and cycle jumps without clicks, the square edges, the gliding filters, feedback level, no dry signal in the
+  two-stage chorus, insertion, automation, saving with the project and loading a preset through the engine, and the same
+  render with one and four processing threads; `tests/effects_tests.cpp` runs them in its reset, determinism and
+  block-size checks, and `tests/rtcheck_tests.cpp` checks their real-time behavior.
 - The **filter effects** (#3361, `src/engine/processors/filters.h`, plug-in reference pp. 129-136): an auto filter, a
   dual filter, a morph filter, a wah and a step filter. The auto filter is a low-pass, band-pass or high-pass biquad
   with Resonance and Mix; in Auto mode its cutoff follows the peak envelope of its input or its side-chain signal mapped
@@ -77,27 +76,27 @@ GNUbase's own processors, which run inside the engine (#114).
   `tests/effects_tests.cpp` runs them in its reset, determinism and block-size checks, `tests/rtcheck_tests.cpp` checks
   their real-time behavior, `tests/plugin_api_tests.cpp` checks the side-chain ports of the auto filter and the wah and
   none on the others, and `tests/plugincommands_tests.cpp` checks their side-chain routings through the engine.
-- The **further modulation and filter effects** (#3361): a rotary speaker, a ring modulator, detuned voices, a
-  frequency shifter and a metallic comb (`modulation.h`), and a very steep low-pass (`filters.h`). The rotary
-  speaker turns a horn and a bass rotor at Stop, Slow or Fast speed with their own slow and fast speeds and
-  acceleration (or a modulated speed), a two-pole crossover, overdrive, microphone angle, phase and distance,
-  amplitude and frequency modulation, mix and output. The ring modulator multiplies the signal by a square, sine, saw
-  or triangle oscillator whose frequency follows Frequency ±2 octaves around the Low, Mid or High range, an envelope
-  follower with Attack, Decay and Lock R>L, and an LFO itself modulated by the envelope, with a Roll-off low pass,
-  LFO Invert for the right channel, mix and output. Detuned voices add up to four delayed voices, each with a
-  relative detune and delay, across the stereo spectrum with Spatial, a Natural (cubic) or linear pitch read,
-  humanize modulation of detune and delay when not static, mix and output. The frequency shifter shifts every
-  frequency by Shift Hz with a windowed 127-tap Hilbert FIR, Feedback and Mix between the delayed dry and shifted
-  signal, and reports its 63 frames of latency. The metallic comb feeds a band-passed delayed signal back into a
-  delay tuned by Tone, with Sharpness as the band pass's width, Feedback, a sine sweep or a tempo-synced modulation
-  of the tone, Mono and mix. The steep low-pass cascades eight Butterworth sections (16 poles, 96 dB/oct) with a
-  gliding cutoff and an optional resampling stage that holds the input at twice the cutoff, folding high frequencies
-  into the pass band. Each has factory presets; the metallic comb is the only one of them synced to the tempo.
-  `tests/modulationeffects_tests.cpp` and `tests/filtereffects_tests.cpp` check their behavior, switches and
-  automation without clicks, presets, golden files, insertion, automation, saving with the project and the same
-  render with one and four processing threads; `tests/effects_tests.cpp` runs them in its reset, determinism and
-  block-size checks, and `tests/rtcheck_tests.cpp` checks their real-time behavior. The multi-effect whose modules
-  follow drawn modulation curves is not there yet; nor is MIDI triggering, as audio effects have no MIDI input.
+- The **further modulation and filter effects** (#3361): a rotary speaker, a ring modulator, detuned voices, a frequency
+  shifter and a metallic comb (`modulation.h`), and a very steep low-pass (`filters.h`). The rotary speaker turns a horn
+  and a bass rotor at Stop, Slow or Fast speed with their own slow and fast speeds and acceleration (or a modulated
+  speed), a two-pole crossover, overdrive, microphone angle, phase and distance, amplitude and frequency modulation, mix
+  and output. The ring modulator multiplies the signal by a square, sine, saw or triangle oscillator whose frequency
+  follows Frequency ±2 octaves around the Low, Mid or High range, an envelope follower with Attack, Decay and Lock R>L,
+  and an LFO itself modulated by the envelope, with a Roll-off low pass, LFO Invert for the right channel, mix and
+  output. Detuned voices add up to four delayed voices, each with a relative detune and delay, across the stereo
+  spectrum with Spatial, a Natural (cubic) or linear pitch read, humanize modulation of detune and delay when not
+  static, mix and output. The frequency shifter shifts every frequency by Shift Hz with a windowed 127-tap Hilbert FIR,
+  Feedback and Mix between the delayed dry and shifted signal, and reports its 63 frames of latency. The metallic comb
+  feeds a band-passed delayed signal back into a delay tuned by Tone, with Sharpness as the band pass's width, Feedback,
+  a sine sweep or a tempo-synced modulation of the tone, Mono and mix. The steep low-pass cascades eight Butterworth
+  sections (16 poles, 96 dB/oct) with a gliding cutoff and an optional resampling stage that holds the input at twice
+  the cutoff, folding high frequencies into the pass band. Each has factory presets; the metallic comb is the only one
+  of them synced to the tempo. `tests/modulationeffects_tests.cpp` and `tests/filtereffects_tests.cpp` check their
+  behavior, switches and automation without clicks, presets, golden files, insertion, automation, saving with the
+  project and the same render with one and four processing threads; `tests/effects_tests.cpp` runs them in its reset,
+  determinism and block-size checks, and `tests/rtcheck_tests.cpp` checks their real-time behavior. The multi-effect
+  whose modules follow drawn modulation curves is not there yet; nor is MIDI triggering, as audio effects have no MIDI
+  input.
 - The **drum chain** and the **voice chain** (#1873, `dsp::DrumChain` and `dsp::VoiceChain` in `src/engine/dsp/chains.h`)
   have the usual processing for drums and for vocals in one effect each, for quick results without an insert chain. The
   drum chain has a transient shaper (attack and sustain, whatever the level), a compressor, saturation, an equalizer

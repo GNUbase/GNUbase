@@ -413,7 +413,8 @@ namespace gnubase::engine::processors
 					 1},
 					make<Delay>()},
 				{{"detunedVoices", "Detuned voices",
-					 "Adds up to four detuned and delayed voices to the signal, each with its own relative detune and delay, "
+					 "Adds up to four detuned and delayed voices to the signal, each with its own relative detune and "
+					 "delay, "
 					 "spread across the stereo spectrum, with optional humanize modulation and a natural pitch read.",
 					 false, modulation::detunedVoicesParameters()},
 					make<modulation::DetunedVoicesEffect>()},
@@ -453,7 +454,8 @@ namespace gnubase::engine::processors
 					 false, modulation::flangerParameters(), 1},
 					make<modulation::FlangerEffect>()},
 				{{"frequencyShifter", "Frequency shifter",
-					 "Shifts every frequency of the signal by a fixed amount in Hz, with feedback and a mix between the "
+					 "Shifts every frequency of the signal by a fixed amount in Hz, with feedback and a mix between "
+					 "the "
 					 "delayed dry signal and the shifted one.",
 					 false, modulation::frequencyShifterParameters()},
 					make<modulation::FrequencyShifterEffect>()},
@@ -525,8 +527,10 @@ namespace gnubase::engine::processors
 					 false, modulation::ringModulatorParameters()},
 					make<modulation::RingModulatorEffect>()},
 				{{"rotarySpeaker", "Rotary speaker",
-					 "A rotating speaker cabinet: horn and bass rotors at Stop, Slow or Fast speed with acceleration, a "
-					 "crossover, overdrive, microphone angle, phase and distance, amplitude and frequency modulation, mix "
+					 "A rotating speaker cabinet: horn and bass rotors at Stop, Slow or Fast speed with acceleration, "
+					 "a "
+					 "crossover, overdrive, microphone angle, phase and distance, amplitude and frequency modulation, "
+					 "mix "
 					 "and output.",
 					 false, modulation::rotarySpeakerParameters()},
 					make<modulation::RotarySpeakerEffect>()},
@@ -543,7 +547,8 @@ namespace gnubase::engine::processors
 						 number(Sine::Level, "Level", 0.0, 1.0, 0.5)}},
 					make<Sine>()},
 				{{"steepLowPass", "Steep low-pass",
-					 "A very steep low-pass filter of 96 dB/oct whose cutoff glides, with an optional resampling stage that "
+					 "A very steep low-pass filter of 96 dB/oct whose cutoff glides, with an optional resampling stage "
+					 "that "
 					 "folds high frequencies into the pass band.",
 					 false, filters::steepLowPassParameters()},
 					make<filters::SteepLowPassEffect>()},

@@ -284,8 +284,10 @@ TEST_CASE("a built-in effect's side-chain input is a port its plugin switches an
 		CHECK(activation->audioPortsActivatableWhileProcessing());
 	}
 
-	// The other filter effects have no side-chain input.
-	for (const char* id : {"builtin:dualFilter", "builtin:morphFilter", "builtin:stepFilter"})
+	// The other filter effects, the chopper and the five further modulation effects have no side-chain input.
+	for (const char* id : {"builtin:chopper", "builtin:detunedVoices", "builtin:dualFilter", "builtin:frequencyShifter",
+			 "builtin:metallicComb", "builtin:morphFilter", "builtin:ringModulator", "builtin:rotarySpeaker",
+			 "builtin:steepLowPass", "builtin:stepFilter"})
 	{
 		const std::unique_ptr<Plugin> plugin = factory.create(id, host);
 		REQUIRE(plugin);

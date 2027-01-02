@@ -1280,8 +1280,7 @@ namespace gnubase::engine::processors::filters
 			return &wah;
 		if (id == "stepFilter")
 			return &stepFilter;
-		static const std::vector<ProgramInfo> steepLowPass = {
-			{"Deep", {{Sl::Frequency, 400.0}, {Sl::Resample, 0.0}}},
+		static const std::vector<ProgramInfo> steepLowPass = {{"Deep", {{Sl::Frequency, 400.0}, {Sl::Resample, 0.0}}},
 			{"Muffled", {{Sl::Frequency, 200.0}, {Sl::Resample, 0.0}}},
 			{"Lo-fi", {{Sl::Frequency, 600.0}, {Sl::Resample, 1.0}}}};
 		if (id == "steepLowPass")
